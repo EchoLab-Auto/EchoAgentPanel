@@ -4,6 +4,8 @@
 
 # Node / frontend
 web/node_modules
+/web/node_modules
+web/vendor
 /node_modules
 web/dist
 web/*.tsbuildinfo
