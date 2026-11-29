@@ -104,6 +104,7 @@ function open(overlayId: string): void {
       :inset="props.inset"
       :ignore="props.ignore"
       :label="item.overlay.label"
+      :padded="item.overlay.padded !== false"
       @close="setEntryOverlay(null)"
     >
       <component

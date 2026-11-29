@@ -3,7 +3,9 @@ import { defineComponent, ref } from 'vue';
 import {
   __resetPanelExtensionsForTest,
   beforeSessionPick,
+  overlayId,
   panelEntryActions,
+  panelOverlays,
   panelRailCardIds,
   panelRailCards,
   registerPanelExtension,
@@ -48,6 +50,36 @@ describe('Panel UI 扩展注册表', () => {
     });
     beforeSessionPick('example:session');
     expect(beforePick).toHaveBeenCalledOnce();
+  });
+
+  it('覆盖面板可声明 padded: false（自带标题栏 + 滚动区的内容要贴边）', () => {
+    registerPanelExtension({
+      id: 'example.module',
+      // 只有 overlay，没有 entry：覆盖面板允许"没有入口行按钮"（由卡片等
+      // 业务位置打开，例如提交图必须知道看哪个仓库）。
+      overlays: [
+        { id: 'list', label: '列表面板', component },
+        { id: 'canvas', label: '画布面板', component, padded: false },
+      ],
+    });
+    const overlays = panelOverlays();
+    expect(overlays.map((item) => item.overlayId)).toEqual([
+      overlayId('example.module', 'list'),
+      overlayId('example.module', 'canvas'),
+    ]);
+    // 缺省 = 由壳加 18px（未声明时 undefined，渲染侧按 `!== false` 取值）
+    expect(overlays[0].overlay.padded).toBeUndefined();
+    expect(overlays[1].overlay.padded).toBe(false);
+  });
+
+  it('入口按钮与覆盖面板是两个独立注册面（有 overlay 不必有 entry）', () => {
+    registerPanelExtension({
+      id: 'example.module',
+      overlays: [{ id: 'hidden', label: '隐藏面板', component }],
+    });
+    const context = { teamId: 'alix', sessionId: 'local:tui::local_user', core: null };
+    expect(panelEntryActions(context)).toEqual([]);
+    expect(panelOverlays()).toHaveLength(1);
   });
 
   it('拒绝重复或非法扩展 id', () => {

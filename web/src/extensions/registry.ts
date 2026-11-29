@@ -37,10 +37,25 @@ export interface PanelEntryAction {
   badge?(context: PanelSlotContext): number | null;
 }
 
+/**
+ * 扩展提供的**覆盖面板**（浮在主区之上、几何等于会话消息区）。
+ *
+ * 与 `mainViews` 的分工：这一层是"看一段、按 Esc 就关"的内容（列表 / 表单 /
+ * 预览），主区视图是"我现在在做的事"（切走再回来还在原处）。判定标准是用户
+ * 会不会想让它在刷新后保留——不会的，就该做成覆盖面板。
+ */
 export interface PanelOverlay {
   id: string;
   label: string;
   component: Component;
+  /**
+   * 内容是否由壳加统一内边距（18px，默认 `true`）。
+   *
+   * 自带标题栏与滚动区的面板（内容贴边才像个面板）传 `false`——与内置的
+   * 上下文占用面板同一处理；否则会出现「壳 18px + 内容自己 12px」的双重留白，
+   * 且内容的边框不贴边、看着像浮在中间的一条线。
+   */
+  padded?: boolean;
 }
 
 /**
