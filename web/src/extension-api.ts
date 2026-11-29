@@ -19,6 +19,11 @@ export {
 export { entryOverlay, setEntryOverlay, toggleEntryOverlay } from './overlays';
 export { federatedPeerLabel, remoteDirectoryLabel } from './federation-names';
 export {
+  setMainView,
+  hasMainViewSwitcher,
+  type MainViewId,
+} from './main-views';
+export {
   definePanelExtension,
   registerPanelExtension,
   overlayId,

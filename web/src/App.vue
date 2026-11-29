@@ -27,6 +27,7 @@ import {
 } from './extensions/registry';
 import { startPanelUiLoading } from './extension-loader';
 import { initPanelBackground } from './panel-background';
+import { registerMainViewSwitcher } from './main-views';
 import ChatView from './components/ChatView.vue';
 import CompactionIndicator from './components/CompactionIndicator.vue';
 // 首屏瘦身（2026-10 审计修复）：设置视图（3400+ 行，含 5 个子设置页）、
@@ -252,6 +253,16 @@ function setView(next: View) {
     // ignore storage errors (private mode)
   }
 }
+
+// 扩展请求切主区视图的唯一通道（2026-11，见 `main-views.ts`）。
+//
+// 注册在 `setView` 定义之后：句柄必须在模块求值时就有，否则扩展在
+// `setup()` 里调用会拿到 false；而 `setView` 本身是函数声明（已提升），
+// 这里只是让读者一眼看出「谁才是切换的唯一实现」。
+//
+// 传进来的 id 不做校验：`resolvedView` 会把失效的 `ext:` id 回落成聊天
+// 并写回偏好——校验只有那一处权威，这里再判一次只会两处不一致。
+registerMainViewSwitcher((id) => setView(id as View));
 
 // 当前对话目标会话。旧版聚合视图（global）已随并行模式移除，旧偏好统一回落默认会话。
 const savedSession = readTabOnly(SESSION_KEY);
