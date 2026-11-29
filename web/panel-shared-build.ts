@@ -46,6 +46,21 @@ export interface ImportMapOptions {
   entries: SharedEntry[];
   /** SDK 契约版本（与 `panel-shared.entries.json` 的 `sdkVersion` 一致）。 */
   sdkVersion?: string;
+  /**
+   * 构建版本（追加到共享入口 URL 的 `?v=` 上）。
+   *
+   * 没有它，**升级后的老访客会永久停在一份旧共享入口上**：这些产物文件名
+   * 固定（import map 的硬要求），而早期面板把 `assets/**` 一律标了
+   * `max-age=31536000, immutable`——浏览器按 URL 记住了旧字节且不再复验。
+   * 旧 `panel-sdk.js` 内部 import 的是**带哈希的 chunk**，重建后那些文件早已
+   * 不存在，于是 `import '@echo-agent/panel'` 404 → 全部 UI 扩展加载失败；
+   * 壳自己不 import 共享入口，所以表现是"聊天一切正常、模块界面全无"
+   * （2026-11 实际事故：升级后四个模块界面同时消失）。
+   *
+   * 服务端已改成固定名只发 `no-cache`，但**已经落进浏览器的旧条目不会因此
+   * 作废**。换 URL（加查询参数）是唯一能在客户端强制生效的手段。
+   */
+  version?: string;
 }
 
 /**
@@ -53,18 +68,27 @@ export interface ImportMapOptions {
  *
  * 抽成导出函数是为了让测试能直接比对"标识符 → URL"的映射，而不是解析 HTML
  * 字符串（那种断言在格式化变化时会假失败）。
+ *
+ * `version` 给定时每条 URL 追加 `?v=`（见 [`ImportMapOptions.version`]）。查询
+ * 参数不改变模块解析：共享入口内部的相对 import 会丢掉查询、按目录解析到同
+ * 一批带哈希 chunk，因此不会产生"同一文件两份实例"。
  */
-export function importMapImports(base: string, entries: SharedEntry[]): Record<string, string> {
+export function importMapImports(
+  base: string,
+  entries: SharedEntry[],
+  version?: string,
+): Record<string, string> {
+  const suffix = version ? `?v=${encodeURIComponent(version)}` : '';
   const imports: Record<string, string> = {};
   for (const entry of entries) {
     // 基址已规范化带尾斜杠（见 vite.config.ts 的 normalizeBase）。
-    imports[entry.id] = `${base}assets/${entry.output}`;
+    imports[entry.id] = `${base}assets/${entry.output}${suffix}`;
   }
   return imports;
 }
 
 export function importMapPlugin(options: ImportMapOptions): Plugin {
-  const imports = importMapImports(options.base, options.entries);
+  const imports = importMapImports(options.base, options.entries, options.version);
   const sdkVersion = options.sdkVersion ?? '1';
   return {
     name: 'echo-panel-import-map',

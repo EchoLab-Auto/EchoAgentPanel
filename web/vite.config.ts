@@ -64,6 +64,22 @@ function fixedOutputName(chunkName: string): string | null {
 const base = normalizeBase(process.env.PANEL_BASE ?? baseFromConfig());
 
 /**
+ * 共享入口的缓存刷新标记（写进 import map 的 `?v=`）。
+ *
+ * 共享入口必须用固定文件名（扩展靠裸标识符引用它们），而早期面板给
+ * `assets/**` 一律发了 `max-age=31536000, immutable` —— 浏览器会把旧字节记
+ * 一年且**不再复验**。那些 barrel 内部 import 的是带哈希的 chunk，重建后旧
+ * chunk 已不存在，于是老访客的 `import '@echo-agent/panel'` 直接 404，**全部
+ * UI 扩展同时消失**，而壳自己不引用共享入口，表现为"聊天正常、模块界面全无"
+ * （2026-11 实际事故）。
+ *
+ * 服务端现在对固定名只发 `no-cache`，但已经落进浏览器的旧条目不会因此作废；
+ * 换 URL 是唯一能强制生效的手段。因此每次构建都取一个新标记：默认构建时刻
+ * 的 base36，`PANEL_ASSET_VERSION` 可显式指定（CI 想按提交号打标时用）。
+ */
+const assetVersion = process.env.PANEL_ASSET_VERSION?.trim() || Date.now().toString(36);
+
+/**
  * 从 panel 配置里读 `[server] base_path`。
  *
  * 手写行解析而不是引 TOML 库：vite 配置跑在构建期的最前面，多一个依赖就多
@@ -156,6 +172,8 @@ export default defineConfig({
       base,
       entries: sharedEntries,
       sdkVersion: sharedEntriesJson.sdkVersion,
+      // 固定名共享入口的缓存刷新标记（见 assetVersion 的注释）。
+      version: assetVersion,
     }),
     detailSdkScriptsPlugin({
       base,
