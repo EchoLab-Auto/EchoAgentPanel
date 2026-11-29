@@ -10,7 +10,13 @@ import NeumorphismToastProvider from '@echolab-auto/ui-frame/components/Neumorph
 import ThemeProvider from '@echolab-auto/ui-frame/components/ThemeProvider';
 import { useTouchDevice } from '@echolab-auto/ui-frame/composables/useTouchDevice';
 import { state } from './store';
-import { cancelSessionWork, coreForTeam, resetManagementState } from './state';
+import {
+  cancelSessionWork,
+  coreForTeam,
+  pickSessionCore,
+  pickTeamEntry,
+  resetManagementState,
+} from './state';
 import { pushOptimisticUser } from './state_domains/timeline';
 import { teamKey } from './keys';
 import { requestActiveRegionManagement, requestTimeline, sendCommand, startConnection } from './connection';
@@ -464,12 +470,11 @@ function onSessionPick(id: string) {
     const candidates = state.sessions.filter((s) => s.id === id) as Array<{
       core?: string | null;
     }>;
-    const picked =
-      candidates.find((s) => s.core && s.core === state.activeRegion) ??
-      candidates.find((s) => s.core) ??
-      candidates[0];
-    if (picked?.core && picked.core !== activeRegion.value) {
-      applyActiveTeam(activeTeamId.value, picked.core);
+    // 归属不唯一时不猜（同名会话跨 core 是两个实体）：保持当前区域，
+    // 由用户在选择器里明确点哪一行（点哪行就带哪行的 core）。
+    const owner = pickSessionCore(state, candidates);
+    if (owner && owner !== activeRegion.value) {
+      applyActiveTeam(activeTeamId.value, owner);
     }
   }
   beforeSessionPick(id);
@@ -543,9 +548,13 @@ let resolvedTimelineKey = activeTeamId.value
 
 let teamResetTimer: number | undefined;
 
-/** 选第一条 agent 并加载它的 timeline（保存的 agent 确认消失后调用）。 */
+/** 选一条可用 agent 并加载它的 timeline（保存的 agent 确认消失后调用）。
+ *
+ * **不取 `state.teams[0]`**：合并列表的首位取决于各 Core 的上报先后，可能是
+ * 一个离线节点上的人格——切过去等于把用户送到连不上的地方。用与自动钉住
+ * 同一套规则（优先在线上游）。 */
 function resetToFirstTeam() {
-  const first = state.teams[0];
+  const first = pickTeamEntry(state, state.teams, null);
   if (!first) return;
   const next = first.id;
   applyActiveTeam(next, first.core ?? null);
@@ -586,13 +595,26 @@ watch(
         teamResetTimer = undefined;
       }
       // 选中项存在：把 core 钉到合并列表里对应的那一条——首次从
-      // localStorage 恢复时 core 为空，这里补全；同名跨 core 时保留已钉住的
-      // core（缺失则取首个带明确 core 的条目）。
+      // localStorage 恢复时 core 为空，这里补全。
+      //
+      // **已钉住的 core 缺席时不换**（2026-11 用户报障：刷新后标签跳到别的
+      // core）。缺席 = 该节点离线 / `TeamsList` 还没到，此时"首个带 core 的
+      // 条目"是**另一个 Core 上的同名人格**——不同实体。旧实现在这里回退并
+      // `saveActiveTeam`，于是临时离线被写成永久偏好：标签的 core 从 A 变 B、
+      // 刷新后继续错，A 恢复也不会自动切回（见 `state.ts::pickTeamEntry`）。
+      // 决策收在 `pickTeamEntry` 里以便单测。
       const cur = activeRegion.value;
-      const picked =
-        (cur != null && matches.find((t) => (t.core ?? null) === cur)) ||
-        matches.find((t) => t.core != null) ||
-        matches[0];
+      const picked = pickTeamEntry(state, matches, cur);
+      if (!picked) {
+        // 该区域暂无条目：保持现有 (core, team)，只按它拉一次 timeline。
+        // 不写 storage、不动 `activeRegion`——等它的快照到达。
+        const heldKey = teamKey(cur, id);
+        if (resolvedTimelineKey !== heldKey) {
+          resolvedTimelineKey = heldKey;
+          requestTimeline(id, state.teamTimelines[heldKey]?.seq ?? 0);
+        }
+        return;
+      }
       if (activeRegion.value !== (picked.core ?? null)) {
         activeRegion.value = picked.core ?? null;
         state.activeRegion = picked.core ?? null;

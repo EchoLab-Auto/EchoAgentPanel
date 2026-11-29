@@ -12,7 +12,7 @@
 import { watch } from 'vue';
 import { state, dispatch } from './store';
 import { withBase } from './base';
-import { coreForTeam, currentRegion, pushToast } from './state';
+import { coreForTeam, currentRegion, pickSessionCore, pushToast } from './state';
 import { teamKey } from './keys';
 import { trackRequest } from './pending';
 import {
@@ -498,12 +498,10 @@ function coreForCommand(command: BackendCommand): string | null {
       SessionInfo & { core?: string | null }
     >;
     // 同名会话跨 core（每个 core 都有 local:tui::local_user）：优先当前
-    // activeRegion 那一份，其次首个带 core 标注者——否则会发给错误的 core。
-    const session =
-      matches.find(s => s.core && s.core === state.activeRegion) ??
-      matches.find(s => s.core) ??
-      matches[0];
-    if (session?.core) return session.core;
+    // activeRegion 那一份；归属不唯一时**不猜**，继续往下按 team 归属解析，
+    // 解析不出就由 `sendCommand` 明确拒发（见 `pickSessionCore`）。
+    const core = pickSessionCore(state, matches);
+    if (core) return core;
   }
   // 无会话归属（新会话/切换 agent）时按人格所属 core 路由——人格身份是
   // (core, id)，不能只凭裸 team_id 猜。

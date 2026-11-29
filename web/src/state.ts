@@ -100,11 +100,6 @@ export function teamCores(state: AppState, teamId: string): Array<string | null>
   }
   return out;
 }
-
-/**
- * 解析某 team 应路由到哪个 core：优先 activeRegion（同名跨 core 时消歧），
- * 否则取首个带明确 core 的条目；team 未出现在列表返回 undefined。
- */
 export function coreForTeam(
   state: AppState,
   teamId: string,
@@ -116,8 +111,84 @@ export function coreForTeam(
   if (preferred != null && matches.some((t) => (t.core ?? null) === preferred)) {
     return preferred;
   }
-  const withCore = matches.find((t) => t.core != null);
-  return (withCore?.core ?? matches[0].core) ?? null;
+  // 未指定 / 指定的 core 上没有人格：走与「自动钉住」同一套规则（优先在线
+  // 节点）。旧实现在这里取"首个带明确 core 的条目"，可能把一个离线节点的
+  // 名字当成目标——命令发过去只会超时。
+  return pickTeamEntry(state, matches, null)?.core ?? null;
+}
+
+/** 在线上游名集合（没有 upstreams 快照时为空集）。 */
+function onlineCores(state: AppState): Set<string> {
+  return new Set(
+    state.upstreams.filter((u) => u.connectivity === 'online').map((u) => u.name),
+  );
+}
+
+/**
+ * 从**同名人格**的候选条目里挑出应当钉住的那一条；`null` = 保持当前区域不动。
+ *
+ * ## 为什么"已钉住就不换"是硬规则（2026-11 用户报障）
+ *
+ * 人格身份是 `(core, id)`：A core 上的 `base` 与 B core 上的 `base` 是**两个
+ * 不同实体**——不同的 trunk、不同的工具/模块权限、不同的会话。所以"当前区域
+ * 已定、但该区域的条目不在本次快照里"只能有三种原因：它离线了、它的
+ * `TeamsList` 还没到、或者它刚被删。
+ *
+ * 前两种都是**暂时的**，而旧实现会在这时回退到"首个带明确 core 的条目"，
+ * 也就是另一个 Core 上的同名人格，并把结果写进 `activeRegion` + localStorage：
+ *
+ * - 视图被切到别人的节点（会话标签的 `core` 从 A 变成 B——用户看到的就是
+ *   "标签变成了别的 core 的"）；
+ * - 更糟的是**持久化**：一次临时离线变成永久错配，刷新后继续错，且再也
+ *   回不到 A（A 恢复也不会自动切回，见 `failover.ts` 的同一条取向）。
+ *
+ * 第三种（被删）由调用方负责：删除/移除上游时 `removeSessionsOfCore` 已经
+ * 把 `activeRegion` 置 null，于是下一次快照会走到"未选定"分支重新挑一个。
+ *
+ * ## 未选定时的挑法
+ *
+ * 优先**在线**节点上的条目——否则会把用户送到一个连不上的 Core 上白等。
+ * 没有 upstreams 快照（单上游 / 尚未轮询）时退回首个带明确 core 的条目。
+ */
+export function pickTeamEntry(
+  state: AppState,
+  matches: TeamInfo[],
+  cur: string | null,
+): TeamInfo | null {
+  if (!matches.length) return null;
+  if (cur != null) {
+    // 已钉住：只认同一个 core 的条目；缺席即"数据没到"，保持不动。
+    return matches.find((t) => (t.core ?? null) === cur) ?? null;
+  }
+  const live = onlineCores(state);
+  if (live.size) {
+    const onlineEntry = matches.find((t) => t.core != null && live.has(t.core));
+    if (onlineEntry) return onlineEntry;
+  }
+  return matches.find((t) => t.core != null) ?? matches[0];
+}
+
+/**
+ * 从**同名会话**的候选条目里挑出应路由/钉住的 core；`undefined` = 不猜。
+ *
+ * 与会话标签同一口径（`local:tui::local_user` 在每个 core 上都有）：先认
+ * 当前区域那一份；没有 `activeRegion` 时**只在全部候选归属一致**的情况下
+ * 采用——跨 core 的同名会话是两个实体，随便挑一个就是把命令发给别人的节点
+ * （Core 回"会话不存在"，或者更糟：打到另一台机器上一模一样的会话里）。
+ */
+export function pickSessionCore(
+  state: AppState,
+  candidates: ReadonlyArray<{ core?: string | null }>,
+): string | undefined {
+  if (!candidates.length) return undefined;
+  const withCore = candidates.filter((s) => s.core);
+  if (state.activeRegion) {
+    const pinned = withCore.find((s) => s.core === state.activeRegion);
+    if (pinned?.core) return pinned.core;
+  }
+  const owners = new Set(withCore.map((s) => s.core));
+  if (owners.size === 1) return withCore[0]?.core ?? undefined;
+  return undefined;
 }
 
 /** 实时事件是否属于当前显示的 team 时间线。
@@ -127,16 +198,17 @@ export function coreForTeam(
 /**
  * 当前**运行区域**：优先 `activeRegion`（已由 agent 选择/TeamsList 校正写入），
  * 否则从当前 agent（或首个带归属的 agent）派生。绝不落回某个"管理目标"变量。
+ *
+ * 推导也走 [`pickTeamEntry`]——"首个带 core 的条目"可能属于一个离线节点，
+ * 把命令发过去只会拿到超时。
  */
 export function currentRegion(state: AppState): string | null {
   if (state.activeRegion) return state.activeRegion;
   const id = state.activeTeamId;
   const matches = id ? state.teams.filter((t) => t.id === id) : [];
-  return (
-    matches.find((t) => t.core != null)?.core ??
-    state.teams.find((t) => t.core != null)?.core ??
-    null
-  );
+  const fromActive = pickTeamEntry(state, matches, null);
+  if (fromActive) return fromActive.core ?? null;
+  return pickTeamEntry(state, state.teams, null)?.core ?? null;
 }
 
 /**
