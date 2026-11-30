@@ -54,6 +54,7 @@ interface ProxySettings {
   exclude_keywords: string[];
   auto_start: boolean;
   pick_after_refresh: boolean;
+  auto_heal: boolean;
 }
 interface ProxyStatus {
   module: string;
@@ -370,6 +371,10 @@ onUnmounted(() => {
           <label class="proxy-settings__toggle">
             <span>同步订阅后自动挑节点</span>
             <NeumorphismSwitch v-model="draft.pick_after_refresh" />
+          </label>
+          <label class="proxy-settings__toggle">
+            <span>后台自愈（每 5 分钟检查进程与当前节点，坏了自动修）</span>
+            <NeumorphismSwitch v-model="draft.auto_heal" />
           </label>
         </div>
       </div>
