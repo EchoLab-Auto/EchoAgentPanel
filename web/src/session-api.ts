@@ -19,7 +19,6 @@
 
 import type { AppState } from './state';
 
-/** 生效的 profile 与其来源层级。 */
 export interface EffectiveSessionApi {
   /** profile 名（空 = 没有任何 profile 生效，走顶层默认配置）。 */
   name: string;
@@ -27,8 +26,17 @@ export interface EffectiveSessionApi {
   scope: string;
   /** 展示文本 `provider / model`（取不到时为空串）。 */
   label: string;
+  /**
+   * 生效的 provider / model 单值。
+   *
+   * `label` 是给"能放下斜杠"的徽标用的（状态行、会话卡片）；Agent 卡片只有
+   * 10px 字号、且与名字/区域名挤在同一行，**塞不下** `provider / model`。
+   * 调用方要单独显示模型名时用这两个字段，不要去解析 `label` 的分隔符——
+   * provider 里本身可能含斜杠（`third-party/openai`），切分会切歪。
+   */
+  provider: string;
+  model: string;
 }
-
 /**
  * 解析某会话实际生效的 API。
  *
@@ -61,12 +69,12 @@ export function effectiveSessionApi(
   };
 
   const { name, scope } = resolve();
-  if (!api) return { name, scope, label: '' };
+  if (!api) return { name, scope, label: '', provider: '', model: '' };
   const profile = name ? api.profiles?.find((item) => item.name === name) : undefined;
   const provider = profile?.provider || api.provider || '';
   const model = profile?.model || api.model || '';
   const label = !provider && !model ? '' : !provider ? model : !model ? provider : `${provider} / ${model}`;
-  return { name, scope, label };
+  return { name, scope, label, provider, model };
 }
 
 /**

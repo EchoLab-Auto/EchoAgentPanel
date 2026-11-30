@@ -9,8 +9,25 @@ import NeumorphismStatusDot from '@echolab-auto/ui-frame/components/NeumorphismS
 import PanelPopover from './PanelPopover.vue';
 import { state } from '../store';
 import { coreDisplay } from '../state';
+import { effectiveSessionApi } from '../session-api';
 
-const props = defineProps<{ activeTeamId: string | null }>();
+const props = defineProps<{
+  activeTeamId: string | null;
+  /**
+   * 当前正在看的会话 id（可空）。
+   *
+   * **为什么卡片需要它**：卡片显示的是"这个对话的请求实际会发给谁"。会话级
+   * 覆盖（`state.sessionApiOverrides[sessionId]`）压过人格配置，只看
+   * `team.api_profile` 会在"设了覆盖的会话"里显示错的模型——同一个界面里
+   * 状态行徽标（`ChatView` 的 `apiEffective`）说 gpt、Agent 卡片说 deepseek
+   * （2026-11 报障：用户以为"切到 gpt 后被自动换回 deepseek"，实际是新开
+   * 的对话没有覆盖、回落 persona，而卡片从始至终没反映过覆盖）。
+   *
+   * 解析口径一律走 `../session-api` 的 `effectiveSessionApi`，不在本组件
+   * 重新实现一遍。
+   */
+  sessionId?: string | null;
+}>();
 const emit = defineEmits<{ select: [id: string | null, core: string | null] }>();
 
 const open = ref(false);
@@ -55,7 +72,13 @@ function avatarColor(name: string): string {
 
 const avatarText = (name: string) => (name.trim()[0] ?? 'A').toUpperCase();
 
-/** 从全局供应商池解析某个 team 当前生效的模型名（'' = 跟随全局默认） */
+/**
+ * 某个 team 的**人格级**默认模型（'' = 跟随全局默认）。
+ *
+ * 只用于菜单里列出各人格自己的配置：那些 team 没有"当前会话"上下文，拿
+ * 会话覆盖去套它们是错的（会把本会话的覆盖显示到别人头上）。
+ * **卡片**不用这个 —— 见下方 `currentModel`。
+ */
 function resolveModel(team: { api_profile?: string | null }): string {
   const ref = team.api_profile;
   if (!ref) return state.api?.model ?? '';
@@ -65,9 +88,36 @@ function resolveModel(team: { api_profile?: string | null }): string {
 function teamModel(team: NonNullable<typeof state.teams>[number]): string {
   return resolveModel(team);
 }
-function currentModel(team: NonNullable<typeof state.teams>[number] | null): string {
-  return team ? resolveModel(team) : '';
-}
+
+/**
+ * 当前对话**实际生效**的模型（卡片主文本）。
+ *
+ * 走 `effectiveSessionApi` 的唯一口径（会话覆盖 → persona → 全局 → 顶层），
+ * 与状态行徽标（`ChatView` 的 `apiEffective`）、侧栏会话卡片同源。
+ *
+ * 此前这里只读 `team.api_profile`，于是"设了会话级覆盖的对话"里卡片与徽标
+ * 各说一套：徽标说 gpt、卡片说 deepseek（2026-11 报障，用户理解成"用了 gpt
+ * 又被自动换回 deepseek"，实际是新开对话没有覆盖、回落 persona）。
+ */
+const currentApi = computed(() =>
+  effectiveSessionApi(
+    state,
+    props.sessionId ?? null,
+    props.activeTeamId ?? current.value?.id ?? null,
+  ),
+);
+
+/** 卡片主文本：模型名；解析不到时回落人格级，避免卡片空一块。 */
+const currentModel = computed(() =>
+  currentApi.value.model || (current.value ? resolveModel(current.value) : ''),
+);
+
+/** 卡片悬停说明：这个模型从哪一层来（"为什么切了 agent 模型没变"的答案）。 */
+const currentModelTitle = computed(() => {
+  const { name, scope, label } = currentApi.value;
+  const profile = name ? ` · profile「${name}」` : '';
+  return `当前会话模型：${label || '未知'}\n来源：${scope}${profile}`;
+});
 
 function select(id: string, core: string | null) {
   open.value = false;
@@ -108,8 +158,8 @@ function select(id: string, core: string | null) {
       >
         {{ coreDisplay(state, current?.core).name }}
       </span>
-      <span v-if="currentModel(current)" class="agent-card__model" :title="currentModel(current)!">
-        {{ currentModel(current) }}
+      <span v-if="currentModel" class="agent-card__model" :title="currentModelTitle">
+        {{ currentModel }}
       </span>
       <svg
         class="agent-card__caret"
