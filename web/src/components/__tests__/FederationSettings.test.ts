@@ -152,6 +152,85 @@ describe('FederationSettings 授权表单（2026-10）', () => {
   });
 });
 
+describe('FederationSettings 行内放行（2026-11）', () => {
+  beforeEach(() => seed());
+
+  /** 取最后一次 SaveFederationPeer 的 peer 载荷（没有则断言失败）。 */
+  function lastPeerSave(): Record<string, unknown> {
+    const call = vi
+      .mocked(sendCommand)
+      .mock.calls.filter(([c]) => typeof c === 'object' && 'SaveFederationPeer' in (c as object))
+      .pop();
+    expect(call).toBeTruthy();
+    return (call![0] as unknown as { SaveFederationPeer: { peer: Record<string, unknown> } })
+      .SaveFederationPeer.peer;
+  }
+
+  /** 第一个 peer 的行内放行区（第二个 peer 是离线节点且 allow_queries 为空）。 */
+  function firstGrant(wrapper: ReturnType<typeof mount>) {
+    return wrapper.findAll('.fed-core .fed-peer-grant')[0]!;
+  }
+
+  it('peer 行内有四项查询放行复选框（不必打开编辑表单）', () => {
+    const wrapper = mount(FederationSettings);
+    expect(wrapper.findAll('.fed-core .fed-peer-grant')).toHaveLength(2); // 两个 peer 各一组
+    expect(firstGrant(wrapper).findAll('.fed-check')).toHaveLength(4);
+  });
+
+  it('勾选单项即保存，且带上现有 url/工具/委派（整条覆盖写的必填项）', async () => {
+    const current = (state.federations['core'].peers[0] as unknown as Record<string, unknown>);
+    current.allow_tools = ['bash'];
+    current.allow_subagent = false;
+    const wrapper = mount(FederationSettings);
+    // 「目录浏览（选择器）」= QUERY_KINDS 末位
+    await firstGrant(wrapper).findAll('.fed-check')[3]!.find('input').setValue(true);
+    const p = lastPeerSave();
+    expect(p.allow_queries).toEqual(['browse_directories']);
+    // url 必须原样带回：Core 侧 url 是原样写回（空串 = 抹成「仅接受连入」）
+    expect(p.url).toBe('ws://gpu-box:3133');
+    expect(p.allow_tools).toEqual(['bash']);
+    expect(p.allow_subagent).toBe(false);
+    expect(p.token).toBe('');
+  });
+
+  it('四项全勾塌缩为 ["*"]（与编辑表单同一规则）', async () => {
+    const current = (state.federations['core'].peers[0] as unknown as Record<string, unknown>);
+    current.allow_queries = ['session_snapshot', 'workspace_files', 'workspace_git_status'];
+    const wrapper = mount(FederationSettings);
+    await firstGrant(wrapper).findAll('.fed-check')[3]!.find('input').setValue(true);
+    expect(lastPeerSave().allow_queries).toEqual(['*']);
+  });
+
+  it('已是 ["*"] 时四项显示勾选、给出沙箱提示，取消一项即收窄为显式列表', async () => {
+    const current = (state.federations['core'].peers[0] as unknown as Record<string, unknown>);
+    current.allow_queries = ['*'];
+    const wrapper = mount(FederationSettings);
+    const grant = firstGrant(wrapper);
+    const boxes = grant.findAll('.fed-check input');
+    expect(boxes).toHaveLength(4);
+    expect(boxes.every((b) => (b.element as HTMLInputElement).checked)).toBe(true);
+    // 命中 "*" 必须提示「同时豁免文件系统沙箱」
+    expect(grant.find('.fed-peer-grant__warn').exists()).toBe(true);
+    await grant.findAll('.fed-check')[0]!.find('input').setValue(false);
+    expect(lastPeerSave().allow_queries).toEqual([
+      'workspace_files',
+      'workspace_git_status',
+      'browse_directories',
+    ]);
+  });
+
+  it('与现状等价的勾选不发保存（不产生无意义的配置写回）', async () => {
+    const current = (state.federations['core'].peers[0] as unknown as Record<string, unknown>);
+    current.allow_queries = ['browse_directories'];
+    const wrapper = mount(FederationSettings);
+    await firstGrant(wrapper).findAll('.fed-check')[3]!.find('input').setValue(true); // 已是勾选态
+    const saves = vi
+      .mocked(sendCommand)
+      .mock.calls.filter(([c]) => typeof c === 'object' && 'SaveFederationPeer' in (c as object));
+    expect(saves).toHaveLength(0);
+  });
+});
+
 describe('FederationSettings Core 视角（2026-10 重构）', () => {
   it('多上游：每个 Core 一张卡片，刷新命令定向到各自的 core', () => {
     seed({ multi: true });
@@ -228,6 +307,9 @@ describe('FederationSettings 组建向导（2026-10）', () => {
     state.federationInvites = {};
     state.federation = null;
     state.federationInvite = null;
+    // 错误回执也要清：`waitForInvite` 现在会消费它，跨用例残留会让"无错误
+    // 回执"那条断言假失败（seq 基线只挡历史，不挡同用例内先后顺序）。
+    state.recentErrors = [];
     vi.mocked(sendCommand).mockClear();
   }
 
@@ -379,6 +461,58 @@ describe('FederationSettings 组建向导（2026-10）', () => {
     // 两方向失败后各清理一次（DeleteFederationPeer 定向对应接入方）。
     expect(callsWith('DeleteFederationPeer', 'ai_station').length).toBeGreaterThanOrEqual(1);
     expect(callsWith('DeleteFederationPeer', 'core').length).toBeGreaterThanOrEqual(1);
+  });
+
+  it('邀请失败时转述 Core 的真实文案，而不是前端猜测的原因', async () => {
+    // 默认 250ms 太窄：命令往返本身就可能吃掉窗口，错误回执还没到就超时了。
+    wizardTimeouts.inviteMs = 1200;
+    seedWizard();
+    const wrapper = mount(FederationSettings);
+    await wrapper.find('.fed-create').trigger('click');
+    await wrapper.find('.fed-wizard__go').trigger('click');
+    // 等邀请命令真的发出去（基线在那之后才取，此后入库的才算本次）
+    await vi.waitFor(
+      () => {
+        expect(callsWith('RequestFederationInvite', 'core')).toHaveLength(1);
+      },
+      { timeout: 4000 },
+    );
+    // Core 回错误 → 该方向立刻失败并换向（不必等满 1.2s）
+    state.recentErrors.push({ seq: 1, core: 'core', text: '联邦未监听（listen 为空）或无法推导对外地址' });
+    await vi.waitFor(
+      () => {
+        expect(callsWith('RequestFederationInvite', 'ai_station')).toHaveLength(1);
+      },
+      { timeout: 4000 },
+    );
+    // 换向方向也有自己的错误回执 → 终判文案是它自己的那句
+    state.recentErrors.push({ seq: 2, core: 'ai_station', text: '联邦命令由 echo-agent.federation 模块处理，但该模块未启用' });
+    await vi.waitFor(
+      () => {
+        expect(wrapper.text()).toContain('该模块未启用');
+      },
+      { timeout: 4000 },
+    );
+    // 前端曾经硬编码的猜测必须彻底消失（不再把猜测当诊断结论）
+    expect(wrapper.text()).not.toContain('无对端可达地址');
+  });
+
+  it('没有任何错误回执时用中性超时描述，不断言原因', async () => {
+    wizardTimeouts.inviteMs = 200;
+    seedWizard();
+    const wrapper = mount(FederationSettings);
+    await wrapper.find('.fed-create').trigger('click');
+    await wrapper.find('.fed-wizard__go').trigger('click');
+    await vi.waitFor(
+      () => {
+        expect(wrapper.text()).toContain('未收到错误回执');
+      },
+      { timeout: 6000 },
+    );
+    const text = wrapper.text();
+    // 中性兜底：只陈述"超时且没收到回执"，不猜是未监听还是不可达
+    expect(text).not.toContain('联邦未监听');
+    expect(text).not.toContain('无对端可达地址');
   });
 
   it('节点离线：不可勾选、不计入计划', async () => {

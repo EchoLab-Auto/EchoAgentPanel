@@ -24,6 +24,8 @@ import {
   BROWSE_CACHE_LIMIT,
   SHELL_ENTRIES_LIMIT,
   SHELL_OUTPUT_TAIL,
+  RECENT_ERRORS_LIMIT,
+  lastRecentErrorSeq,
 } from '../state';
 import { sessionScopedKey } from '../keys';
 
@@ -55,6 +57,7 @@ beforeEach(() => {
   state.sessions = [];
   state.browseDirectories = {};
   state.shellTerminals = {};
+  state.recentErrors = [];
   state.activeRegion = null;
   state.activeTeamId = 't';
 });
@@ -170,5 +173,41 @@ describe('shell 终端有界（命令条数 + 单条输出尾部）', () => {
     dispatch(chunk(1, 'world') as never);
     const entry = state.shellTerminals[Object.keys(state.shellTerminals)[0]!]![0]!;
     expect(entry.output).toBe('hello world');
+  });
+});
+
+describe('recentErrors（错误回执入库，2026-11）', () => {
+  /** 一条 `Error` 事件（联邦类失败就是 `session_id: null` 的形状）。 */
+  function errorEvent(message: string) {
+    return { Error: { session_id: null, message } };
+  }
+
+  it('带 core 归属入库，供向导按来源过滤', () => {
+    dispatch(errorEvent('核心侧错误'), 'core');
+    dispatch(errorEvent('单上游错误'), null);
+    expect(state.recentErrors).toHaveLength(2);
+    expect(state.recentErrors[0]).toMatchObject({ core: 'core', text: '核心侧错误' });
+    // 无信封（单上游）时 core 为 null——消费方据此决定要不要接受
+    expect(state.recentErrors[1]).toMatchObject({ core: null, text: '单上游错误' });
+  });
+
+  it('序号单调递增，基线只增不减（供"只认命令之后的新错误"）', () => {
+    const before = lastRecentErrorSeq(state);
+    dispatch(errorEvent('a'), 'core');
+    const mid = lastRecentErrorSeq(state);
+    dispatch(errorEvent('b'), 'core');
+    expect(mid).toBeGreaterThan(before);
+    expect(lastRecentErrorSeq(state)).toBeGreaterThan(mid);
+  });
+
+  it(`超过 ${RECENT_ERRORS_LIMIT} 条后淘汰最旧，长度有界`, () => {
+    for (let i = 0; i < RECENT_ERRORS_LIMIT + 5; i++) {
+      dispatch(errorEvent(`e${i}`), 'core');
+      expect(state.recentErrors.length).toBeLessThanOrEqual(RECENT_ERRORS_LIMIT);
+    }
+    // 最旧的几条已被淘汰，最新一条仍在（否则等于把正在用的回执挤掉了）
+    const texts = state.recentErrors.map((e) => e.text);
+    expect(texts).not.toContain('e0');
+    expect(texts[texts.length - 1]).toBe(`e${RECENT_ERRORS_LIMIT + 4}`);
   });
 });

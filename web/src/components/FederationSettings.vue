@@ -35,10 +35,10 @@ import NeumorphismStatusDot from '@echolab-auto/ui-frame/components/NeumorphismS
 import NeumorphismTextarea from '@echolab-auto/ui-frame/components/NeumorphismTextarea';
 import { state } from '../store';
 import { sendCommand } from '../connection';
-import { currentRegion } from '../state';
+import { currentRegion, lastRecentErrorSeq } from '../state';
 import { federatedPeerLabel } from '../federation-names';
 import type { BackendCommand } from '../protocol';
-import type { FederationPeerInfo, FederationStatus } from '../state';
+import type { FederationPeerInfo, FederationStatus, RecentError } from '../state';
 
 const props = defineProps<{
   activeSessionId?: string | null;
@@ -369,12 +369,23 @@ async function attemptPair(
   if (!inviterNode.online || !joinerNode.online) {
     return { ok: false, reason: '节点离线（命令无法送达）' };
   }
-  // 1. 邀请方生成邀请串（等待**新的**邀请事件回程）。
+  // 1. 邀请方生成邀请串（等待**新的**邀请事件回程；同时收该 Core 的错误回执）。
   const before = inviteOf(inviter);
   requestInvite(inviter);
-  const invite = await waitForInvite(inviter, before, wizardTimeouts.inviteMs);
+  const { invite, error: inviteError } = await waitForInvite(
+    inviter,
+    before,
+    wizardTimeouts.inviteMs,
+  );
   if (!invite) {
-    return { ok: false, reason: `「${inviter}」未返回邀请串（联邦未监听 / 无对端可达地址）` };
+    // 有 Core 的真实原因就如实转述（不再用前端猜测替换诊断结论）。
+    if (inviteError) {
+      return { ok: false, reason: `「${inviter}」邀请失败：${inviteError}` };
+    }
+    return {
+      ok: false,
+      reason: `「${inviter}」在 ${formatWait(wizardTimeouts.inviteMs)} 内未返回邀请串（未收到错误回执；检查该 Core 是否加载联邦模块、日志是否报错）`,
+    };
   }
   const parsed = parseInvite(invite);
   if (!parsed) return { ok: false, reason: '邀请串解析失败（须为 echofed://host:port#token）' };
@@ -434,14 +445,52 @@ function waitForPairLink(a: TopoNode, b: TopoNode, ms: number): Promise<boolean>
   });
 }
 
-/** 等待某 Core 返回**新的**邀请串（事件异步到达；超时返回 null）。 */
-function waitForInvite(core: string, before: string, ms: number): Promise<string | null> {
+/** 等待时长的可读形式：≥1s 用秒（8s），不足用毫秒（250ms）。 */
+function formatWait(ms: number): string {
+  return ms >= 1000 ? `${Math.round(ms / 1000)}s` : `${Math.round(ms)}ms`;
+}
+
+/**
+ * 等待某 Core 返回**新的**邀请串；同时盯 `Error` 事件（2026-11）。
+ *
+ * ## 为什么必须同时盯错误
+ *
+ * 此前这里只看"邀请串事件有没有到达"，超时就回一句**硬编码猜测**：
+ * `「X」未返回邀请串（联邦未监听 / 无对端可达地址）`。那句话是前端编的，
+ * 与 Core 的实际失败原因常常不符——实测 docker-bin 那条链路上，3133 未监听
+ * **是正常状态**（缺省合并：联邦并入管理端口 3132），对端 `online=true`、
+ * 认证 `ok`，真正的原因 Core 已经用 `Error` 事件回过（进 toast 后 8 秒消失）。
+ * 界面于是把一个错误猜测当成诊断结论，把人引向完全错误的方向。
+ *
+ * 现在：窗口内同 core 的 `Error` 优先作为原因；确实没有任何错误回执时，才用
+ * 一句**中性**的"超时"描述（不断言原因）。
+ *
+ * ## core 归属匹配
+ *
+ * 单上游时 `store.dispatch` 拿不到上游名（无信封），`recentErrors[].core`
+ * 为 `null`——这与 `sendTo` 的加壳判据（`upstreams.length > 1`）是同一条件，
+ * 两处必须一致，否则单上游部署永远匹配不到错误。
+ */
+function waitForInvite(
+  core: string,
+  before: string,
+  ms: number,
+): Promise<{ invite: string | null; error: string | null }> {
+  const multi = state.upstreams.length > 1;
+  const belongsHere = (entry: RecentError) => entry.core === core || (!multi && entry.core == null);
+  // 基线序号：只认"我发出命令之后"入库的错误。用序号而不是时间戳——同毫秒
+  // 内先后发出的两条命令会撞时间戳，序号单调且不受上限淘汰影响。
+  const baseline = lastRecentErrorSeq(state);
   return new Promise((resolve) => {
     const start = Date.now();
     const tick = () => {
       const cur = inviteOf(core);
-      if (cur && cur !== before) return resolve(cur);
-      if (Date.now() - start >= ms) return resolve(null);
+      if (cur && cur !== before) return resolve({ invite: cur, error: null });
+      const failure = state.recentErrors.find(
+        (entry) => entry.seq > baseline && belongsHere(entry),
+      );
+      if (failure) return resolve({ invite: null, error: failure.text });
+      if (Date.now() - start >= ms) return resolve({ invite: null, error: null });
       window.setTimeout(tick, 120);
     };
     tick();
@@ -623,6 +672,93 @@ function applyAdvertisedUrl(core: string, p: FederationPeerInfo) {
   });
 }
 
+// ── 行内放行（2026-11）：查询白名单的就地开关 ──
+//
+// 为什么不用编辑表单：目录选择器看不到对端目录时，第一件事就是"给对方开
+// browse_directories"，而走表单是"打开表单 → 找到四项复选框 → 勾 → 保存"
+// 四步。放行是高频小操作，不该和"改地址/换密钥"这种低频大操作挤一个入口。
+//
+// 语义与表单**完全一致**（用户指定）：四项全选塌缩为 `["*"]`。注意 `["*"]`
+// 除放行全部查询外还豁免执行端文件系统沙箱（ExecutorPolicy::is_full_access），
+// 等于让对端读本机任意可读路径——所以命中时在行内给一句显式说明。
+/** 行内放行已发保存、尚未收到回执的 peer（`core|name`）。 */
+const querySaving = ref<string[]>([]);
+
+/** 行内放行标识：多上游下同名 peer 可能存在于不同 Core。 */
+function grantKey(core: string, name: string): string {
+  return `${core}|${name}`;
+}
+
+/** 该 peer 当前放行的查询种类（`*` = 四项全放行）。 */
+function peerQueryKeys(p: FederationPeerInfo): string[] {
+  const allowed = p.allow_queries ?? [];
+  if (allowed.includes('*')) return QUERY_KINDS.map((k) => k.key);
+  return allowed.filter((q) => QUERY_KINDS.some((k) => k.key === q));
+}
+
+/**
+ * 行内勾选即保存。
+ *
+ * 两个必须显式处理的点：
+ *
+ * 1. **必须带上现有 `url`**：Core 侧 url 是原样写回（只有 token 有"空 = 保留
+ *    旧值"的继承规则，见 `admin::resolve_token`），传空串会把主动连接地址
+ *    抹成"仅接受连入"。
+ * 2. **pending 期间不再发**：保存是整条 peer 的覆盖写，两次勾选各带自己的
+ *    旧值会互相抹平（第二个请求看不到第一个未落地的结果）。
+ */
+function togglePeerQuery(core: string, p: FederationPeerInfo, key: string, checked: boolean) {
+  const pending = grantKey(core, p.name);
+  if (querySaving.value.includes(pending)) return;
+  const current = peerQueryKeys(p);
+  const next = checked
+    ? Array.from(new Set([...current, key]))
+    : current.filter((k) => k !== key);
+  // 全选塌缩为 "*"（与编辑表单 savePeer 同一规则）。
+  const allowQueries = next.length === QUERY_KINDS.length ? ['*'] : next;
+  // 与现状等价就不发（重复点同一状态不该产生一次配置写回）。
+  if (JSON.stringify(allowQueries) === JSON.stringify(p.allow_queries ?? [])) return;
+  querySaving.value = [...querySaving.value, pending];
+  sendTo(core, {
+    SaveFederationPeer: {
+      peer: {
+        name: p.name,
+        url: p.url ?? '',
+        token: '',
+        token_set: !!p.token_set,
+        allow_tools: p.allow_tools ?? [],
+        allow_subagent: !!p.allow_subagent,
+        require_confirm: p.require_confirm ?? [],
+        allow_queries: allowQueries,
+        // 运行期统计（Core 侧维护）
+        consecutive_failures: 0,
+        active_turns: 0,
+        link: 'Offline',
+      },
+    },
+  });
+  // 兜底放开：成功时由下一份 FederationStatus 清掉（见下方 watch），
+  // 失败时只有 Error 事件（不带状态）——不超时放开会让勾选框永久禁用。
+  window.setTimeout(() => {
+    querySaving.value = querySaving.value.filter((k) => k !== pending);
+  }, 4000);
+}
+
+/**
+ * 保存回执 = 新的一份 FederationStatus：签名变化即放开 pending。
+ *
+ * 签名只取 peer 名与查询白名单（本功能唯一改动的字段），避免在线状态/负载
+ * 抖动这类高频变化也触发重算。
+ */
+watch(
+  () =>
+    cards.value
+      .map((c) => c.peers.map((p) => `${p.name}:${(p.allow_queries ?? []).join(',')}`).join(';'))
+      .join('|'),
+  () => {
+    if (querySaving.value.length) querySaving.value = [];
+  },
+);
 // ── 邀请串解析（与 echo-federation invite.rs 同规则：
 //    echofed://host:port?name=<别名>#<token>）──
 function parseInvite(raw: string): { url: string; token: string; name: string | null } | null {
@@ -1090,6 +1226,30 @@ function migrateSession() {
                   改用此地址
                 </button>
               </div>
+              <!-- 行内放行（2026-11）：勾选即保存，不必打开编辑表单 -->
+              <div class="fed-peer-grant">
+                <div class="fed-peer-grant__label">
+                  允许对端查询：
+                  <span
+                    v-if="querySaving.includes(grantKey(c.name, p.name))"
+                    class="fed-peer-grant__saving"
+                  >保存中…</span>
+                </div>
+                <div class="fed-checks">
+                  <div v-for="kind in QUERY_KINDS" :key="kind.key" class="fed-check">
+                    <NeumorphismCheckbox
+                      :model-value="peerQueryKeys(p).includes(kind.key)"
+                      :size="16"
+                      :disabled="querySaving.includes(grantKey(c.name, p.name))"
+                      :label="kind.label"
+                      @update:model-value="(v: boolean) => togglePeerQuery(c.name, p, kind.key, v)"
+                    />
+                  </div>
+                </div>
+                <div v-if="(p.allow_queries ?? []).includes('*')" class="fed-peer-grant__warn">
+                  当前为「全部查询」——同时豁免对端的文件系统沙箱（对端可读本机任意可读路径）
+                </div>
+              </div>
             </div>
             <div class="fed-peer-meta">
               {{ p.token_set ? '已配置密钥' : '无密钥' }}
@@ -1508,6 +1668,25 @@ function migrateSession() {
 .fed-peer-drift-apply {
   padding: 0 6px;
   font-size: 11px;
+}
+.fed-peer-grant {
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px dashed var(--nm-border-color);
+}
+.fed-peer-grant__label {
+  font-size: 11.5px;
+  color: var(--nm-text-secondary);
+  margin-bottom: 3px;
+}
+.fed-peer-grant__saving {
+  margin-left: 6px;
+  color: var(--nm-text-placeholder);
+}
+.fed-peer-grant__warn {
+  margin-top: 3px;
+  font-size: 11px;
+  color: var(--panel-warn, #d97706);
 }
 .fed-peer-meta {
   font-size: 12px;

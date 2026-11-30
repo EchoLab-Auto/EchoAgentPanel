@@ -1019,6 +1019,34 @@ export interface Toast {
   kind: 'info' | 'success' | 'error';
 }
 
+/**
+ * 一条 `Error` 事件的持久化形态（见 [`AppState.recentErrors`]）。
+ *
+ * `core` 为 `null` = 单上游无壳场景（`store.dispatch` 没拿到上游名）；消费方
+ * 必须按"当前是否多上游"决定要不要接受 null——这与 `sendTo` 的加壳判据
+ * （`upstreams.length > 1`）是同一条件，两处必须一致，否则永远匹配不上。
+ */
+export interface RecentError {
+  /** 进程内单调递增序号：消费方用「发出命令前的最大值」做基线，只认新条目。
+   * 用序号而不是时间戳/数组下标：时间戳会被同毫秒的两条命令混淆，下标会被
+   * 上限淘汰（splice 从头部删）打乱。 */
+  seq: number;
+  core: string | null;
+  text: string;
+}
+
+/** `recentErrors` 常驻上限（够一次向导的两方向重试 + 并发操作）。 */
+export const RECENT_ERRORS_LIMIT = 8;
+
+/** `RecentError.seq` 的发号器（纯内存，进程内唯一即可）。 */
+let recentErrorSeq = 0;
+
+/** 当前已入库的最大序号（消费方发命令前的基线）。 */
+export function lastRecentErrorSeq(state: AppState): number {
+  const last = state.recentErrors[state.recentErrors.length - 1];
+  return last ? last.seq : 0;
+}
+
 export interface ContextSnapshotData {
   /** 快照归属的会话 id（多会话，2026-09；未指定时为 undefined） */
   session_id?: string | null;
@@ -1226,6 +1254,19 @@ export interface AppState {
     }
   >;
   toasts: Toast[];
+  /**
+   * 最近的 `Error` 事件（带来源 core 归属，2026-11）。
+   *
+   * 为什么需要它：`toasts` 是**给人看的**，不带 core、也不能被程序消费——
+   * 于是联邦组建向导只能靠"邀请串事件有没有到达"判失败，失败原因只能猜
+   * （`未返回邀请串（联邦未监听 / 无对端可达地址）`）。而 Core 其实回过
+   * 真实原因（`联邦未监听（listen 为空）…` / `…该模块未启用`），它进了
+   * toast 就没入库，8 秒后从界面消失。
+   *
+   * 只保留最近 [`RECENT_ERRORS_LIMIT`] 条：消费方（向导）只需要"我发命令
+   * 之后新到的那条"，历史再长没有价值，留着只会无界增长。
+   */
+  recentErrors: RecentError[];
   /** 目录选择器浏览结果（RequestBrowseDirectories 响应，2026-10）：
    * 键 = 复合 (activeRegion, 请求 path \u0000 '' 表示根列表) → 结果。
    * 每次浏览（进目录/换位置）一次请求一次响应（乱序到达按 path 键隔离）。 */
@@ -1372,6 +1413,7 @@ export function initialState(): AppState {
     instanceUiByKey: {},
     sessionHistory: {},
     toasts: [],
+    recentErrors: [],
     browseDirectories: {},
     remoteApiProfiles: {},
     apiTests: {},
@@ -2393,6 +2435,18 @@ export function reduce(state: AppState, event: BackendEvent, entry?: string): Ap
         freezeStreams(state, e.session_id);
         // 错误同样中断本轮：残留 running 工具行一并收尾（否则永久读秒）。
         settleRunningTools(state, e.session_id);
+      }
+      // 入库一份带 core 归属的副本（`AppState.recentErrors`）：toast 是给人
+      // 看的、不带归属、会被自动消隐，而联邦组建向导要的是"我刚发的命令
+      // 换回了什么原因"。不带这一步，向导只能猜（2026-11 实测：Core 明确回
+      // 「联邦未监听（listen 为空）…」，界面显示的却是前端硬编码的猜测）。
+      state.recentErrors.push({
+        seq: ++recentErrorSeq,
+        core: payloadCore(event),
+        text: truncate(e.message, 512),
+      });
+      if (state.recentErrors.length > RECENT_ERRORS_LIMIT) {
+        state.recentErrors.splice(0, state.recentErrors.length - RECENT_ERRORS_LIMIT);
       }
       pushToast(state, e.message, 'error');
       return state;
