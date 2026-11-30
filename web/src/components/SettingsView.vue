@@ -64,6 +64,7 @@ const LogView = lazy(() => import('./LogView.vue'), 'LogView');
 const FederationSettings = lazy(() => import('./FederationSettings.vue'), 'FederationSettings');
 const UpstreamsSettings = lazy(() => import('./UpstreamsSettings.vue'), 'UpstreamsSettings');
 const SelfUpdateSettings = lazy(() => import('./SelfUpdateSettings.vue'), 'SelfUpdateSettings');
+const ProxySettings = lazy(() => import('./ProxySettings.vue'), 'ProxySettings');
 const PanelSecuritySettings = lazy(
   () => import('./PanelSecuritySettings.vue'),
   'PanelSecuritySettings',
@@ -2583,6 +2584,9 @@ watch(
       <!-- 系统工作区：框架自更新 -->
       <div v-else-if="activeCategory === 'system'" class="caps-workspace">
         <div class="caps-detail-pane">
+          <!-- 出口代理在前：自更新要靠网络下载，先回答"能不能出去"。 -->
+          <ProxySettings />
+          <NeumorphismDivider />
           <SelfUpdateSettings />
         </div>
       </div>

@@ -204,6 +204,9 @@ export const MODULE_KIND_LABELS: Record<string, string> = {
    *  注册表 / 事件日志 / 配置存储 / 循环驱动。**不可禁用**——Core 侧写
    *  `enabled = false` 会让启动失败并点名。 */
   kernel: '运行地基',
+  /** 网络地基：出口代理（订阅 / 节点 / 进程托管）。进程级——它回答的是
+   *  "Core 怎么出去"，不是某个人格的能力。 */
+  networking: '网络',
 };
 /**
  * 内置工具集模块的 id（包级门控的判据源）。

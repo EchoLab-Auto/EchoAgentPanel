@@ -150,7 +150,7 @@ describe('包维度门控模块清单（单一来源）', () => {
 
   it('模块 kind 中文显示名覆盖 Core ModuleKind 全部 wire 名（含 interaction=交互）', () => {
     // Core 端 echo-module::ModuleKind 的 as_str 全集（新增 kind 必须同步标签）。
-    const kinds = ['skill', 'tool', 'provider', 'loop', 'instance', 'orchestration', 'management', 'interaction', 'session', 'federation', 'security', 'kernel', 'panel'];
+    const kinds = ['skill', 'tool', 'provider', 'loop', 'instance', 'orchestration', 'management', 'interaction', 'session', 'federation', 'security', 'kernel', 'panel', 'networking'];
     for (const kind of kinds) {
       expect(MODULE_KIND_LABELS[kind], `缺少 kind 显示名: ${kind}`).toBeTruthy();
     }
