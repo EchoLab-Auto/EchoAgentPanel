@@ -2099,7 +2099,6 @@ function mediaSrc(img: string): string {
         :session-id="props.sessionId"
         @select="(id, core) => emit('selectTeam', id, core)"
       />
-      />
       <!-- 配置当前 Agent：跳转到资源页并打开该 team 的配置编辑 -->
       <NeumorphismButton
         class="ctx-entry"
