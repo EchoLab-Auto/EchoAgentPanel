@@ -147,13 +147,25 @@ export function balanceKindOf(
   const spec = specFor(table, provider);
   if (spec && spec.balance !== 'none') return spec.balance;
   // 没有表（老 Core）：退回加表之前的行为——只认 DeepSeek 域名。
-  if (!channels.length) {
-    return (baseUrl ?? '').includes('deepseek.com') ? 'money' : 'none';
-  }
+  if (!channels.length) return fallbackBalance(baseUrl ?? '');
   const hitsDomain = channels.some((channel) =>
     (channel.balance_domains ?? []).some(
       (domain) => domain.length > 0 && (baseUrl ?? '').includes(domain),
     ),
   );
   return hitsDomain ? 'money' : 'none';
+}
+
+/**
+ * 老 Core 兜底的余额判定：**只认 Domain，不认 provider 名**。
+ *
+ * 域名取自 [`FALLBACK_CHANNEL.balance_domains`]——把它留在数据结构里而不是写成
+ * 行内的 `includes('…')`，是为了让"这是一份退化数据"和"这是一段能力判定"在
+ * 代码里长得不一样（后者会被 `panel-renders-only.test.ts` 拦下）。
+ */
+function fallbackBalance(baseUrl: string): BalanceKind {
+  const domains = FALLBACK_CHANNEL.balance_domains ?? [];
+  return domains.some((domain) => domain.length > 0 && baseUrl.includes(domain))
+    ? 'money'
+    : 'none';
 }

@@ -320,10 +320,12 @@ function openAdd() {
   editingProfile.value = null;
   editName.value = '';
   profileName.value = '';
-  // 添加模式：空表单，默认「中转网关 / 第三方（OpenAI 兼容）」——最常见的
-  // 自建网关场景；其它通道点快速模板一键填充（模板按大类分组，见模板区）。
-  provider.value = 'third-party';
-  category.value = 'gateway';
+  // 添加模式：默认落到 Core 表里的第一条网关通道（通常就是「第三方 OpenAI
+  // 兼容」——最常见的自建网关场景）；老 Core 没有表时留空，由用户手填。
+  // 这里不写死通道名：面板不认识任何通道（见 document/dev/frontend-boundary.md）。
+  const defaultChannel = specsInCategory(channelTable.value, 'gateway')[0];
+  provider.value = defaultChannel?.provider ?? '';
+  category.value = defaultChannel?.category ?? 'gateway';
   model.value = '';
   baseUrl.value = '';
   thinking.value = 'enabled';
@@ -1119,11 +1121,13 @@ watch(
           v-model="baseUrl"
           :placeholder="currentSpec.base_url_placeholder || currentSpec.defaults.base_url"
         />
-        <div v-if="provider === 'third-party'" class="muted field-hint">
-          第三方服务需为 OpenAI 兼容接口；若网关提供 /anthropic 端点也会自动识别。
-        </div>
       </template>
-      <div v-else class="muted field-hint">{{ currentSpec.base_url.note }}</div>
+      <!-- 字段的说明一律来自 Core 的 note（不生效的原因 / 语义偏差）。
+           此前"网关也可提供 /anthropic 端点"这句写死在前端按 provider 名判定，
+           那既是一份平行的能力知识，也随通道增删而漏。 -->
+      <div v-if="currentSpec.base_url.note" class="muted field-hint">
+        {{ currentSpec.base_url.note }}
+      </div>
 
       <template v-if="currentSpec.api_key.used">
         <label>
@@ -1135,7 +1139,9 @@ watch(
           :placeholder="api?.api_key_set ? '••••••••' : '输入 API Key'"
         />
       </template>
-      <div v-else class="muted field-hint">{{ currentSpec.api_key.note }}</div>
+      <div v-if="currentSpec.api_key.note" class="muted field-hint">
+        {{ currentSpec.api_key.note }}
+      </div>
 
       <div v-if="currentSpec.thinking.used || currentSpec.reasoning.used" class="form-row">
         <div v-if="currentSpec.thinking.used">
@@ -1147,14 +1153,11 @@ watch(
           <NeumorphismSelect v-model="reasoning" :options="REASONING_OPTIONS" />
         </div>
       </div>
-      <!-- 字段虽可见但语义有偏差时（如 OpenAI 的思考模式只是推理总闸）也说明一句 -->
-      <div v-if="currentSpec.thinking.used && currentSpec.thinking.note" class="muted field-hint">
+      <!-- 语义偏差与"不生效"同一条渲染规则：有 note 就显示一句（内容全由 Core 给） -->
+      <div v-if="currentSpec.thinking.note" class="muted field-hint">
         {{ currentSpec.thinking.note }}
       </div>
-      <div v-if="!currentSpec.thinking.used" class="muted field-hint">
-        {{ currentSpec.thinking.note }}
-      </div>
-      <div v-if="!currentSpec.reasoning.used" class="muted field-hint">
+      <div v-if="currentSpec.reasoning.note" class="muted field-hint">
         {{ currentSpec.reasoning.note }}
       </div>
       <!-- 出口代理（2026-12）：按通道开关，不是全局开关。
