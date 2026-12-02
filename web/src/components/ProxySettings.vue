@@ -52,6 +52,8 @@ interface ProxySettings {
   binary_path: string;
   /** GitHub 加速前缀（逗号分隔）。空 = 用内置候选；direct = 只用直连。 */
   download_mirror: string;
+  /** systemd 作用域：`auto` / `system` / `user`。 */
+  service_scope: string;
   unit_name: string;
   allowed_countries: string;
   exclude_keywords: string[];
@@ -627,6 +629,18 @@ onUnmounted(() => {
       </div>
       <div v-if="!draft" class="proxy-settings__muted">读取中…</div>
       <div v-else class="proxy-settings__form">
+        <label class="proxy-settings__field">
+          <span class="proxy-settings__label">服务作用域</span>
+          <NeumorphismInput v-model="draft.service_scope" placeholder="auto" />
+          <span class="proxy-settings__hint">
+            auto / system / user。代理单元跑在哪个 systemd manager 里——必须与 Core
+            自己的归属一致，否则拿不到状态也停不掉（症状是
+            Failed to connect to bus: No medium found）。
+            auto 会读 ECHO_SERVICE_SCOPE，没有则探测 /etc/systemd/system 下有没有
+            Core 的 unit 文件。
+          </span>
+        </label>
+
         <label class="proxy-settings__field">
           <span class="proxy-settings__label">下载镜像</span>
           <NeumorphismInput v-model="draft.download_mirror" placeholder="留空 = 内置候选（ghfast.top 等）；direct = 只用 GitHub 直连" />
