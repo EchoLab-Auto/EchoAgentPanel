@@ -34,7 +34,13 @@ export type BackendCommand = { "SendMessage": { session_id: string, content: str
 /**
  * 面板随消息拖入的文件（字节内嵌，Core 负责落盘并告知 agent 路径）。
  */
-files: Array<PendingFile>, team_id?: string | null, } } | { "SwitchModel": { model: string, } } | { "SwitchProvider": { provider: string, } } | { "SetSystemPrompt": { prompt: string, } } | "RequestSystemPrompt" | { "UpdateApiConfig": { name: string, provider: string, model: string, base_url: string, api_key: string, thinking?: ThinkingMode | null, reasoning_effort?: ReasoningEffort | null, } } | { "SwitchApi": { name: string, } } | { "SetSessionApi": { team_id: string | null, session_id: string, profile: string, } } | { "ClearSessionApi": { team_id: string | null, session_id: string, } } | { "RequestRemoteApiProfiles": { peer: string, } } | { "TestApi": { name: string, } } | { "QueryApiBalance": { name: string, } } | { "QueryApiMetrics": { name: string, } } | { "DeleteApi": { name: string, } } | { "RenameApi": { from: string, to: string, } } | "StartChatGptLogin" | "CancelChatGptLogin" | { "SubmitChatGptLoginCode": { input: string, } } | "RequestChatGptStatus" | "RequestState" | { "ToggleSkill": { name: string, enabled: boolean, } } | { "ToggleTool": { name: string, enabled: boolean, } } | { "SaveSkill": { name: string, description: string, keywords: Array<string>, always: boolean, category: string, content: string, 
+files: Array<PendingFile>, team_id?: string | null, } } | { "SwitchModel": { model: string, } } | { "SwitchProvider": { provider: string, } } | { "SetSystemPrompt": { prompt: string, } } | "RequestSystemPrompt" | { "UpdateApiConfig": { name: string, provider: string, model: string, base_url: string, api_key: string, thinking?: ThinkingMode | null, reasoning_effort?: ReasoningEffort | null, 
+/**
+ * 这一家要不要走出口代理（三态）。`None` = 不改（保持原值）——
+ * 面板与 CLI 都可能只改其中几个字段，缺省当成 `auto` 会把用户
+ * 显式设过的 `always` 悄悄重置掉。
+ */
+proxy?: ProxyMode | null, } } | { "SwitchApi": { name: string, } } | { "SetSessionApi": { team_id: string | null, session_id: string, profile: string, } } | { "ClearSessionApi": { team_id: string | null, session_id: string, } } | { "RequestRemoteApiProfiles": { peer: string, } } | { "TestApi": { name: string, } } | { "QueryApiBalance": { name: string, } } | { "QueryApiMetrics": { name: string, } } | { "DeleteApi": { name: string, } } | { "RenameApi": { from: string, to: string, } } | "StartChatGptLogin" | "CancelChatGptLogin" | { "SubmitChatGptLoginCode": { input: string, } } | "RequestChatGptStatus" | "RequestState" | { "ToggleSkill": { name: string, enabled: boolean, } } | { "ToggleTool": { name: string, enabled: boolean, } } | { "SaveSkill": { name: string, description: string, keywords: Array<string>, always: boolean, category: string, content: string, 
 /**
  * 系统提示词 skill（system: true）：内容注入 base 区。
  */
@@ -1318,7 +1324,11 @@ path: string, is_dir: boolean,
  * 文件字节数（目录为 0）。
  */
 size: number, };
-export type ApiProfileInfo = { name: string, provider: string, model: string, base_url: string, api_key_set: boolean, thinking: ThinkingMode, reasoning_effort: ReasoningEffort, };
+export type ApiProfileInfo = { name: string, provider: string, model: string, base_url: string, api_key_set: boolean, thinking: ThinkingMode, reasoning_effort: ReasoningEffort, 
+/**
+ * 这一家走不走出口代理（面板据此渲染三态选择）。
+ */
+proxy: ProxyMode, };
 export type SessionApiOverrideEntry = { 
 /**
  * 会话 id（含通道前缀，如 `local:tui::local_user`）。
@@ -1397,6 +1407,7 @@ calls: number,
 est_cost?: number | null, };
 export type ThinkingMode = "enabled" | "disabled";
 export type ReasoningEffort = "low" | "high" | "max";
+export type ProxyMode = "auto" | "always" | "never";
 export type FederationPeerInfo = { name: string, url: string, token?: string, token_set: boolean, allow_tools: Array<string>, require_confirm: Array<string>, allow_queries: Array<string>, allow_subagent: boolean, link: FederationLinkState, consecutive_failures: number, last_error?: string | null, last_online_at?: number | null, last_advertise?: string | null, 
 /**
  * 节点身份（Link Up 后解析到的 node_id）。

@@ -59,6 +59,7 @@ function seedProfiles() {
       api_key_set: true,
       thinking: 'enabled',
       reasoning_effort: 'max',
+      proxy: 'auto',
     },
     {
       name: 'openai',
@@ -68,6 +69,7 @@ function seedProfiles() {
       api_key_set: false,
       thinking: 'enabled',
       reasoning_effort: 'max',
+      proxy: 'auto',
     },
   ];
 }

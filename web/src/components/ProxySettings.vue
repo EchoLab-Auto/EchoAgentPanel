@@ -69,6 +69,16 @@ interface ProxySettings {
  * 必然先超时——用户看到"失败"而 Core 还在跑。所以写方法只负责"开始"，
  * 这里回答"到哪了"。
  */
+/** 代理组里的一个节点（与 Core 的 `picker::GroupNode` 投影同形）。 */
+interface ProxyNode {
+  name: string;
+  /** mihomo 的类型（Shadowsocks / Vmess / Hysteria2 / Direct…） */
+  type: string;
+  /** 最近一次测速结果；`null` = **还没测过**（不是"不通"）。 */
+  delay_ms: number | null;
+  current: boolean;
+}
+
 interface ProxyTask {
   /** install / start / restart / refresh / pick；空 = 从未跑过 */
   kind: string;
@@ -259,6 +269,85 @@ const flowSteps = computed<FlowStep[]>(() => {
 });
 
 const doneCount = computed(() => flowSteps.value.filter((step) => step.state === 'done').length);
+
+// ── 节点列表（2026-12：像 Clash 一样直接点选）─────────────────────
+//
+// 为什么单独一个列表而不是只留「重新挑节点」：自动挑选是"给我一个能用的"，
+// 而用户经常有更具体的要求——"我要香港那个"、"这个节点今天快"。只给自动
+// 挑选等于把"选哪个"这件事从用户手里拿走了。
+const nodes = ref<ProxyNode[]>([]);
+const nodesLoading = ref(false);
+const nodesError = ref('');
+/** 正在切换的节点名（只有一个，避免连点造成多次 PUT 竞争）。 */
+const selecting = ref('');
+
+/** 延迟的展示：未测过 / 毫秒 / 颜色分档。 */
+function delayText(delay: number | null): string {
+  if (delay === null) return '未测速';
+  return `${delay} ms`;
+}
+
+/** 延迟分档（<150 绿 / <400 黄 / 其它红），与 Clash 的观感一致。 */
+function delayTone(delay: number | null): 'ok' | 'warn' | 'bad' | 'idle' {
+  if (delay === null) return 'idle';
+  if (delay < 150) return 'ok';
+  if (delay < 400) return 'warn';
+  return 'bad';
+}
+
+/** 拉节点列表。代理没在跑时是**预期**错误（控制口不通），不弹红条。 */
+async function loadNodes(force = false) {
+  if (!running.value) {
+    nodes.value = [];
+    nodesError.value = '';
+    return;
+  }
+  nodesLoading.value = true;
+  try {
+    const data = (await invokeService(SERVICE, 'proxy.nodes')) as {
+      nodes?: ProxyNode[];
+      current?: string;
+    };
+    nodes.value = data.nodes ?? [];
+    nodesError.value = '';
+  } catch (error) {
+    nodesError.value = error instanceof Error ? error.message : String(error);
+    // 轮询失败不弹 message（会每几秒刷一次），只有主动点「刷新节点」才报。
+    if (force) fail(error);
+  } finally {
+    nodesLoading.value = false;
+  }
+}
+
+/**
+ * 切到指定节点。
+ *
+ * `proxy.select` 是**同步**的（切换毫秒级 + 一次 trace ≤10s），所以这里可以
+ * 直接等结果并把落地/出口报给用户——不需要任务槽那套轮询。切完立刻重拉列表，
+ * 让"当前"标记跟着动。
+ */
+async function selectNode(node: ProxyNode) {
+  if (selecting.value || node.current || taskRunning.value) return;
+  selecting.value = node.name;
+  message.value = null;
+  try {
+    const data = (await invokeService(SERVICE, 'proxy.select', { name: node.name })) as {
+      node?: string;
+      location?: string;
+      exit_ip?: string;
+    };
+    const parts = [data.node ?? node.name];
+    if (data.location) parts.push(`落地 ${data.location}`);
+    if (data.exit_ip) parts.push(`出口 ${data.exit_ip}`);
+    succeed(`已切换到 ${parts.join(' · ')}`);
+    await refresh(true);
+    await loadNodes();
+  } catch (error) {
+    fail(error);
+  } finally {
+    selecting.value = '';
+  }
+}
 
 /** 主按钮是否可用：二进制就位且订阅已配置（否则点了只会得到一句错误）。 */
 const canStart = computed(() => binaryReady.value && subscriptionReady.value);
@@ -480,13 +569,26 @@ function scheduleNext() {
   timer = window.setTimeout(async () => {
     // 页面不可见时不打接口——切到别的设置页还继续轮询就是纯浪费。
     // `busy` 时也跳过（那次操作自己有回执，插进去的刷新只会抢锁）。
-    if (document.visibilityState === 'visible' && !busy.value) await refresh();
+    if (document.visibilityState === 'visible' && !busy.value) {
+      await refresh();
+      // 节点列表跟状态同频刷新：它只多一次本地 HTTP（控制口在 127.0.0.1），
+      // 但能让"当前"标记与延迟跟着变——否则手动切过节点后列表还停在旧值。
+      // 正在切换 / 有后台任务时跳过：那两类操作会自己改列表。
+      if (!selecting.value && !taskRunning.value && !nodesLoading.value) {
+        void loadNodes();
+      }
+    }
     scheduleNext();
   }, delay);
 }
 
 onMounted(() => {
-  void refresh(true);
+  // 先拿状态再拿节点：节点列表只有在"代理在跑"时才有意义（`loadNodes` 也
+  // 依赖 `running` 判断），顺序反了会白发一次必然失败的请求。
+  void (async () => {
+    await refresh(true);
+    await loadNodes();
+  })();
   scheduleNext();
 });
 onUnmounted(() => {
@@ -618,6 +720,47 @@ onUnmounted(() => {
         </div>
       </div>
       <div v-if="busy" class="proxy-settings__muted">{{ busy }} 中…</div>
+    </NeumorphismCard>
+
+    <!-- 节点列表（2026-12）：像 Clash 一样直接点选。
+         自动挑选解决"给我一个能用的"，但用户经常有更具体的要求——所以要
+         能看见全部节点、看见延迟、看见哪个是当前的，并且点一下就切过去。 -->
+    <NeumorphismCard v-if="running" class="proxy-settings__card proxy-settings__nodes">
+      <div class="proxy-settings__head">
+        <span class="proxy-settings__title">节点</span>
+        <div class="proxy-settings__nodes-head-right">
+          <span class="proxy-settings__muted">
+            {{ nodes.length }} 个<template v-if="nodesLoading"> · 刷新中…</template>
+          </span>
+          <NeumorphismButton :size="28" variant="glass" :disabled="nodesLoading || !!selecting" @click="loadNodes(true)">
+            刷新
+          </NeumorphismButton>
+        </div>
+      </div>
+      <div v-if="nodesError" class="proxy-settings__error">{{ nodesError }}</div>
+      <div v-else-if="nodes.length === 0 && !nodesLoading" class="proxy-settings__muted">
+        还没有节点（订阅没拉到？先点「同步订阅」）
+      </div>
+      <ul v-else class="proxy-settings__node-list">
+        <li
+          v-for="node in nodes"
+          :key="node.name"
+          class="proxy-settings__node"
+          :class="{
+            'proxy-settings__node--current': node.current,
+            'proxy-settings__node--busy': selecting === node.name,
+          }"
+          :title="node.current ? '当前节点' : '点击切换到这个节点'"
+          @click="selectNode(node)"
+        >
+          <span class="proxy-settings__node-dot" :class="{ 'proxy-settings__node-dot--on': node.current }" />
+          <span class="proxy-settings__node-name">{{ node.name }}</span>
+          <span v-if="node.type" class="proxy-settings__node-type">{{ node.type }}</span>
+          <span class="proxy-settings__node-delay" :class="`proxy-settings__node-delay--${delayTone(node.delay_ms)}`">
+            {{ selecting === node.name ? '切换中…' : delayText(node.delay_ms) }}
+          </span>
+        </li>
+      </ul>
     </NeumorphismCard>
 
     <NeumorphismDivider />
@@ -873,6 +1016,87 @@ onUnmounted(() => {
 }
 .proxy-settings__step-badge--muted {
   background: color-mix(in srgb, currentColor 8%, transparent);
+  color: var(--nm-text-secondary);
+}
+.proxy-settings__nodes-head-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.proxy-settings__node-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  /* 节点多时只滚列表本身：整页跟着变长会让"设置"那块被推到看不见的地方。 */
+  max-height: 340px;
+  overflow-y: auto;
+}
+.proxy-settings__node {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  font-size: 12px;
+  cursor: pointer;
+  transition: background 120ms ease;
+}
+.proxy-settings__node:hover {
+  background: color-mix(in srgb, currentColor 6%, transparent);
+}
+.proxy-settings__node--current {
+  background: color-mix(in srgb, var(--nm-accent, #4a7dff) 10%, transparent);
+  cursor: default;
+}
+.proxy-settings__node--busy {
+  opacity: 0.6;
+  cursor: progress;
+}
+.proxy-settings__node-dot {
+  flex: 0 0 auto;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: color-mix(in srgb, currentColor 22%, transparent);
+}
+.proxy-settings__node-dot--on {
+  background: var(--nm-accent, #4a7dff);
+}
+.proxy-settings__node-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.proxy-settings__node--current .proxy-settings__node-name {
+  font-weight: 600;
+}
+.proxy-settings__node-type {
+  flex: 0 0 auto;
+  font-size: 10px;
+  color: var(--nm-text-secondary);
+}
+.proxy-settings__node-delay {
+  flex: 0 0 auto;
+  min-width: 58px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  color: var(--nm-text-secondary);
+}
+.proxy-settings__node-delay--ok {
+  color: var(--nm-success, #2e7d32);
+}
+.proxy-settings__node-delay--warn {
+  color: var(--nm-warning, #b26a00);
+}
+.proxy-settings__node-delay--bad {
+  color: var(--nm-danger, #d9534f);
+}
+.proxy-settings__node-delay--idle {
   color: var(--nm-text-secondary);
 }
 .proxy-settings__flow-done {

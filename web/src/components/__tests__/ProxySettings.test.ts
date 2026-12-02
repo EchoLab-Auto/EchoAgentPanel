@@ -90,9 +90,16 @@ function statusOf(overrides: {
   };
 }
 
-async function mountWith(status: Record<string, unknown>) {
+async function mountWith(status: Record<string, unknown>, nodes?: unknown[]) {
   mocks.invokeService.mockImplementation(async (_service: string, method: string) => {
     if (method === 'proxy.status') return status;
+    if (method === 'proxy.nodes') {
+      // 不传 = 空列表（多数用例不关心节点）；传了就用它。
+      return { group: 'GLOBAL', nodes: nodes ?? [], current: '' };
+    }
+    if (method === 'proxy.select') {
+      return { node: '香港 02', location: 'HK', exit_ip: '9.9.9.9' };
+    }
     return { started: true, poll: 'proxy.status' };
   });
   const wrapper = mount(ProxySettings);
@@ -410,5 +417,98 @@ describe('ProxySettings · 安装到使用的闭环（2026-12）', () => {
     const message = wrapper.find('.proxy-settings__message');
     expect(message.classes()).toContain('proxy-settings__message--error');
     expect(message.text()).toContain('已有任务在跑');
+  });
+});
+
+// ── 节点列表（2026-12：像 Clash 一样点选）────────────────────────────
+//
+// 自动挑选解决"给我一个能用的"，但用户经常有更具体的要求。这几条钉住：
+// 列表按组顺序展示、当前节点可辨识、延迟分档、点击只切一次。
+
+const NODE_FIXTURE = [
+  { name: '香港 01', type: 'Shadowsocks', delay_ms: 88, current: true },
+  { name: '日本 02', type: 'Vmess', delay_ms: 260, current: false },
+  { name: '美国 03', type: 'Hysteria2', delay_ms: 900, current: false },
+  { name: '备用 04', type: 'Trojan', delay_ms: null, current: false },
+];
+
+describe('ProxySettings · 节点列表（2026-12）', () => {
+  let wrapper: ReturnType<typeof mount> | null = null;
+
+  beforeEach(() => {
+    mocks.invokeService.mockReset();
+  });
+
+  afterEach(() => {
+    wrapper?.unmount();
+    wrapper = null;
+  });
+
+  async function mountRunning(nodes = NODE_FIXTURE) {
+    wrapper = await mountWith(
+      statusOf({
+        present: true,
+        subscription: 'https://example.com/sub',
+        running: true,
+      }),
+      nodes,
+    );
+    await vi.waitFor(() => expect(wrapper!.find('.proxy-settings__node-list').exists()).toBe(true));
+    return wrapper!;
+  }
+
+  it('代理没在运行时整块不渲染（控制口不通，列了也没用）', async () => {
+    wrapper = await mountWith(statusOf({ present: true }));
+    expect(wrapper.find('.proxy-settings__nodes').exists()).toBe(false);
+  });
+
+  it('按组顺序列出全部节点，当前那个有标记', async () => {
+    const view = await mountRunning();
+    const items = view.findAll('.proxy-settings__node');
+    expect(items).toHaveLength(4);
+    expect(items.map((item) => item.find('.proxy-settings__node-name').text())).toEqual([
+      '香港 01',
+      '日本 02',
+      '美国 03',
+      '备用 04',
+    ]);
+    // 只有第一个是当前
+    expect(items[0].classes()).toContain('proxy-settings__node--current');
+    expect(items[1].classes()).not.toContain('proxy-settings__node--current');
+    // 类型与延迟都要显示（选节点的依据）
+    expect(items[0].text()).toContain('Shadowsocks');
+    expect(items[0].text()).toContain('88 ms');
+  });
+
+  it('延迟按档位着色，未测过显示「未测速」而不是 0 ms', async () => {
+    const view = await mountRunning();
+    const delays = view.findAll('.proxy-settings__node-delay');
+    expect(delays[0].classes()).toContain('proxy-settings__node-delay--ok'); // 88
+    expect(delays[1].classes()).toContain('proxy-settings__node-delay--warn'); // 260
+    expect(delays[2].classes()).toContain('proxy-settings__node-delay--bad'); // 900
+    expect(delays[3].classes()).toContain('proxy-settings__node-delay--idle');
+    expect(delays[3].text()).toBe('未测速');
+  });
+
+  it('点非当前节点发一次 proxy.select 并报落地/出口', async () => {
+    const view = await mountRunning();
+    await view.findAll('.proxy-settings__node')[1].trigger('click');
+    await flushPromises();
+
+    const calls = mocks.invokeService.mock.calls.filter((call) => call[1] === 'proxy.select');
+    expect(calls).toHaveLength(1);
+    expect(calls[0][2]).toMatchObject({ name: '日本 02' });
+    const message = view.find('.proxy-settings__message');
+    expect(message.text()).toContain('已切换到');
+    expect(message.text()).toContain('落地 HK');
+    expect(message.text()).toContain('出口 9.9.9.9');
+  });
+
+  it('点当前节点不发命令（不重复 switch 自己）', async () => {
+    const view = await mountRunning();
+    await view.findAll('.proxy-settings__node')[0].trigger('click');
+    await flushPromises();
+    const calls = mocks.invokeService.mock.calls.filter((call) => call[1] === 'proxy.select');
+    expect(calls).toHaveLength(0);
   });
 });

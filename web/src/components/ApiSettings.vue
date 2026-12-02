@@ -42,6 +42,9 @@ interface ApiTemplate {
   hint?: string;
 }
 
+/** 一个 provider 通道要不要走出口代理（与 Core 的 `ProxyMode` 同名三态）。 */
+type ProxyMode = 'auto' | 'always' | 'never';
+
 interface ApiProfile {
   name: string;
   provider: string;
@@ -50,6 +53,8 @@ interface ApiProfile {
   api_key_set: boolean;
   thinking: 'enabled' | 'disabled';
   reasoning_effort: 'low' | 'high' | 'max';
+  /** 缺省（老 Core）当 `auto` 看——与 Core 侧 `#[serde(default)]` 同口径。 */
+  proxy?: ProxyMode;
 }
 
 // 预配置模板：展开表单后点击自动填充字段，只需填 API Key 即可保存。
@@ -149,6 +154,18 @@ const TEMPLATES: ApiTemplate[] = [
   },
 ];
 
+/**
+ * 代理三态的选项（面板文案，不是协议词汇）。
+ *
+ * `auto` 是默认，语义必须说清楚：**只有 ChatGPT 订阅通道走代理**。用户最常
+ * 问的正是"为什么我配了代理 DeepSeek 还是直连"——答案就在这句里。
+ */
+const PROXY_OPTIONS: Array<{ label: string; value: ProxyMode }> = [
+  { label: '自动（仅 ChatGPT 走）', value: 'auto' },
+  { label: '总是走代理', value: 'always' },
+  { label: '直连（不走代理）', value: 'never' },
+];
+
 const THINKING_OPTIONS = [
   { label: '启用', value: 'enabled' },
   { label: '禁用', value: 'disabled' },
@@ -174,6 +191,8 @@ const baseUrl = ref('');
 const apiKey = ref('');
 const thinking = ref<'enabled' | 'disabled'>('enabled');
 const reasoning = ref<'low' | 'high' | 'max'>('max');
+/** 这一家走不走代理（默认 auto = 与引入这个开关之前完全一致）。 */
+const proxyMode = ref<ProxyMode>('auto');
 /** 添加模式的新 profile 名称（仅 add 模式显示） */
 const profileName = ref('');
 /** 测试中的目标（'' = 默认配置；否则 profile 名）；null = 空闲 */
@@ -191,6 +210,7 @@ let pendingFields: {
   api_key: string;
   thinking: 'enabled' | 'disabled';
   reasoning_effort: 'low' | 'high' | 'max';
+  proxy: ProxyMode;
 } | null = null;
 /** 改名确认超时计时器（失败/无响应时还原表单，避免卡死） */
 let renameTimer: ReturnType<typeof setTimeout> | null = null;
@@ -208,6 +228,7 @@ function currentFormPayload() {
     api_key: apiKey.value,
     thinking: thinking.value,
     reasoning_effort: reasoning.value,
+    proxy: proxyMode.value,
   };
 }
 
@@ -273,17 +294,31 @@ function fillForm(p: Partial<{
   base_url: string;
   thinking: 'enabled' | 'disabled';
   reasoning_effort: 'low' | 'high' | 'max';
+  proxy?: ProxyMode;
 }>) {
   if (p.provider !== undefined) provider.value = p.provider;
   if (p.model !== undefined) model.value = p.model;
   if (p.base_url !== undefined) baseUrl.value = p.base_url;
   if (p.thinking !== undefined) thinking.value = p.thinking;
   if (p.reasoning_effort !== undefined) reasoning.value = p.reasoning_effort;
+  if (p.proxy !== undefined) proxyMode.value = p.proxy;
 }
 
 /** 展开表单：清空上次测试结果（仅表单视角，不污染概览的列表结果） */
 function resetFormResults() {
   formTested.value = {};
+}
+
+/** 概览行里的代理标记。`auto` 也要显示——它回答"为什么这家没走代理"。 */
+function proxyBadge(profile: ApiProfile): string {
+  switch (profile.proxy ?? 'auto') {
+    case 'always':
+      return '始终走代理';
+    case 'never':
+      return '直连';
+    default:
+      return '代理自动';
+  }
 }
 
 function openEdit(profile: ApiProfile) {
@@ -310,6 +345,9 @@ function openAdd() {
   baseUrl.value = '';
   thinking.value = 'enabled';
   reasoning.value = 'max';
+  // 新建默认 `auto`：与 Core 的 `#[serde(default)]` 一致。若沿用上一次
+  // 编辑过的 `never`，用户新建时会得到一个"莫名其妙直连"的配置。
+  proxyMode.value = 'auto';
   apiKey.value = '';
   resetFormResults();
   formBaseline = baselineKey(currentFormPayload());
@@ -770,6 +808,7 @@ function sendUpdate(name: string, fields: ReturnType<typeof currentFormPayload>)
       api_key: fields.api_key,
       thinking: fields.thinking,
       reasoning_effort: fields.reasoning_effort,
+      proxy: fields.proxy,
     },
   });
 }
@@ -1037,6 +1076,15 @@ watch(
           <NeumorphismSelect v-model="reasoning" :options="REASONING_OPTIONS" />
         </div>
       </div>
+      <!-- 出口代理（2026-12）：按通道开关，不是全局开关。
+           全局开关做不到"DeepSeek 直连 + 某个境外网关走代理"这种组合，
+           而按 provider 名硬编码只能覆盖写代码时想到的那些名字。 -->
+      <div class="form-row">
+        <div>
+          <label>出口代理</label>
+          <NeumorphismSelect v-model="proxyMode" :options="PROXY_OPTIONS" />
+        </div>
+      </div>
       <div class="form-actions">
         <NeumorphismButton
           variant="glass"
@@ -1171,6 +1219,7 @@ watch(
             <span v-else>（未设置）</span>
             · 思考 {{ profile.thinking === 'enabled' ? '启用' : '禁用' }}
             · 推理 {{ profile.reasoning_effort }}
+            · {{ proxyBadge(profile) }}
           </div>
         </div>
 
