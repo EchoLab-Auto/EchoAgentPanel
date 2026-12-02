@@ -40,7 +40,7 @@ files: Array<PendingFile>, team_id?: string | null, } } | { "SwitchModel": { mod
  * 面板与 CLI 都可能只改其中几个字段，缺省当成 `auto` 会把用户
  * 显式设过的 `always` 悄悄重置掉。
  */
-proxy?: ProxyMode | null, } } | { "SwitchApi": { name: string, } } | { "SetSessionApi": { team_id: string | null, session_id: string, profile: string, } } | { "ClearSessionApi": { team_id: string | null, session_id: string, } } | { "RequestRemoteApiProfiles": { peer: string, } } | { "TestApi": { name: string, } } | { "QueryApiBalance": { name: string, } } | { "QueryApiMetrics": { name: string, } } | { "DeleteApi": { name: string, } } | { "RenameApi": { from: string, to: string, } } | "StartChatGptLogin" | "CancelChatGptLogin" | { "SubmitChatGptLoginCode": { input: string, } } | "RequestChatGptStatus" | "RequestState" | { "ToggleSkill": { name: string, enabled: boolean, } } | { "ToggleTool": { name: string, enabled: boolean, } } | { "SaveSkill": { name: string, description: string, keywords: Array<string>, always: boolean, category: string, content: string, 
+proxy?: ProxyMode | null, } } | { "SwitchApi": { name: string, } } | { "SetSessionApi": { team_id: string | null, session_id: string, profile: string, } } | { "ClearSessionApi": { team_id: string | null, session_id: string, } } | { "RequestRemoteApiProfiles": { peer: string, } } | { "TestApi": { name: string, } } | { "QueryApiBalance": { name: string, } } | { "QueryApiMetrics": { name: string, } } | "QueryApiChannels" | { "DeleteApi": { name: string, } } | { "RenameApi": { from: string, to: string, } } | "StartChatGptLogin" | "CancelChatGptLogin" | { "SubmitChatGptLoginCode": { input: string, } } | "RequestChatGptStatus" | "RequestState" | { "ToggleSkill": { name: string, enabled: boolean, } } | { "ToggleTool": { name: string, enabled: boolean, } } | { "SaveSkill": { name: string, description: string, keywords: Array<string>, always: boolean, category: string, content: string, 
 /**
  * 系统提示词 skill（system: true）：内容注入 base 区。
  */
@@ -428,7 +428,15 @@ team_id?: string | null,
 /**
  * 当前全部覆盖（只含有覆盖的会话；空 = 没有任何会话被覆盖）。
  */
-overrides: Array<SessionApiOverrideEntry>, } } | { "RemoteApiProfiles": { peer: string, active?: JsonValue | null, profiles: Array<JsonValue>, error?: string | null, } } | { "ApiProfilesUpdated": { active_api: string, profiles: Array<ApiProfileInfo>, } } | { "SkillsList": { skills: Array<SkillInfo>, } } | { "ToolsList": { tools: Array<ToolInfo>, } } | { "ModulesList": { modules: Array<ModuleInfo>, } } | { "ModuleOpResult": { 
+overrides: Array<SessionApiOverrideEntry>, } } | { "RemoteApiProfiles": { peer: string, active?: JsonValue | null, profiles: Array<JsonValue>, error?: string | null, } } | { "ApiProfilesUpdated": { active_api: string, profiles: Array<ApiProfileInfo>, } } | { "ApiChannels": { 
+/**
+ * 大类（表单 tab 与模板分组，顺序即展示顺序）。
+ */
+categories: Array<ApiChannelCategory>, 
+/**
+ * 全部通道（顺序即模板排列顺序）。
+ */
+channels: Array<ApiChannelInfo>, } } | { "SkillsList": { skills: Array<SkillInfo>, } } | { "ToolsList": { tools: Array<ToolInfo>, } } | { "ModulesList": { modules: Array<ModuleInfo>, } } | { "ModuleOpResult": { 
 /**
  * 目标模块 id。
  */
@@ -1329,6 +1337,111 @@ export type ApiProfileInfo = { name: string, provider: string, model: string, ba
  * 这一家走不走出口代理（面板据此渲染三态选择）。
  */
 proxy: ProxyMode, };
+export type ApiChannelCategory = { 
+/**
+ * 稳定键（Panel 按它分组与高亮）。
+ */
+id: string, 
+/**
+ * 展示名（如「官方按量」）。
+ */
+label: string, 
+/**
+ * 这一类的共同前提（一句话）。
+ */
+hint: string, };
+export type ApiFieldRule = { 
+/**
+ * Core 是否真的读这个字段。
+ */
+used: boolean, 
+/**
+ * 无效 / 语义有偏差时的解释（空 = 无需解释）。
+ */
+note: string, };
+export type ApiBalanceCapability = "money" | "quota" | "none";
+export type ApiChannelDefaults = { 
+/**
+ * 默认模型名。
+ */
+model: string, 
+/**
+ * 默认端点（空 = 由 Core 按 provider 取缺省 / 该通道无端点）。
+ */
+base_url: string, 
+/**
+ * 默认思考模式。
+ */
+thinking: ThinkingMode, 
+/**
+ * 默认推理强度。
+ */
+reasoning_effort: ReasoningEffort, };
+export type ApiChannelInfo = { 
+/**
+ * 写进 `core.toml` 的 provider 名（Core 分支的匹配键）。
+ */
+provider: string, 
+/**
+ * 展示名。
+ */
+label: string, 
+/**
+ * 所属大类（取 [`ApiChannelCategory::id`] 之一）。
+ */
+category: string, 
+/**
+ * 同义写法：Core 走同一分支，旧配置里可能还是这些值。
+ */
+aliases: Array<string>, 
+/**
+ * 一行说明（模板卡片上显示）。
+ */
+hint: string, 
+/**
+ * 默认值。
+ */
+defaults: ApiChannelDefaults, 
+/**
+ * `base_url` 是否被读取。
+ */
+base_url: ApiFieldRule, 
+/**
+ * `api_key` 是否被读取。
+ */
+api_key: ApiFieldRule, 
+/**
+ * `thinking` 是否被读取。
+ */
+thinking: ApiFieldRule, 
+/**
+ * `reasoning_effort` 是否被读取。
+ */
+reasoning: ApiFieldRule, 
+/**
+ * 余额能力。
+ */
+balance: ApiBalanceCapability, 
+/**
+ * `base_url` 命中这些域时，**任何** provider 都能查金额余额。
+ *
+ * Core 的 `fetch_balance` 只按域名判定（`deepseek_balance_endpoint`），
+ * 所以把 DeepSeek 端点填进中转站确实能查余额。把域名放进表里，Panel 才
+ * 不用再抄一遍这条规则。
+ */
+balance_domains: Array<string>, 
+/**
+ * 需要额外渲染的登录块（当前只有 `Some("chatgpt")`）。
+ */
+login: string | null, 
+/**
+ * Model 输入框占位（空 = 用 `defaults.model`）。
+ */
+model_placeholder: string, 
+/**
+ * Base URL 输入框占位（空 = 用 `defaults.base_url`）。
+ */
+base_url_placeholder: string, };
 export type SessionApiOverrideEntry = { 
 /**
  * 会话 id（含通道前缀，如 `local:tui::local_user`）。

@@ -600,6 +600,47 @@ html[data-panel-bg='on'] .chat-view__list {
 .template-item:hover { border-color: var(--panel-accent); background: var(--panel-accent-soft); }
 .template-name { font-size: 13px; font-weight: 600; }
 .template-hint { font-size: 11px; color: var(--nm-text-secondary); }
+/* 模板分组（2026-12）：快速模板按供应商大类分组，与上方 tab 同源。
+   分组标题比 label 更轻，只为"这类通道是干什么的"提供锚点。 */
+.template-group { margin-bottom: 6px; }
+.template-group__title {
+  margin: 6px 0 4px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--nm-text-secondary);
+  opacity: 0.85;
+}
+/* 当前选中的通道：与 tab 高亮同一视觉语言（主色描边 + 淡底） */
+.template-item--active {
+  border-color: var(--panel-accent);
+  background: var(--panel-accent-soft);
+}
+/* 供应商大类 tab（2026-12 用户报障配套）：4 个等宽按钮，替代原先"一切都是
+   同一种供应商"的隐含假设。 */
+.api-category-tabs {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(120px, 100%), 1fr));
+  gap: 6px;
+}
+.api-category-tab {
+  padding: 7px 8px;
+  background: var(--nm-bg-color);
+  color: var(--nm-text-secondary);
+  border: 1px solid var(--nm-border-color);
+  border-radius: 8px;
+  cursor: pointer;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  transition: border-color 0.15s ease, background 0.15s ease, color 0.15s ease;
+}
+.api-category-tab:hover { border-color: var(--panel-accent); color: var(--nm-text-primary); }
+.api-category-tab--active {
+  border-color: var(--panel-accent);
+  background: var(--panel-accent-soft);
+  color: var(--nm-text-primary);
+}
 .field-hint { margin-top: 4px; font-size: 12px; line-height: 1.4; }
 .profile-item {
   display: flex;

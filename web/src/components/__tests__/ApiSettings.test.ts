@@ -32,6 +32,7 @@ function commandName(command: unknown): string {
 import ApiSettings from '../ApiSettings.vue';
 import { state } from '../../store';
 import { sendCommand } from '../../connection';
+import { TABLE } from '../../__tests__/api-channel-fixture';
 
 function seedApi() {
   state.api = {
@@ -47,6 +48,9 @@ function seedApi() {
   };
   state.apiBalances = {};
   state.apiTests = {};
+  // 通道能力表（Core 的 `ApiChannels` 事件）：设置页的大类、模板、字段显隐、
+  // 余额入口都从它派生。不塞就走"老 Core 兜底"分支（另有专门用例）。
+  state.apiChannels = TABLE;
 }
 
 function seedProfiles() {
@@ -74,67 +78,111 @@ function seedProfiles() {
   ];
 }
 
+/**
+ * 按模板名点击。
+/**
+ * 按模板名点击。
+ *
+ * **不用索引**：模板按供应商大类分组（2026-12），分组顺序变了索引就全错——
+ * 早前三个用例正是靠 `findAll(...)[1]` 这种位置断言，一改分类就同时失效。
+ */
+async function clickTemplate(wrapper: ReturnType<typeof mount>, label: string) {
+  const item = wrapper
+    .findAll('.template-item')
+    .find((i) => i.find('.template-name').text() === label);
+  expect(item, `模板里应有「${label}」`).toBeTruthy();
+  await item!.trigger('click');
+}
+
+/** 表单里的输入框（顺序：Profile 名称 / Model / Base URL / API Key）。 */
+function formInputs(wrapper: ReturnType<typeof mount>) {
+  const inputs = wrapper.findAll('.api-form-section input');
+  return inputs.map((i) => i.element as HTMLInputElement);
+}
+
 describe('ApiSettings 快捷模板', () => {
   beforeEach(seedApi);
 
-  it('模板列表：DeepSeek 合并 + Kimi/中转站/OpenCode 预设', async () => {
+  it('模板列表按供应商大类分组：官方按量 / 订阅额度 / 中转网关 / 本地部署', async () => {
     const wrapper = mount(ApiSettings);
     // 概览态 → 打开「添加 API 服务商」表单
     await wrapper.find('.profile-add-row button').trigger('click');
 
-    const items = wrapper.findAll('.template-item');
-    expect(items.length).toBe(9);
-    const labels = items.map((i) => i.find('.template-name').text());
+    // 分组标题 = 四个大类（顺序即展示顺序）
+    const groupTitles = wrapper
+      .findAll('.template-group__title')
+      .map((t) => t.text());
+    expect(groupTitles).toEqual(['官方按量', '订阅额度', '中转网关', '本地部署']);
+
+    // 组内顺序来自能力表，跨组平铺后仍能看到全部 9 个通道
+    const labels = wrapper.findAll('.template-item').map((i) => i.find('.template-name').text());
     expect(labels).toEqual([
       'DeepSeek',
-      'Kimi For Coding',
-      '中转站（OpenAI 兼容）',
-      'OpenCode Go（订阅）',
-      'OpenCode Zen（按量）',
-      // ChatGPT 订阅（2026-11）：凭据是 OAuth 登录态，不是 api_key。
-      'ChatGPT 订阅',
       'OpenAI',
       'Anthropic',
+      'Kimi For Coding',
+      'OpenCode Go（订阅）',
+      // ChatGPT 订阅（2026-11）：凭据是 OAuth 登录态，不是 api_key。
+      'ChatGPT 订阅',
+      '中转站（OpenAI 兼容）',
+      'OpenCode Zen（按量）',
       'Ollama（本地）',
     ]);
+  });
+
+  it('大类 tab：默认「中转网关」，点击「本地部署」即落到 Ollama', async () => {
+    const wrapper = mount(ApiSettings);
+    await wrapper.find('.profile-add-row button').trigger('click');
+
+    const tabs = wrapper.findAll('.api-category-tab');
+    expect(tabs.map((t) => t.text())).toEqual([
+      '官方按量',
+      '订阅额度',
+      '中转网关',
+      '本地部署',
+    ]);
+    // openAdd 默认第三方（中转网关）
+    expect(tabs[2].classes()).toContain('api-category-tab--active');
+
+    await tabs[3].trigger('click');
+    await nextTick();
+    expect(wrapper.findAll('.api-category-tab')[3].classes()).toContain(
+      'api-category-tab--active',
+    );
+    // Provider 下拉此刻只剩本地部署的通道
+    const model = formInputs(wrapper)[1];
+    expect(model.value).toBe('llama3.1');
   });
 
   it('点击 OpenCode Go 预设：Go 端点 + kimi-k3', async () => {
     const wrapper = mount(ApiSettings);
     await wrapper.find('.profile-add-row button').trigger('click');
-    await wrapper.findAll('.template-item')[3].trigger('click');
+    await clickTemplate(wrapper, 'OpenCode Go（订阅）');
 
-    const inputs = wrapper.findAll('input');
-    const modelInput = inputs[1].element as HTMLInputElement;
-    const baseUrlInput = inputs[2].element as HTMLInputElement;
-    expect(modelInput.value).toBe('kimi-k3');
-    expect(baseUrlInput.value).toBe('https://opencode.ai/inference/go/openai/v1');
+    const inputs = formInputs(wrapper);
+    expect(inputs[1].value).toBe('kimi-k3');
+    expect(inputs[2].value).toBe('https://opencode.ai/inference/go/openai/v1');
   });
-
 
   it('点击 Kimi 预设：Anthropic 兼容端点 + k3 + high 档位', async () => {
     const wrapper = mount(ApiSettings);
     await wrapper.find('.profile-add-row button').trigger('click');
-    await wrapper.findAll('.template-item')[1].trigger('click');
+    await clickTemplate(wrapper, 'Kimi For Coding');
 
-    const inputs = wrapper.findAll('input');
-    const modelInput = inputs[1].element as HTMLInputElement;
-    const baseUrlInput = inputs[2].element as HTMLInputElement;
-    expect(modelInput.value).toBe('k3');
-    expect(baseUrlInput.value).toBe('https://api.kimi.com/coding');
+    const inputs = formInputs(wrapper);
+    expect(inputs[1].value).toBe('k3');
+    expect(inputs[2].value).toBe('https://api.kimi.com/coding');
   });
 
   it('点击 DeepSeek 预设：填充官方 Anthropic 端点', async () => {
     const wrapper = mount(ApiSettings);
     await wrapper.find('.profile-add-row button').trigger('click');
-    await wrapper.findAll('.template-item')[0].trigger('click');
+    await clickTemplate(wrapper, 'DeepSeek');
 
-    const inputs = wrapper.findAll('input');
     // 表单顺序：Profile 名称 / Model / Base URL / API Key
-    const modelInput = inputs[1].element as HTMLInputElement;
-    const baseUrlInput = inputs[2].element as HTMLInputElement;
-    expect(modelInput.value).toBe('deepseek-v4-flash');
-    expect(baseUrlInput.value).toBe('https://api.deepseek.com/anthropic');
+    const inputs = formInputs(wrapper);
+    expect(inputs[1].value).toBe('deepseek-v4-flash');
+    expect(inputs[2].value).toBe('https://api.deepseek.com/anthropic');
   });
 
   it('不再有「默认」标记与「设为默认」按钮（默认提供商功能已移除）', () => {
@@ -237,17 +285,128 @@ describe('ApiSettings 快捷模板', () => {
   it('点击中转站预设：provider 切第三方、base_url/model 清空待填', async () => {
     const wrapper = mount(ApiSettings);
     await wrapper.find('.profile-add-row button').trigger('click');
-    // 索引 2 = 中转站（0 DeepSeek / 1 Kimi / 2 中转站）
-    await wrapper.findAll('.template-item')[2].trigger('click');
+    await clickTemplate(wrapper, '中转站（OpenAI 兼容）');
 
-    const inputs = wrapper.findAll('input');
-    const modelInput = inputs[1].element as HTMLInputElement;
-    const baseUrlInput = inputs[2].element as HTMLInputElement;
-    expect(modelInput.value).toBe('');
-    expect(baseUrlInput.value).toBe('');
+    const inputs = formInputs(wrapper);
+    expect(inputs[1].value).toBe('');
+    expect(inputs[2].value).toBe('');
     // third-party 占位提示文案
-    expect(baseUrlInput.placeholder).toContain('你的网关/v1');
-    expect(modelInput.placeholder).toContain('中转站模型名');
+    expect(inputs[2].placeholder).toContain('你的网关/v1');
+    expect(inputs[1].placeholder).toContain('中转站模型名');
+  });
+
+  // ── 字段显隐（2026-12 用户报障：配置字段里有无效字段）──
+  //
+  // Core 按通道分流读取字段：ChatGPT 订阅忽略 base_url / api_key / thinking，
+  // Ollama 忽略 api_key / thinking / reasoning。表单此前恒定渲染全部 7 个字段，
+  // 用户填进去的值永远不生效。
+
+  it('ChatGPT 订阅：不渲染 Base URL / API Key / 思考模式，只留推理强度', async () => {
+    const wrapper = mount(ApiSettings);
+    await wrapper.find('.profile-add-row button').trigger('click');
+    await clickTemplate(wrapper, 'ChatGPT 订阅');
+
+    const labels = wrapper.findAll('.api-form-section label').map((l) => l.text());
+    expect(labels.some((t) => t.startsWith('API Key'))).toBe(false);
+    expect(labels.some((t) => t.includes('Base URL'))).toBe(false);
+    expect(labels.some((t) => t.includes('思考模式'))).toBe(false);
+    expect(labels.some((t) => t.includes('推理强度'))).toBe(true);
+    // 输入框只剩 Profile 名称 + Model
+    expect(formInputs(wrapper).length).toBe(2);
+    // 不再渲染的字段要给出原因，否则用户只看到"少了几项"
+    expect(wrapper.find('.api-form-section').text()).toContain('chatgpt.com');
+  });
+
+  it('Ollama：不渲染 API Key / 思考模式 / 推理强度', async () => {
+    const wrapper = mount(ApiSettings);
+    await wrapper.find('.profile-add-row button').trigger('click');
+    await clickTemplate(wrapper, 'Ollama（本地）');
+
+    const labels = wrapper.findAll('.api-form-section label').map((l) => l.text());
+    expect(labels.some((t) => t.startsWith('API Key'))).toBe(false);
+    expect(labels.some((t) => t.includes('思考模式'))).toBe(false);
+    expect(labels.some((t) => t.includes('推理强度'))).toBe(false);
+    // Base URL 仍然有效（本地端口可配）
+    expect(labels.some((t) => t.includes('Base URL'))).toBe(true);
+  });
+
+  it('DeepSeek：四个字段全在（对照上两条，确认不是"一律隐藏"）', async () => {
+    const wrapper = mount(ApiSettings);
+    await wrapper.find('.profile-add-row button').trigger('click');
+    await clickTemplate(wrapper, 'DeepSeek');
+
+    const labels = wrapper.findAll('.api-form-section label').map((l) => l.text());
+    expect(labels.some((t) => t.startsWith('API Key'))).toBe(true);
+    expect(labels.some((t) => t.includes('Base URL'))).toBe(true);
+    expect(labels.some((t) => t.includes('思考模式'))).toBe(true);
+    expect(labels.some((t) => t.includes('推理强度'))).toBe(true);
+  });
+
+  // ── 余额入口按能力出现（用户报障的另一半：订阅时查余额用不了）──
+
+  it('ChatGPT 订阅卡：显示「查额度」而不是没有入口', async () => {
+    seedProfiles();
+    state.api!.profiles.push({
+      name: 'chatgpt-sub',
+      provider: 'openai-chatgpt',
+      model: 'gpt-5-codex',
+      base_url: '',
+      api_key_set: false,
+      thinking: 'enabled',
+      reasoning_effort: 'max',
+      proxy: 'auto',
+      });
+    const wrapper = mount(ApiSettings);
+
+    const card = wrapper.findAll('.profile-card')[2];
+    expect(card.text()).toContain('查额度');
+    expect(card.text()).not.toContain('查余额');
+    // 卡片摘要不打印这条通道并不读的「思考」
+    expect(card.text()).not.toContain('思考');
+  });
+
+  // ── 表来源与降级（2026-12 二次修订：表上移到 Core）──
+
+  it('设置页一打开就向 Core 取通道表（QueryApiChannels 是裸字符串命令）', () => {
+    mount(ApiSettings);
+    const names = vi.mocked(sendCommand).mock.calls.map((c) => c[0] as unknown);
+    expect(names).toContain('QueryApiChannels');
+  });
+
+  it('收下 ApiChannels 事件后，模板与字段按 Core 的表渲染（面板不自带清单）', async () => {
+    // 只保留两条通道、一个新大类：面板必须照它渲染，而不是照自己的旧清单。
+    state.apiChannels = {
+      categories: [{ id: 'official', label: '核心通道', hint: '只有两条' }],
+      channels: [TABLE.channels[0], TABLE.channels[1]],
+    };
+    const wrapper = mount(ApiSettings);
+    await wrapper.find('.profile-add-row button').trigger('click');
+
+    const labels = wrapper
+      .findAll('.template-item')
+      .map((i) => i.find('.template-name').text());
+    expect(labels).toEqual(['DeepSeek', 'OpenAI']);
+    expect(wrapper.findAll('.api-category-tab').map((t) => t.text())).toEqual(['核心通道']);
+  });
+
+  it('老 Core（没有通道表）：降级为手填 provider + 字段全显示，并说明原因', async () => {
+    state.apiChannels = null;
+    const wrapper = mount(ApiSettings);
+    await wrapper.find('.profile-add-row button').trigger('click');
+
+    // 没有大类 tab、没有模板卡片
+    expect(wrapper.find('.api-category-tab').exists()).toBe(false);
+    expect(wrapper.find('.template-item').exists()).toBe(false);
+    // 明确解释为什么（而不是给一个空区块）
+    expect(wrapper.find('.api-form-section').text()).toContain('未下发供应商通道表');
+    // Provider 退回自由文本输入（下拉无从生成）
+    expect(wrapper.find('.api-form-section input[placeholder="provider 名（如 deepseek / openai / third-party）"]').exists()).toBe(true);
+    // 字段按"全都有效"渲染：宁可多显示，也不能让用户改不到旧配置
+    const labels = wrapper.findAll('.api-form-section label').map((l) => l.text());
+    expect(labels.some((t) => t.startsWith('API Key'))).toBe(true);
+    expect(labels.some((t) => t.includes('Base URL'))).toBe(true);
+    expect(labels.some((t) => t.includes('思考模式'))).toBe(true);
+    expect(labels.some((t) => t.includes('推理强度'))).toBe(true);
   });
 });
 

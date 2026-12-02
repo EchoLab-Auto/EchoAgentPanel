@@ -22,10 +22,14 @@ vi.mock('../../connection', () => ({
 
 import ApiSettings from '../ApiSettings.vue';
 import { state } from '../../store';
+import { TABLE } from '../../__tests__/api-channel-fixture';
 import { reduce } from '../../state';
 import type { BackendEvent } from '../../protocol';
 
 function resetState() {
+  // 通道能力表来自 Core（`ApiChannels` 事件）：模板与字段显隐都由它派生，
+  // 不塞表就找不到「ChatGPT 订阅」这条模板。
+  state.apiChannels = TABLE;
   // `profiles` 挂在 `state.api` 上（`ApiConfig.profiles`），不是顶层字段。
   state.api = null;
   state.teams = [];

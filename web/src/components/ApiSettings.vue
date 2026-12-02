@@ -30,17 +30,17 @@ import {
 } from '../api-metrics';
 import type { MetricsSeries } from '../api-metrics';
 import { sendCommand, sendPending } from '../connection';
-
-interface ApiTemplate {
-  key: string;
-  label: string;
-  provider: string;
-  base_url: string;
-  model: string;
-  thinking: 'enabled' | 'disabled';
-  reasoning: 'low' | 'high' | 'max';
-  hint?: string;
-}
+// 供应商通道能力表（**真值在 Core**，见 api-providers.ts 文件头）：
+// 这里只做查找与渲染派生，不再自带任何通道清单。
+import {
+  balanceKindOf,
+  categoriesOf,
+  specFor,
+  specForOrFallback,
+  specsInCategory,
+} from '../api-providers';
+import type { ApiChannelTable, BalanceKind } from '../api-providers';
+import type { ApiChannelInfo } from '../protocol';
 
 /** 一个 provider 通道要不要走出口代理（与 Core 的 `ProxyMode` 同名三态）。 */
 type ProxyMode = 'auto' | 'always' | 'never';
@@ -57,105 +57,36 @@ interface ApiProfile {
   proxy?: ProxyMode;
 }
 
-// 预配置模板：展开表单后点击自动填充字段，只需填 API Key 即可保存。
-// DeepSeek 合并为单一预设（默认官方 Anthropic 兼容端点，支持思考模式）；
-// 需要 OpenAI 格式时把地址改为 https://api.deepseek.com/v1 并换模型名。
-const TEMPLATES: ApiTemplate[] = [
-  {
-    key: 'deepseek',
-    label: 'DeepSeek',
-    provider: 'deepseek',
-    base_url: 'https://api.deepseek.com/anthropic',
-    model: 'deepseek-v4-flash',
-    thinking: 'enabled',
-    reasoning: 'max',
-    hint: 'Anthropic 端点（思考模式）；OpenAI 格式改 /v1 + deepseek-chat',
-  },
-  {
-    key: 'kimi',
-    label: 'Kimi For Coding',
-    provider: 'kimi',
-    base_url: 'https://api.kimi.com/coding',
-    model: 'k3',
-    thinking: 'enabled',
-    reasoning: 'high',
-  },
-  {
-    key: 'third-party',
-    label: '中转站（OpenAI 兼容）',
-    provider: 'third-party',
-    base_url: '',
-    model: '',
-    thinking: 'enabled',
-    reasoning: 'max',
-    hint: '填中转站 /v1 地址与模型名（one-api / new-api 等）',
-  },
-  {
-    key: 'opencode-go',
-    label: 'OpenCode Go（订阅）',
-    provider: 'opencode-go',
-    base_url: 'https://opencode.ai/inference/go/openai/v1',
-    model: 'kimi-k3',
-    thinking: 'enabled',
-    reasoning: 'max',
-    hint: 'Go $10/月订阅；Key 在 opencode.ai Console 创建（oc_sk_…）。可选模型：kimi-k3 / glm-5.2 / deepseek-v4-pro 等（Chat Completions 形态）',
-  },
-  {
-    key: 'opencode',
-    label: 'OpenCode Zen（按量）',
-    provider: 'opencode',
-    base_url: 'https://opencode.ai/inference/openai/v1',
-    model: 'kimi-k3',
-    thinking: 'enabled',
-    reasoning: 'max',
-    hint: 'Zen 按量付费（$20 起充）；与 Go 共用同一个 Console Key，端点少一层 /go 前缀',
-  },
-  {
-    key: 'openai-chatgpt',
-    label: 'ChatGPT 订阅',
-    provider: 'openai-chatgpt',
-    // base_url 会被 Core 忽略（这条通道只有 chatgpt.com/backend-api/codex 一个入口）
-    base_url: '',
-    // api_key 故意留空：凭据是 OAuth 登录态
-    model: 'gpt-5-codex',
-    thinking: 'enabled',
-    reasoning: 'max',
-    hint: '用 Plus/Pro 订阅额度，不消耗 API 计费。先在 Core 上运行 `echo-agent-core login-chatgpt` 完成登录；Key 留空（凭据是登录态）。地区受限时需给 Core 配 HTTPS_PROXY',
-  },
-  {
-    key: 'openai',
-    label: 'OpenAI',
-    provider: 'openai',
-    base_url: 'https://api.openai.com/v1',
-    model: 'gpt-4o',
-    thinking: 'disabled',
-    reasoning: 'low',
-    hint: 'OpenAI 官方 API',
-  },
-  {
-    key: 'anthropic',
-    label: 'Anthropic',
-    provider: 'anthropic',
-    base_url: 'https://api.anthropic.com',
-    model: 'claude-sonnet-4-20250514',
-    thinking: 'enabled',
-    reasoning: 'max',
-    hint: '原生 Anthropic Messages API',
-  },
-  {
-    key: 'ollama',
-    label: 'Ollama（本地）',
-    provider: 'ollama',
-    base_url: 'http://localhost:11434/v1',
-    model: 'llama3.1',
-    thinking: 'disabled',
-    reasoning: 'low',
-    hint: '本地模型，无需 API Key',
-  },
-];
+/**
+ * Core 下发的通道能力表（`ApiChannels` 事件；`null` = 老 Core / 还没到）。
+ *
+ * **面板不认识任何通道名**：9 条通道、4 个大类、哪条读哪些字段、能不能查余额，
+ * 全部来自这里。此前是 Panel 里的一份平行清单，与 Core 的 `create_provider`
+ * 分支各改各的。
+ */
+const channelTable = computed<ApiChannelTable | null>(() => state.apiChannels);
+
+/** 表到之前的兜底提示（表单顶部一行，说明为什么模板区是空的）。 */
+const tableMissing = computed(() => categoriesOf(channelTable.value).length === 0);
+
+/**
+ * 快速模板：按 Core 给的大类分组。
+ *
+ * 点击模板 = 选中该通道 + 填好 Core 的默认值，因此模板、Provider 下拉、字段
+ * 显隐、卡片功能入口始终同源。
+ */
+const templateGroups = computed(() =>
+  categoriesOf(channelTable.value)
+    .map((category) => ({
+      ...category,
+      items: specsInCategory(channelTable.value, category.id),
+    }))
+    .filter((group) => group.items.length > 0),
+);
 
 /**
  * 代理三态的选项（面板文案，不是协议词汇）。
+ *
  *
  * `auto` 是默认，语义必须说清楚：**只有 ChatGPT 订阅通道走代理**。用户最常
  * 问的正是"为什么我配了代理 DeepSeek 还是直连"——答案就在这句里。
@@ -193,6 +124,51 @@ const thinking = ref<'enabled' | 'disabled'>('enabled');
 const reasoning = ref<'low' | 'high' | 'max'>('max');
 /** 这一家走不走代理（默认 auto = 与引入这个开关之前完全一致）。 */
 const proxyMode = ref<ProxyMode>('auto');
+
+/** 表单所属大类：决定 Provider 下拉列出哪些通道（与快速模板的分组同源）。 */
+const category = ref('gateway');
+
+/** 全部大类（tab 与分组标题的唯一来源）。 */
+const categoryTabs = computed(() => categoriesOf(channelTable.value));
+
+/** 当前类别的说明（tab 下方一行，解释"这一类需要什么"）。 */
+const currentCategory = computed(
+  () => categoryTabs.value.find((c) => c.id === category.value) ?? categoryTabs.value[0] ?? null,
+);
+
+/** 当前 provider 的规格（��识别走兜底：字段全可填，绝不把旧配置锁死）。 */
+const currentSpec = computed<ApiChannelInfo>(() =>
+  specForOrFallback(channelTable.value, provider.value),
+);
+
+/**
+ * 当前通道的余额能力。
+ *
+ * 它决定表单/卡片上出现的是「查余额」「查额度」还是没有入口——这正是用户
+ * 报的"用订阅时查余额用不了"：ChatGPT 订阅的额度查询一直存在，只是被写死的
+ * deepseek 判定挡掉了。
+ */
+const currentBalanceKind = computed<BalanceKind>(() =>
+  balanceKindOf(channelTable.value, provider.value, baseUrl.value),
+);
+
+/**
+ * 保存后这张卡会有哪个查询入口（在表单里先说清楚）。
+ *
+ * 用户报障的原话是"用某一类订阅时一些功能比如查余额就无法使用"——真正难查的
+ * 不是功能缺失，而是**配完才知道缺**。这句话把预期提前到配置时。
+ */
+const balanceHint = computed(() => {
+  switch (currentBalanceKind.value) {
+    case 'money':
+      return '这条通道支持查询账户余额（保存后卡片上有「查余额」）。';
+    case 'quota':
+      return '这条通道查的是订阅配额，不是金额（保存后卡片上有「查额度」）。';
+    default:
+      return '这条通道没有余额 / 额度接口——卡片上不会出现查询入口。';
+  }
+});
+
 /** 添加模式的新 profile 名称（仅 add 模式显示） */
 const profileName = ref('');
 /** 测试中的目标（'' = 默认配置；否则 profile 名）；null = 空闲 */
@@ -296,7 +272,12 @@ function fillForm(p: Partial<{
   reasoning_effort: 'low' | 'high' | 'max';
   proxy?: ProxyMode;
 }>) {
-  if (p.provider !== undefined) provider.value = p.provider;
+  if (p.provider !== undefined) {
+    provider.value = p.provider;
+    // 大类必须跟着 provider 走：tab 高亮错类时，Provider 下拉会把当前通道
+    // 漏在外面（用户看到"第三方"而配置里其实是 anthropic）。
+    category.value = specForOrFallback(channelTable.value, p.provider).category;
+  }
   if (p.model !== undefined) model.value = p.model;
   if (p.base_url !== undefined) baseUrl.value = p.base_url;
   if (p.thinking !== undefined) thinking.value = p.thinking;
@@ -339,8 +320,10 @@ function openAdd() {
   editingProfile.value = null;
   editName.value = '';
   profileName.value = '';
-  // 添加模式：空表单，Provider 默认第三方（OpenAI 兼容），快速模板可一键填充
+  // 添加模式：空表单，默认「中转网关 / 第三方（OpenAI 兼容）」——最常见的
+  // 自建网关场景；其它通道点快速模板一键填充（模板按大类分组，见模板区）。
   provider.value = 'third-party';
+  category.value = 'gateway';
   model.value = '';
   baseUrl.value = '';
   thinking.value = 'enabled';
@@ -365,8 +348,28 @@ function closeForm() {
   clearRenamePending();
 }
 
-function applyTemplate(t: ApiTemplate) {
-  fillForm(t);
+/**
+ * 选中一个通道：切大类 + 写入该通道的默认值。
+ *
+ * 模板按钮与 Provider 下拉共用这**一条**路径。它们此前是两份各自硬编码的
+ * 预设（`TEMPLATES` 与 `applyProviderPreset`），已经漂移——下拉里缺
+ * `anthropic` / `ollama`，模板里却有，于是"选了却没选中"。
+ */
+function selectSpec(spec: ApiChannelInfo) {
+  category.value = spec.category;
+  provider.value = spec.provider;
+  model.value = spec.defaults.model;
+  baseUrl.value = spec.defaults.base_url;
+  thinking.value = spec.defaults.thinking;
+  reasoning.value = spec.defaults.reasoning_effort;
+  // 切到不读密钥的通道时清掉已输入的 key：界面上已经看不到它了，留着会让人
+  // 以为仍然生效（保存时还会原样写进配置）。
+  if (!spec.api_key.used) apiKey.value = '';
+}
+
+/** 快速模板点击。 */
+function applyTemplate(spec: ApiChannelInfo) {
+  selectSpec(spec);
 }
 
 // ── 联邦分布式供应商共享（2026-10）：从节点导入 ──
@@ -418,47 +421,37 @@ function importFromRemote(entry: import('../protocol').RemoteApiProfileEntry) {
   }
 }
 
-// Provider 预配置：选择常见服务商时自动填充 base_url / model。
-function applyProviderPreset(value: string | number | (string | number)[] | undefined) {
+/**
+ * Provider 下拉变更。
+ *
+ * 三条分支：已知通道 → 与点模板同一条路径（`selectSpec`）；未识别的旧 provider
+ * → 只改名字、**不动**用户手填的地址与模型（猜不出来就不猜）；已识别的
+ * 中转站同理走 `selectSpec`（它的默认值本来就是空的）。
+ */
+function onProviderChange(value: string | number | (string | number)[] | undefined) {
   const v = String(value ?? '');
-  provider.value = v;
-  if (v === 'deepseek') {
-    baseUrl.value = 'https://api.deepseek.com/anthropic';
-    model.value = 'deepseek-v4-flash';
-    thinking.value = 'enabled';
-    reasoning.value = 'max';
-  } else if (v === 'openai') {
-    baseUrl.value = 'https://api.openai.com/v1';
-    model.value = 'gpt-4o';
-    thinking.value = 'disabled';
-    reasoning.value = 'low';
-  } else if (v === 'kimi') {
-    baseUrl.value = 'https://api.kimi.com/coding';
-    model.value = 'k3';
-    thinking.value = 'enabled';
-    reasoning.value = 'high';
-  } else if (v === 'opencode-go') {
-    // OpenCode Go（订阅）：默认走 Chat Completions 形态；
-    // 想接 Claude Haiku / Qwen 这类只提供 Messages 的模型时，把地址改成
-    // 同前缀下的 /anthropic（后端按结尾自动切客户端）。
-    baseUrl.value = 'https://opencode.ai/inference/go/openai/v1';
-    model.value = 'kimi-k3';
-    thinking.value = 'enabled';
-    reasoning.value = 'max';
-  } else if (v === 'opencode') {
-    baseUrl.value = 'https://opencode.ai/inference/openai/v1';
-    model.value = 'kimi-k3';
-    thinking.value = 'enabled';
-    reasoning.value = 'max';
-  } else if (v === 'openai-chatgpt') {
-    // base_url 清空（Core 忽略它）；key 也清空——这条通道不用 api_key，
-    // 留着上一家 provider 的 key 只会让人以为它生效了。
-    baseUrl.value = '';
-    model.value = 'gpt-5-codex';
-    thinking.value = 'enabled';
-    reasoning.value = 'max';
+  const spec = specFor(channelTable.value, v);
+  if (!spec) {
+    // 旧配置里的未知 provider（`claude` / `moonshot-coding` 之类会被 specFor 归
+    // 一到主名，所以这里真的是"表外"）：只切名字，别覆盖已填字段。
+    provider.value = v;
+    return;
   }
-  // third-party：保留手动输入的 base_url / model，仅切换 provider 名。
+  selectSpec(spec);
+}
+
+/**
+ * 切换大类：当前通道不属于新类时，落到该类第一个通道。
+ *
+ * 不无条件重设 provider：用户可能只是点开 tab 看一眼，把他填好的 DeepSeek
+ * 配置换成 OpenAI 默认值会很恼人。
+ */
+function selectCategory(id: string) {
+  category.value = id;
+  const specs = specsInCategory(channelTable.value, id);
+  if (!specs.length) return;
+  if (specs.some((spec) => spec.provider === provider.value)) return;
+  selectSpec(specs[0]);
 }
 
 // ── ChatGPT 订阅登录（2026-11）──────────────────────────────────────
@@ -480,8 +473,13 @@ watch(
     }
   },
 );
-/** 当前表单在编辑 ChatGPT 订阅类供应商。 */
-const isChatGptProvider = computed(() => provider.value === 'openai-chatgpt');
+/**
+ * 当前表单在编辑 ChatGPT 订阅类供应商。
+ *
+ * 读能力表的 `login` 字段而不是比对 provider 名：别名 `chatgpt`（旧配置里
+ * 存在）同样需要登录块，硬比 `'openai-chatgpt'` 会让它静默缺失。
+ */
+const isChatGptProvider = computed(() => currentSpec.value.login === 'chatgpt');
 
 function startChatGptLogin() {
   // 命令无载荷：线格式是裸字符串。写成 `{ StartChatGptLogin: {} }` 会让
@@ -552,34 +550,32 @@ async function copyChatGptAuthUrl() {
 // 进入设置页拉一次状态；切到该 provider 时再拉一次（用户可能刚在别处登录）。
 onMounted(() => {
   requestChatGptStatus();
+  // 通道能力表：设置页一打开就拉一次（Core 的静态知识，只在打开时取）。
+  sendCommand('QueryApiChannels');
 });
 watch(isChatGptProvider, (chatgpt) => {
   if (chatgpt) requestChatGptStatus();
 });
 
-// 当前 provider 不在下拉选项中时（如旧配置 anthropic/ollama），保留为额外选项。
+/**
+ * Provider 下拉：**只列当前大类下的通道**。
+ *
+ * 此前是一张固定的 7 项表，其中缺 `anthropic` / `ollama`（快速模板里有），
+ * 于是选这两类后下拉显示回退成"第三方"、与真实保存值不一致。现在下拉由能力表
+ * 按大类派生，模板、下拉、字段显隐不会再分叉。
+ */
 const providerSelectOptions = computed(() => {
-  const options = [
-    { label: 'DeepSeek', value: 'deepseek' },
-    { label: 'OpenAI', value: 'openai' },
-    { label: 'Kimi For Coding', value: 'kimi' },
-    { label: 'OpenCode Go（订阅）', value: 'opencode-go' },
-    { label: 'OpenCode Zen（按量）', value: 'opencode' },
-    { label: 'ChatGPT 订阅（Plus/Pro）', value: 'openai-chatgpt' },
-    { label: '第三方（OpenAI 兼容）', value: 'third-party' },
-  ];
-  const known = [
-    'deepseek',
-    'openai',
-    'kimi',
-    'opencode-go',
-    'opencode',
-    'openai-chatgpt',
-    'third-party',
-  ];
-  const current = provider.value;
-  if (current && !known.includes(current)) {
-    options.push({ label: `${current}（现有配置）`, value: current });
+  const options = specsInCategory(channelTable.value, category.value).map((spec) => ({
+    label: spec.label,
+    value: spec.provider,
+  }));
+  // 当前值不在本类里（编辑旧配置时切过大类、或 provider 名在表外）→ 补一项，
+  // 否则下拉框会显示成第一个选项，用户看到的和将要保存的不是同一个东西。
+  if (provider.value && !options.some((o) => o.value === provider.value)) {
+    options.push({
+      label: `${specForOrFallback(channelTable.value, provider.value).label}（当前）`,
+      value: provider.value,
+    });
   }
   return options;
 });
@@ -587,7 +583,7 @@ const providerSelectOptions = computed(() => {
 const providerSelectValue = computed(() =>
   providerSelectOptions.value.some((o) => o.value === provider.value)
     ? provider.value
-    : 'third-party',
+    : (providerSelectOptions.value[0]?.value ?? ''),
 );
 
 /** 概览视角的测试结果（读 store 缓存，常驻显示） */
@@ -622,9 +618,36 @@ watch(
 /** 查余额中的目标（'' = 默认配置；否则 profile 名）；null = 空闲 */
 const balanceLoading = ref<string | null>(null);
 
-/** 该配置是否走 DeepSeek 官方端点（决定是否展示余额入口） */
-function isDeepSeekTarget(provider: string | undefined, baseUrl: string | undefined): boolean {
-  return provider === 'deepseek' || (baseUrl ?? '').includes('deepseek.com');
+/**
+ * 某个 profile 的余额能力（决定卡片上出现「查余额」「查额度」还是不显示）。
+ *
+ * 读能力表而不是写死 `provider === 'deepseek'`：正是那条硬判定把 ChatGPT 订阅
+ * 的额度查询（Core 一直支持，见 `chatgpt_quota_summary`）挡在了界面之外。
+ */
+function balanceKindFor(profile: ApiProfile): BalanceKind {
+  return balanceKindOf(channelTable.value, profile.provider, profile.base_url);
+}
+
+/** 余额入口的按钮文案（订阅通道查的是配额，不是钱）。 */
+function balanceButtonLabel(kind: BalanceKind): string {
+  return kind === 'quota' ? '查额度' : '查余额';
+}
+
+/**
+ * 卡片上的字段摘要：**只列该通道真的会生效的字段**。
+ *
+ * 此前恒定打印「思考 / 推理」——ChatGPT 订阅与 Ollama 上这两项根本不读，
+ * 显示出来等于骗用户"我配了它"。
+ */
+function fieldSummary(profile: ApiProfile): string {
+  const spec = specForOrFallback(channelTable.value, profile.provider);
+  const parts: string[] = [];
+  if (spec.thinking.used) {
+    parts.push(`思考 ${profile.thinking === 'enabled' ? '启用' : '禁用'}`);
+  }
+  if (spec.reasoning.used) parts.push(`推理 ${profile.reasoning_effort}`);
+  parts.push(proxyBadge(profile));
+  return parts.join(' · ');
 }
 
 // ── 余额 / 用量图表（近 7 天；`ApiMetrics` 事件）──
@@ -665,7 +688,11 @@ onUnmounted(() => {
 watch(
   () => state.connected,
   (connected) => {
-    if (connected) fetchMetrics('');
+    if (connected) {
+      fetchMetrics('');
+      // 首挂载的握手期请求会走全局暂存队列；重连恢复走这里（同一模式）。
+      sendCommand('QueryApiChannels');
+    }
   },
 );
 
@@ -907,18 +934,47 @@ watch(
         </NeumorphismButton>
       </div>
 
+      <!-- 供应商大类（2026-12 用户报障）：先声明"这是哪种计费方式"，字段显隐、
+           Provider 候选、功能入口（查余额 / 查额度）全部随之变化。
+           大类与通道全部来自 Core 的 `ApiChannels` 事件（见 api-providers.ts）。 -->
+      <template v-if="!tableMissing">
+        <label>供应商大类</label>
+        <div class="api-category-tabs">
+          <button
+            v-for="c in categoryTabs"
+            :key="c.id"
+            class="api-category-tab"
+            :class="{ 'api-category-tab--active': category === c.id }"
+            @click="selectCategory(c.id)"
+          >
+            {{ c.label }}
+          </button>
+        </div>
+        <div v-if="currentCategory" class="muted field-hint">{{ currentCategory.hint }}</div>
+      </template>
+
       <label>快速模板</label>
-      <div class="template-grid">
-        <button
-          v-for="t in TEMPLATES"
-          :key="t.key"
-          class="template-item"
-          :title="t.hint"
-          @click="applyTemplate(t)"
-        >
-          <span class="template-name">{{ t.label }}</span>
-          <span class="template-hint">{{ t.hint }}</span>
-        </button>
+      <!-- 老 Core（没有 ApiChannels 事件）：模板与分组都无从谈起，明确说出来，
+           而不是给一个空区块让用户以为界面坏了。字段此时按"全有效"渲染。 -->
+      <div v-if="tableMissing" class="muted field-hint">
+        当前 Core 未下发供应商通道表（旧版本）：请直接填写下方 Provider 名与地址。
+        升级 Core 后这里会出现按大类分组的快速模板。
+      </div>
+      <div v-for="group in templateGroups" :key="group.id" class="template-group">
+        <div class="template-group__title">{{ group.label }}</div>
+        <div class="template-grid">
+          <button
+            v-for="t in group.items"
+            :key="t.provider"
+            class="template-item"
+            :class="{ 'template-item--active': t.provider === provider }"
+            :title="t.hint"
+            @click="applyTemplate(t)"
+          >
+            <span class="template-name">{{ t.label }}</span>
+            <span class="template-hint">{{ t.hint }}</span>
+          </button>
+        </div>
       </div>
 
       <template v-if="formMode === 'edit'">
@@ -934,11 +990,19 @@ watch(
         <NeumorphismInput v-model="profileName" placeholder="新服务商名称（必填）" />
       </template>
 
+      <!-- Provider：只列当前大类下的通道，因此"看到的"与"要保存的"始终一致 -->
       <label>Provider</label>
+      <!-- 老 Core 没有通道表 → 下拉无从生成，退回自由文本（不锁死用户） -->
+      <NeumorphismInput
+        v-if="tableMissing"
+        v-model="provider"
+        placeholder="provider 名（如 deepseek / openai / third-party）"
+      />
       <NeumorphismSelect
+        v-else
         :model-value="providerSelectValue"
         :options="providerSelectOptions"
-        @change="applyProviderPreset"
+        @change="onProviderChange"
       />
       <!-- ChatGPT 订阅：登录入口就在选 provider 的地方（2026-11）。
            用户的诉求原话是"登录要在设置里创建供应商时触发"——所以它出现在
@@ -1042,39 +1106,56 @@ watch(
       <label>Model</label>
       <NeumorphismInput
         v-model="model"
-        :placeholder="
-          provider === 'third-party'
-            ? '中转站模型名（如 gpt-4o / claude-sonnet-4）'
-            : 'deepseek-v4-flash'
-        "
+        :placeholder="currentSpec.model_placeholder || currentSpec.defaults.model || '模型名'"
       />
-      <label>Base URL</label>
-      <NeumorphismInput
-        v-model="baseUrl"
-        :placeholder="
-          provider === 'third-party'
-            ? 'https://你的网关/v1（OpenAI 兼容，如 one-api / new-api）'
-            : 'https://api.deepseek.com/anthropic'
-        "
-      />
-      <div v-if="provider === 'third-party'" class="muted field-hint">
-        第三方服务需为 OpenAI 兼容接口；若网关提供 /anthropic 端点也会自动识别。
-      </div>
-      <label>API Key {{ api?.api_key_set ? '（已设置，留空保持不变）' : '（未设置）' }}</label>
-      <NeumorphismInput
-        v-model="apiKey"
-        type="password"
-        :placeholder="api?.api_key_set ? '••••••••' : '输入 API Key'"
-      />
-      <div class="form-row">
-        <div>
+
+      <!-- Base URL / API Key / 思考模式 / 推理强度：**Core 不读的字段不渲染**。
+           此前这四项恒定显示，ChatGPT 订阅（地址固定、凭据是登录态）与 Ollama
+           （无密钥、无思考参数）的用户会填一堆永远不生效的值——正是本次报障的
+           另一半。不渲染时留一行说明，避免"为什么少了几项"的新疑问。 -->
+      <template v-if="currentSpec.base_url.used">
+        <label>Base URL</label>
+        <NeumorphismInput
+          v-model="baseUrl"
+          :placeholder="currentSpec.base_url_placeholder || currentSpec.defaults.base_url"
+        />
+        <div v-if="provider === 'third-party'" class="muted field-hint">
+          第三方服务需为 OpenAI 兼容接口；若网关提供 /anthropic 端点也会自动识别。
+        </div>
+      </template>
+      <div v-else class="muted field-hint">{{ currentSpec.base_url.note }}</div>
+
+      <template v-if="currentSpec.api_key.used">
+        <label>
+          API Key {{ api?.api_key_set ? '（已设置，留空保持不变）' : '（未设置）' }}
+        </label>
+        <NeumorphismInput
+          v-model="apiKey"
+          type="password"
+          :placeholder="api?.api_key_set ? '••••••••' : '输入 API Key'"
+        />
+      </template>
+      <div v-else class="muted field-hint">{{ currentSpec.api_key.note }}</div>
+
+      <div v-if="currentSpec.thinking.used || currentSpec.reasoning.used" class="form-row">
+        <div v-if="currentSpec.thinking.used">
           <label>思考模式</label>
           <NeumorphismSelect v-model="thinking" :options="THINKING_OPTIONS" />
         </div>
-        <div>
+        <div v-if="currentSpec.reasoning.used">
           <label>推理强度</label>
           <NeumorphismSelect v-model="reasoning" :options="REASONING_OPTIONS" />
         </div>
+      </div>
+      <!-- 字段虽可见但语义有偏差时（如 OpenAI 的思考模式只是推理总闸）也说明一句 -->
+      <div v-if="currentSpec.thinking.used && currentSpec.thinking.note" class="muted field-hint">
+        {{ currentSpec.thinking.note }}
+      </div>
+      <div v-if="!currentSpec.thinking.used" class="muted field-hint">
+        {{ currentSpec.thinking.note }}
+      </div>
+      <div v-if="!currentSpec.reasoning.used" class="muted field-hint">
+        {{ currentSpec.reasoning.note }}
       </div>
       <!-- 出口代理（2026-12）：按通道开关，不是全局开关。
            全局开关做不到"DeepSeek 直连 + 某个境外网关走代理"这种组合，
@@ -1085,6 +1166,9 @@ watch(
           <NeumorphismSelect v-model="proxyMode" :options="PROXY_OPTIONS" />
         </div>
       </div>
+      <!-- 保存后有哪些功能（余额 / 配额 / 都没有）：配置时就说清楚，
+           别让用户保存完才发现"这个通道查不了余额"。 -->
+      <div class="muted field-hint">{{ balanceHint }}</div>
       <div class="form-actions">
         <NeumorphismButton
           variant="glass"
@@ -1217,28 +1301,34 @@ watch(
             key
             <PanelIcon v-if="profile.api_key_set" name="check" size="xs" tone="ok" />
             <span v-else>（未设置）</span>
-            · 思考 {{ profile.thinking === 'enabled' ? '启用' : '禁用' }}
-            · 推理 {{ profile.reasoning_effort }}
-            · {{ proxyBadge(profile) }}
+            · {{ fieldSummary(profile) }}
           </div>
         </div>
 
         <template #footer>
           <div class="profile-card__foot">
-            <!-- DeepSeek：余额查询与展示（金额 + 分账行左、按钮右） -->
-            <div
-              v-if="isDeepSeekTarget(profile.provider, profile.base_url)"
-              class="profile-card__balance"
-            >
+            <!-- 余额 / 配额入口：按通道能力出现（`balanceKindFor`）。
+                 此前写死 deepseek，ChatGPT 订阅的额度查询因此没有入口。 -->
+            <div v-if="balanceKindFor(profile) !== 'none'" class="profile-card__balance">
               <div class="profile-card__balance-col">
                 <span
                   class="profile-card__balance-amount"
                   :class="balanceState(profile.name)"
                   :title="balanceTitle(profile.name)"
                 >
-                  {{ balanceState(profile.name) ? balanceText(profile.name) : '余额未查询' }}
+                  {{
+                    balanceState(profile.name)
+                      ? balanceText(profile.name)
+                      : balanceKindFor(profile) === 'quota'
+                        ? '额度未查询'
+                        : '余额未查询'
+                  }}
                 </span>
-                <span v-if="balanceSubText(profile.name)" class="profile-card__balance-sub">
+                <!-- 金额类才拆「充值 / 赠送」；订阅配额没有这两个概念 -->
+                <span
+                  v-if="balanceKindFor(profile) === 'money' && balanceSubText(profile.name)"
+                  class="profile-card__balance-sub"
+                >
                   {{ balanceSubText(profile.name) }}
                 </span>
               </div>
@@ -1249,7 +1339,7 @@ watch(
                 :disabled="balanceLoading !== null && balanceLoading !== profile.name"
                 @click="queryBalance(profile.name)"
               >
-                查余额
+                {{ balanceButtonLabel(balanceKindFor(profile)) }}
               </NeumorphismButton>
             </div>
 

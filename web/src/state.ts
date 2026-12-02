@@ -12,6 +12,8 @@ import type {
   InstanceStatus,
   ApiMetricsEntry,
   ApiProfileInfo,
+  ApiChannelCategory,
+  ApiChannelInfo,
   BackendEvent,
   CompactionPhase,
   ContextBlockInfo,
@@ -1303,6 +1305,14 @@ export interface AppState {
   >;
   /** API 指标时间序列（name → 近 7 天余额/用量；`ApiMetrics` 事件填充） */
   apiMetrics: Record<string, ApiMetricsEntry>;
+  /**
+   * 供应商**通道能力表**（Core 的 `ApiChannels` 事件；`null` = 还没收到）。
+   *
+   * Core 是唯一真值（`agent-module-provider-llm::channels`）：哪条通道读哪些
+   * 配置字段、能不能查余额，全由它下发。`null` 的语义是"老 Core / 还没拉到"，
+   * 此时设置页用最小兜底（字段全显示），不会因此报错或丢功能。
+   */
+  apiChannels: { categories: ApiChannelCategory[]; channels: ApiChannelInfo[] } | null;
   /** 已发现并注册的技能列表 */
   skills: SkillInfo[];
   /** 已注册的工具定义列表 */
@@ -1419,6 +1429,7 @@ export function initialState(): AppState {
     apiTests: {},
     apiBalances: {},
     apiMetrics: {},
+    apiChannels: null,
     skills: [],
     tools: [],
     modules: [],
@@ -2114,6 +2125,18 @@ export function reduce(state: AppState, event: BackendEvent, entry?: string): Ap
         state.api.active_api = e.active_api;
         state.api.profiles = e.profiles;
       }
+      return state;
+    }
+    case 'ApiChannels': {
+      // 通道能力表（2026-12）：Core 的静态知识，不需要按 core/region 区分——
+      // 它讲的是"这个版本的 Core 怎么读配置"，各节点同版本即同表。
+      const e = (event as {
+        ApiChannels: { categories: ApiChannelCategory[]; channels: ApiChannelInfo[] };
+      }).ApiChannels;
+      state.apiChannels = {
+        categories: e.categories ?? [],
+        channels: e.channels ?? [],
+      };
       return state;
     }
     case 'BrowseDirectories': {
