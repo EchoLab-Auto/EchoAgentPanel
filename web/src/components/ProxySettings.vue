@@ -58,37 +58,42 @@ interface ProxySettings {
   auto_heal: boolean;
 }
 /**
- * 二进制安装进度（与 Core 的 `InstallSnapshot::to_json` 一一对应）。
+ * 后台任务进度（与 Core 的 `TaskSnapshot::to_json` 一一对应）。
  *
- * 为什么进度要**查询**而不是等 `proxy.install` 的返回值：下载在慢链路上是
- * 分钟级的，而 `panel-services` 的超时是 15 秒——阻塞式等待必然先超时，用户
- * 看到"失败"而 Core 还在下。所以 install 只负责"开始"，这里回答"到哪了"。
+ * 为什么进度要**查询**而不是等写方法的返回值：这个模块的长操作全部超过面板
+ * 15 秒的服务超时（安装几分钟、启动 65 秒、挑节点预算 150 秒），阻塞式等待
+ * 必然先超时——用户看到"失败"而 Core 还在跑。所以写方法只负责"开始"，
+ * 这里回答"到哪了"。
  */
-interface ProxyInstall {
+interface ProxyTask {
+  /** install / start / restart / refresh / pick；空 = 从未跑过 */
+  kind: string;
   /** idle / running / done / failed */
   state: 'idle' | 'running' | 'done' | 'failed';
   running: boolean;
-  /** 阶段标识：download / verify-archive / extract / verify-binary / install /
-   *  self-check / done / failed。 */
+  /** 阶段标识：download / write-config / waiting-controller / picking / done … */
   step: string;
   /** 阶段的人话名称（后端给，前端直接显示）。 */
   label: string;
+  /** 细粒度线索（「已试 3/7 个节点」「5.0 MB / 10.0 MB」），后端组织。 */
+  detail: string | null;
   downloaded: number;
   total: number | null;
-  /** 0–100；服务端没给 Content-Length 时为 null（进度条转不确定态）。 */
+  /** 0–100；不可测时为 null（进度条转不确定态，而不是假装 0%）。 */
   percent: number | null;
   bytes_per_sec: number | null;
   started_ms: number;
   finished_ms: number | null;
   elapsed_ms: number;
   error: string | null;
-  path: string | null;
+  /** 任务自己的结果（安装路径 / 挑中的节点），成功后才有。 */
+  result: Record<string, unknown> | null;
 }
 interface ProxyStatus {
   module: string;
   unit: UnitState;
   binary: BinaryState;
-  install: ProxyInstall;
+  task: ProxyTask;
   proxy_url: string | null;
   group: string;
   member_count: number;
@@ -120,12 +125,22 @@ const runningLabel = computed(() => {
   return unit.active_state === 'inactive' ? '已停止' : unit.active_state;
 });
 
-/** 安装进度（`idle` 时也要有对象，模板据此决定是否渲染那一块）。 */
-const install = computed<ProxyInstall | null>(() => status.value?.install ?? null);
-const installRunning = computed(() => install.value?.running === true);
+/** 任务种类的中文名（进度块的标题）。 */
+const TASK_TITLES: Record<string, string> = {
+  install: '二进制安装',
+  start: '启动代理',
+  restart: '重启代理',
+  refresh: '同步订阅',
+  pick: '挑节点',
+};
 
-const installTagType = computed(() => {
-  switch (install.value?.state) {
+/** 当前任务（`idle` 时也有对象，模板据此决定是否渲染那一块）。 */
+const task = computed<ProxyTask | null>(() => status.value?.task ?? null);
+const taskRunning = computed(() => task.value?.running === true);
+const taskTitle = computed(() => TASK_TITLES[task.value?.kind ?? ''] ?? '后台任务');
+
+const taskTagType = computed(() => {
+  switch (task.value?.state) {
     case 'running':
       return 'info';
     case 'done':
@@ -137,16 +152,16 @@ const installTagType = computed(() => {
   }
 });
 
-const installLabel = computed(() => {
-  switch (install.value?.state) {
+const taskLabel = computed(() => {
+  switch (task.value?.state) {
     case 'running':
-      return install.value.label || '安装中';
+      return task.value.label || '执行中';
     case 'done':
-      return '已安装';
+      return task.value.label || '已完成';
     case 'failed':
-      return '安装失败';
+      return '失败';
     default:
-      return '未安装';
+      return '未执行';
   }
 });
 
@@ -158,10 +173,107 @@ const runningTagType = computed(() => {
   return 'info';
 });
 
-/** 订阅地址是否已配置（未配置时启动按钮点了只会得到一句"还没有填订阅地址"）。 */
-const canStart = computed(() => {
-  const s = status.value?.settings;
-  return !!s && s.subscription_url.trim().length > 0;
+/**
+ * 从「装二进制」到「能出去」的四步。
+ *
+ * ## 为什么要有这个
+ *
+ * 这一页原来是一排平铺的按钮：下载二进制 / 同步订阅 / 挑节点 / 启动 / 停止 /
+ * 重启。它们的**顺序是有硬约束的**（没二进制不能启动；没订阅地址不能启动；
+ * 没启动不能挑节点），而按钮本身不表达这个顺序——用户只能靠点错一次、读一句
+ * 错误、再猜下一步。装完二进制的下一步是"填订阅并保存"，但那一刻界面上只有
+ * 一个「下载二进制」按钮从灰变亮，没有任何东西告诉你该往下走。
+ *
+ * 所以这里把顺序显式画出来：每步标完成 / 待办 / 被前面卡住，当前该做的那一步
+ * 直接给按钮。判据全部来自 `proxy.status` 的事实字段，不额外存状态——
+ * 刷新页面、换台机器打开，看到的是同一份进度。
+ *
+ * ## 为什么"确认出口"不是独立一步
+ *
+ * 曾经把它列成第五步，判据也是 `last_pick`——结果第四步一完成，第五步同时变
+ * 完成，那一步永远不会是"当前步"。根因是它**不是一个独立动作**：picker 的
+ * 定义就是"连上并打 trace，拿到落地国家与出口 IP 才算选中"，验证已经内含在
+ * 挑节点里。所以出口信息作为挑节点的**结果**展示，而不是再画一个必然被跳过的
+ * 步骤。想要单独复核时，「测试连通性」按钮随时可用。
+ */
+type StepState = 'done' | 'current' | 'blocked' | 'todo';
+
+interface FlowStep {
+  key: string;
+  title: string;
+  /** 这一页为什么需要这一步（一句人话）。 */
+  hint: string;
+  state: StepState;
+  /** 当前步的操作（只有 current 步给按钮）。 */
+  action?: { label: string; run: () => void };
+}
+
+const binaryReady = computed(() => status.value?.binary.present === true);
+const subscriptionReady = computed(() => status.value?.subscription_configured === true);
+const running = computed(() => status.value?.unit.running === true);
+const nodeReady = computed(
+  () => !!(status.value?.current_node || status.value?.last_pick?.node),
+);
+
+const flowSteps = computed<FlowStep[]>(() => {
+  const steps: Array<Omit<FlowStep, 'state'>> = [
+    {
+      key: 'binary',
+      title: '装二进制',
+      hint: `托管 mihomo ${status.value?.binary.pinned_version ?? ''}（固定版本，下完自动校验哈希）`.trim(),
+      action: { label: '下载二进制', run: () => void startTask('download') },
+    },
+    {
+      key: 'subscription',
+      title: '填订阅并保存',
+      hint: '机场给的 Clash 订阅链接，落盘后用来生成代理配置',
+    },
+    {
+      key: 'start',
+      title: '启动代理',
+      hint: '拉起独立的 systemd 单元，Core 重启不会把它带走',
+      action: { label: '启动', run: () => void startTask('start') },
+    },
+    {
+      key: 'pick',
+      title: '挑一个能落地的节点',
+      hint: '逐个切换并打 trace，拿到落地国家与出口 IP 才算选中',
+      action: { label: '挑节点', run: () => void startTask('pick') },
+    },
+  ];
+  const done = [binaryReady.value, subscriptionReady.value, running.value, nodeReady.value];
+  // 当前步 = 第一个未完成的步。它之前全 done，之后全"被卡住"——直接说清楚
+  // "为什么这步点不了"，比把按钮置灰让人自己猜要好。
+  const firstUndone = done.findIndex((value) => !value);
+  return steps.map((step, index) => ({
+    ...step,
+    state:
+      done[index] ? 'done'
+      : index === firstUndone ? 'current'
+      : 'blocked',
+  }));
+});
+
+const doneCount = computed(() => flowSteps.value.filter((step) => step.state === 'done').length);
+
+/** 主按钮是否可用：二进制就位且订阅已配置（否则点了只会得到一句错误）。 */
+const canStart = computed(() => binaryReady.value && subscriptionReady.value);
+
+/** 当前出口的一句话（挑节点的结果；「确认出口」不单独占一步，见 flowSteps 的注释）。 */
+const exitSummary = computed(() => {
+  const pick = status.value?.last_pick;
+  const node = status.value?.current_node || pick?.node;
+  if (!node) return '';
+  const parts = [node];
+  if (pick?.location) parts.push(`落地 ${pick.location}`);
+  if (pick?.exit_ip) parts.push(`出口 ${pick.exit_ip}`);
+  return parts.join(' · ');
+});
+
+/** 任务结果里的安装路径（只有 install 会带；其余任务没有可展示的路径）。 */
+const taskResultPath = computed(() => {
+  const path = task.value?.result?.['path'];
+  return typeof path === 'string' ? path : '';
 });
 
 function fail(error: unknown) {
@@ -210,20 +322,13 @@ async function run(label: string, method: string, payload: Record<string, unknow
 /** 把方法的回执翻译成人话（各方法返回的字段不同）。 */
 function describeResult(method: string, data: unknown): string {
   const value = (data ?? {}) as Record<string, unknown>;
+  // 长操作（install / start / restart / refresh / pick）不走 `run`——它们
+  // 经 `startTask` 只拿"已开始"回执，结果由轮询的任务快照给出。
   switch (method) {
-    case 'proxy.refresh': {
-      const parts: string[] = [];
-      if (typeof value['config_bytes'] === 'number') {
-        parts.push(`配置 ${value['config_bytes']} 字节`);
-      }
-      if (value['restarted']) parts.push('已重启');
-      if (typeof value['pick'] === 'string') parts.push(value['pick']);
-      return parts.join('，');
-    }
-    case 'proxy.pick':
-      return typeof value['summary'] === 'string' ? value['summary'] : '';
     case 'proxy.probe':
       return `loc=${value['loc'] ?? '?'} ip=${value['ip'] ?? '?'}`;
+    case 'proxy.stop':
+      return '已停止';
     default:
       return '';
   }
@@ -321,25 +426,36 @@ const excludeText = computed({
   },
 });
 
+/** 长操作 → 服务方法。这几个都只返回"已开始"，进度由轮询给出。 */
+const TASK_METHODS: Record<string, string> = {
+  download: 'proxy.install',
+  start: 'proxy.start',
+  restart: 'proxy.restart',
+  refresh: 'proxy.refresh',
+  pick: 'proxy.pick',
+};
+
 /**
- * 开始下载二进制。
+ * 触发一个长操作。
  *
- * **不 await 到装完**，也不进 `busy`：下载是分钟级的，等它返回只会撞上
+ * **不 await 到做完**，也不进 `busy`：这些操作全在分钟级，等它们返回只会撞上
  * 服务端 15 秒超时；而占住 `busy` 会把其余按钮全禁掉、把轮询也停掉——那样
- * 进度条永远停在第一帧。这里只等"已开始"的回执，进度交给轮询。
+ * 进度块永远停在第一帧。这里只等"已开始"的回执，进度交给轮询。
  */
-async function startInstall() {
+async function startTask(kind: keyof typeof TASK_METHODS) {
+  const method = TASK_METHODS[kind];
   message.value = null;
   try {
-    const data = (await invokeService(SERVICE, 'proxy.install')) as {
+    const data = (await invokeService(SERVICE, method)) as {
       started?: boolean;
       note?: string;
     };
     await refresh(true);
     if (data?.started === false) {
-      succeed(data.note ?? '已在下载中');
+      // 已有任务在跑：不是失败，但也别让用户以为新操作生效了。
+      message.value = { ok: false, text: data.note ?? '已有任务在跑，等它结束' };
     } else {
-      succeed('已开始下载，进度见下方');
+      succeed('已开始，进度见下方');
     }
   } catch (error) {
     fail(error);
@@ -356,7 +472,7 @@ let stopped = false;
 
 function scheduleNext() {
   if (stopped) return;
-  const delay = installRunning.value ? POLL_FAST_MS : POLL_SLOW_MS;
+  const delay = taskRunning.value ? POLL_FAST_MS : POLL_SLOW_MS;
   timer = window.setTimeout(async () => {
     // 页面不可见时不打接口——切到别的设置页还继续轮询就是纯浪费。
     // `busy` 时也跳过（那次操作自己有回执，插进去的刷新只会抢锁）。
@@ -386,6 +502,50 @@ onUnmounted(() => {
       {{ message.text }}
     </div>
 
+    <!-- 使用流程（2026-12）：装 → 配 → 启 → 挑 → 验。
+         这一页的按钮顺序有硬约束，平铺的按钮不表达它——所以把顺序画出来，
+         只在当前该做的那一步给按钮，其余步骤直接说明"被哪一步卡住"。 -->
+    <NeumorphismCard class="proxy-settings__card proxy-settings__flow">
+      <div class="proxy-settings__head">
+        <span class="proxy-settings__title">使用流程</span>
+        <span class="proxy-settings__muted">{{ doneCount }} / {{ flowSteps.length }} 步完成</span>
+      </div>
+      <ol class="proxy-settings__steps">
+        <li
+          v-for="(step, index) in flowSteps"
+          :key="step.key"
+          class="proxy-settings__step"
+          :class="`proxy-settings__step--${step.state}`"
+        >
+          <span class="proxy-settings__step-index">
+            <template v-if="step.state === 'done'">✓</template>
+            <template v-else>{{ index + 1 }}</template>
+          </span>
+          <div class="proxy-settings__step-body">
+            <div class="proxy-settings__step-title">
+              {{ step.title }}
+              <span v-if="step.state === 'current'" class="proxy-settings__step-badge">下一步</span>
+              <span v-else-if="step.state === 'blocked'" class="proxy-settings__step-badge proxy-settings__step-badge--muted">
+                需先完成上一步
+              </span>
+            </div>
+            <div class="proxy-settings__hint">{{ step.hint }}</div>
+          </div>
+          <NeumorphismButton
+            v-if="step.state === 'current' && step.action"
+            :disabled="taskRunning || !!busy"
+            @click="step.action.run()"
+          >
+            {{ taskRunning ? '执行中…' : step.action.label }}
+          </NeumorphismButton>
+        </li>
+      </ol>
+      <div v-if="flowSteps.every((step) => step.state === 'done')" class="proxy-settings__flow-done">
+        代理已就绪：ChatGPT 订阅通道会经它出境，其余 provider 仍然直连。
+        <span v-if="exitSummary" class="proxy-settings__flow-exit">{{ exitSummary }}</span>
+      </div>
+    </NeumorphismCard>
+
     <NeumorphismCard class="proxy-settings__card">
       <div class="proxy-settings__head">
         <span class="proxy-settings__title">运行状态</span>
@@ -410,50 +570,50 @@ onUnmounted(() => {
         <dd :class="{ 'proxy-settings__error': status.last_error }">{{ status.last_error ?? '无' }}</dd>
       </dl>
       <div class="proxy-settings__actions">
-        <!-- 下载不占 busy：它是分钟级的，占住会把其余按钮全禁掉、把轮询也停掉。
-             靠 `installRunning` 单独挡重复点击。 -->
-        <NeumorphismButton :disabled="!!busy || installRunning" @click="startInstall">
-          {{ installRunning ? '下载中…' : '下载二进制' }}
-        </NeumorphismButton>
-        <NeumorphismButton :disabled="!!busy || !canStart" @click="run('同步订阅', 'proxy.refresh')">同步订阅</NeumorphismButton>
-        <NeumorphismButton :disabled="!!busy || !status?.unit.running" @click="run('挑节点', 'proxy.pick')">重新挑节点</NeumorphismButton>
-        <NeumorphismButton :disabled="!!busy || !status?.unit.running" @click="run('探测', 'proxy.probe')">测试连通性</NeumorphismButton>
-        <NeumorphismButton :disabled="!!busy || !canStart" @click="run('启动', 'proxy.start')">启动</NeumorphismButton>
-        <NeumorphismButton :disabled="!!busy || !status?.unit.running" @click="run('停止', 'proxy.stop')">停止</NeumorphismButton>
-        <NeumorphismButton :disabled="!!busy || !canStart" @click="run('重启', 'proxy.restart')">重启代理</NeumorphismButton>
+        <!-- 长操作（下载 / 同步 / 挑节点 / 启动 / 重启）都不占 busy、不等到底：
+             它们是分钟级的，占住 busy 会把其余按钮全禁掉并把轮询一起停掉。
+             互斥由 Core 的任务槽保证，这里只用 `taskRunning` 挡重复点击。 -->
+        <NeumorphismButton :disabled="!!busy || taskRunning" @click="startTask('download')">下载二进制</NeumorphismButton>
+        <NeumorphismButton :disabled="!!busy || taskRunning || !subscriptionReady" @click="startTask('refresh')">同步订阅</NeumorphismButton>
+        <NeumorphismButton :disabled="!!busy || taskRunning || !running" @click="startTask('pick')">重新挑节点</NeumorphismButton>
+        <NeumorphismButton :disabled="!!busy || !running" @click="run('探测', 'proxy.probe')">测试连通性</NeumorphismButton>
+        <NeumorphismButton :disabled="!!busy || taskRunning || !canStart" @click="startTask('start')">启动</NeumorphismButton>
+        <NeumorphismButton :disabled="!!busy || !running" @click="run('停止', 'proxy.stop')">停止</NeumorphismButton>
+        <NeumorphismButton :disabled="!!busy || taskRunning || !canStart" @click="startTask('restart')">重启代理</NeumorphismButton>
       </div>
-      <!-- 安装进度（2026-12）：install 只负责"开始"，这里回答"到哪了"。
-           五个阶段里只有下载的百分比是真实可测的——但后面四步也必须报出来，
-           否则 100% 之后界面会僵住，看起来像卡死。 -->
-      <div v-if="install && install.state !== 'idle'" class="proxy-settings__install">
-        <div class="proxy-settings__install-head">
-          <span class="proxy-settings__label">二进制安装</span>
-          <NeumorphismTag :type="installTagType">{{ installLabel }}</NeumorphismTag>
+      <!-- 后台任务进度（2026-12）：所有长操作都只负责"开始"，这里回答"到哪了"。
+           下载的百分比来自字节流；挑节点来自"已试 N/M"；启动只有阶段没有百分比
+           ——但阶段必须报出来，否则等待期界面像卡死。 -->
+      <div v-if="task && task.state !== 'idle'" class="proxy-settings__task">
+        <div class="proxy-settings__task-head">
+          <span class="proxy-settings__label">{{ taskTitle }}</span>
+          <NeumorphismTag :type="taskTagType">{{ taskLabel }}</NeumorphismTag>
         </div>
         <NeumorphismProgress
-          v-if="install.state !== 'failed'"
-          :model-value="install.percent ?? 0"
+          v-if="task.state !== 'failed'"
+          :model-value="task.percent ?? 0"
           :max="100"
-          :indeterminate="install.state === 'running' && install.percent === null"
+          :indeterminate="task.state === 'running' && task.percent === null"
           variant="primary"
           :size="8"
           show-label
         />
-        <div class="proxy-settings__install-meta">
-          <span>{{ install.label }}</span>
-          <span v-if="install.total !== null">
-            {{ formatBytes(install.downloaded) }} / {{ formatBytes(install.total) }}
+        <div class="proxy-settings__task-meta">
+          <span v-if="task.detail">{{ task.detail }}</span>
+          <span v-else>{{ task.label }}</span>
+          <span v-if="task.total !== null">
+            {{ formatBytes(task.downloaded) }} / {{ formatBytes(task.total) }}
           </span>
-          <span v-else-if="install.downloaded > 0">{{ formatBytes(install.downloaded) }}</span>
-          <span v-if="install.bytes_per_sec !== null">{{ formatRate(install.bytes_per_sec) }}</span>
-          <span>用时 {{ formatElapsed(install.elapsed_ms) }}</span>
+          <span v-else-if="task.downloaded > 0">{{ formatBytes(task.downloaded) }}</span>
+          <span v-if="task.bytes_per_sec !== null">{{ formatRate(task.bytes_per_sec) }}</span>
+          <span>用时 {{ formatElapsed(task.elapsed_ms) }}</span>
         </div>
-        <div v-if="install.error" class="proxy-settings__error">{{ install.error }}</div>
-        <div v-else-if="install.state === 'done' && install.path" class="proxy-settings__path">
-          {{ install.path }}
+        <div v-if="task.error" class="proxy-settings__error">{{ task.error }}</div>
+        <div v-else-if="task.state === 'done' && taskResultPath" class="proxy-settings__path">
+          {{ taskResultPath }}
         </div>
       </div>
-      <div v-if="busy" class="proxy-settings__muted">{{ busy }} 中…（挑节点与同步订阅是分钟级的，请等它返回）</div>
+      <div v-if="busy" class="proxy-settings__muted">{{ busy }} 中…</div>
     </NeumorphismCard>
 
     <NeumorphismDivider />
@@ -600,7 +760,7 @@ onUnmounted(() => {
   flex-wrap: wrap;
   gap: 8px;
 }
-.proxy-settings__install {
+.proxy-settings__task {
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -608,16 +768,95 @@ onUnmounted(() => {
   padding-top: 12px;
   border-top: 1px solid var(--nm-border-subtle, color-mix(in srgb, currentColor 12%, transparent));
 }
-.proxy-settings__install-head {
+.proxy-settings__task-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
 }
-.proxy-settings__install-meta {
+.proxy-settings__task-meta {
   display: flex;
   flex-wrap: wrap;
   gap: 12px;
+  font-size: 11px;
+  color: var(--nm-text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+/* 使用流程：步骤列表 */
+.proxy-settings__steps {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.proxy-settings__step {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.proxy-settings__step-index {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  font-size: 12px;
+  font-weight: 600;
+  background: color-mix(in srgb, currentColor 8%, transparent);
+  color: var(--nm-text-secondary);
+}
+.proxy-settings__step--done .proxy-settings__step-index {
+  background: color-mix(in srgb, var(--nm-success, #2e7d32) 16%, transparent);
+  color: var(--nm-success, #2e7d32);
+}
+.proxy-settings__step--current .proxy-settings__step-index {
+  background: color-mix(in srgb, var(--nm-accent, #4a7dff) 18%, transparent);
+  color: var(--nm-accent, #4a7dff);
+}
+.proxy-settings__step-body {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.proxy-settings__step-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  font-weight: 600;
+}
+.proxy-settings__step--done .proxy-settings__step-title {
+  color: var(--nm-text-secondary);
+}
+.proxy-settings__step--blocked .proxy-settings__step-title {
+  color: var(--nm-text-secondary);
+}
+.proxy-settings__step-badge {
+  font-size: 10px;
+  font-weight: 500;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--nm-accent, #4a7dff) 16%, transparent);
+  color: var(--nm-accent, #4a7dff);
+}
+.proxy-settings__step-badge--muted {
+  background: color-mix(in srgb, currentColor 8%, transparent);
+  color: var(--nm-text-secondary);
+}
+.proxy-settings__flow-done {
+  margin-top: 10px;
+  font-size: 12px;
+  color: var(--nm-success, #2e7d32);
+}
+.proxy-settings__flow-exit {
+  display: block;
+  margin-top: 4px;
   font-size: 11px;
   color: var(--nm-text-secondary);
   font-variant-numeric: tabular-nums;
