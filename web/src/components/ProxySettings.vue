@@ -14,6 +14,7 @@ import NeumorphismButton from '@echolab-auto/ui-frame/components/NeumorphismButt
 import NeumorphismCard from '@echolab-auto/ui-frame/components/NeumorphismCard';
 import NeumorphismDivider from '@echolab-auto/ui-frame/components/NeumorphismDivider';
 import NeumorphismInput from '@echolab-auto/ui-frame/components/NeumorphismInput';
+import NeumorphismProgress from '@echolab-auto/ui-frame/components/NeumorphismProgress';
 import NeumorphismSwitch from '@echolab-auto/ui-frame/components/NeumorphismSwitch';
 import NeumorphismTag from '@echolab-auto/ui-frame/components/NeumorphismTag';
 import { invokeService } from '../panel-services';
@@ -56,10 +57,38 @@ interface ProxySettings {
   pick_after_refresh: boolean;
   auto_heal: boolean;
 }
+/**
+ * 二进制安装进度（与 Core 的 `InstallSnapshot::to_json` 一一对应）。
+ *
+ * 为什么进度要**查询**而不是等 `proxy.install` 的返回值：下载在慢链路上是
+ * 分钟级的，而 `panel-services` 的超时是 15 秒——阻塞式等待必然先超时，用户
+ * 看到"失败"而 Core 还在下。所以 install 只负责"开始"，这里回答"到哪了"。
+ */
+interface ProxyInstall {
+  /** idle / running / done / failed */
+  state: 'idle' | 'running' | 'done' | 'failed';
+  running: boolean;
+  /** 阶段标识：download / verify-archive / extract / verify-binary / install /
+   *  self-check / done / failed。 */
+  step: string;
+  /** 阶段的人话名称（后端给，前端直接显示）。 */
+  label: string;
+  downloaded: number;
+  total: number | null;
+  /** 0–100；服务端没给 Content-Length 时为 null（进度条转不确定态）。 */
+  percent: number | null;
+  bytes_per_sec: number | null;
+  started_ms: number;
+  finished_ms: number | null;
+  elapsed_ms: number;
+  error: string | null;
+  path: string | null;
+}
 interface ProxyStatus {
   module: string;
   unit: UnitState;
   binary: BinaryState;
+  install: ProxyInstall;
   proxy_url: string | null;
   group: string;
   member_count: number;
@@ -89,6 +118,36 @@ const runningLabel = computed(() => {
   if (unit.active_state === 'failed') return '失败';
   if (unit.active_state === 'activating') return '启动中';
   return unit.active_state === 'inactive' ? '已停止' : unit.active_state;
+});
+
+/** 安装进度（`idle` 时也要有对象，模板据此决定是否渲染那一块）。 */
+const install = computed<ProxyInstall | null>(() => status.value?.install ?? null);
+const installRunning = computed(() => install.value?.running === true);
+
+const installTagType = computed(() => {
+  switch (install.value?.state) {
+    case 'running':
+      return 'info';
+    case 'done':
+      return 'success';
+    case 'failed':
+      return 'danger';
+    default:
+      return 'info';
+  }
+});
+
+const installLabel = computed(() => {
+  switch (install.value?.state) {
+    case 'running':
+      return install.value.label || '安装中';
+    case 'done':
+      return '已安装';
+    case 'failed':
+      return '安装失败';
+    default:
+      return '未安装';
+  }
 });
 
 const runningTagType = computed(() => {
@@ -163,8 +222,6 @@ function describeResult(method: string, data: unknown): string {
     }
     case 'proxy.pick':
       return typeof value['summary'] === 'string' ? value['summary'] : '';
-    case 'proxy.install':
-      return typeof value['path'] === 'string' ? `已装到 ${value['path']}` : '';
     case 'proxy.probe':
       return `loc=${value['loc'] ?? '?'} ip=${value['ip'] ?? '?'}`;
     default:
@@ -225,6 +282,33 @@ function toPort(text: string, fallback: number): number {
   return parsed;
 }
 
+/** 字节数（B / KB / MB / GB）。`null` 显示破折号而不是 0——"不知道"和"零"不是一回事。 */
+function formatBytes(bytes: number | null | undefined): string {
+  if (bytes == null) return '—';
+  const units = ['B', 'KB', 'MB', 'GB'];
+  let value = bytes;
+  let index = 0;
+  while (value >= 1024 && index < units.length - 1) {
+    value /= 1024;
+    index += 1;
+  }
+  return `${value.toFixed(index === 0 ? 0 : 1)} ${units[index]}`;
+}
+
+/** 速率：小于 1 B/s 时显示 0（EMA 在首帧是 0，写着"0 B/s"比"—"更诚实）。 */
+function formatRate(rate: number | null | undefined): string {
+  if (rate == null) return '—';
+  return `${formatBytes(Math.max(0, rate))}/s`;
+}
+
+function formatElapsed(ms: number | null | undefined): string {
+  if (!ms || ms <= 0) return '—';
+  const total = Math.floor(ms / 1000);
+  const minutes = Math.floor(total / 60);
+  const seconds = total % 60;
+  return minutes > 0 ? `${minutes} 分 ${seconds} 秒` : `${seconds} 秒`;
+}
+
 /** 排除词是逗号分隔的字符串（settings.json 里是数组）。 */
 const excludeText = computed({
   get: () => (draft.value?.exclude_keywords ?? []).join('，'),
@@ -237,17 +321,57 @@ const excludeText = computed({
   },
 });
 
+/**
+ * 开始下载二进制。
+ *
+ * **不 await 到装完**，也不进 `busy`：下载是分钟级的，等它返回只会撞上
+ * 服务端 15 秒超时；而占住 `busy` 会把其余按钮全禁掉、把轮询也停掉——那样
+ * 进度条永远停在第一帧。这里只等"已开始"的回执，进度交给轮询。
+ */
+async function startInstall() {
+  message.value = null;
+  try {
+    const data = (await invokeService(SERVICE, 'proxy.install')) as {
+      started?: boolean;
+      note?: string;
+    };
+    await refresh(true);
+    if (data?.started === false) {
+      succeed(data.note ?? '已在下载中');
+    } else {
+      succeed('已开始下载，进度见下方');
+    }
+  } catch (error) {
+    fail(error);
+  }
+}
+
+// 自适应轮询：安装中 800ms（进度条要跟得上），平时 3 秒（代理是常驻进程，
+// 状态会自己变：崩溃重启、订阅更新）。用 setTimeout 链而不是 setInterval，
+// 因为间隔本身要随状态变。
+const POLL_FAST_MS = 800;
+const POLL_SLOW_MS = 3000;
 let timer: number | undefined;
+let stopped = false;
+
+function scheduleNext() {
+  if (stopped) return;
+  const delay = installRunning.value ? POLL_FAST_MS : POLL_SLOW_MS;
+  timer = window.setTimeout(async () => {
+    // 页面不可见时不打接口——切到别的设置页还继续轮询就是纯浪费。
+    // `busy` 时也跳过（那次操作自己有回执，插进去的刷新只会抢锁）。
+    if (document.visibilityState === 'visible' && !busy.value) await refresh();
+    scheduleNext();
+  }, delay);
+}
+
 onMounted(() => {
   void refresh(true);
-  // 3 秒一次的状态轮询：代理是常驻进程，状态会自己变（崩溃重启、订阅更新）。
-  // 只在页面可见时跑——切到别的设置页还继续打就是纯浪费。
-  timer = window.setInterval(() => {
-    if (document.visibilityState === 'visible' && !busy.value) void refresh();
-  }, 3000);
+  scheduleNext();
 });
 onUnmounted(() => {
-  if (timer !== undefined) window.clearInterval(timer);
+  stopped = true;
+  if (timer !== undefined) window.clearTimeout(timer);
 });
 </script>
 
@@ -286,7 +410,11 @@ onUnmounted(() => {
         <dd :class="{ 'proxy-settings__error': status.last_error }">{{ status.last_error ?? '无' }}</dd>
       </dl>
       <div class="proxy-settings__actions">
-        <NeumorphismButton :disabled="!!busy" @click="run('下载二进制', 'proxy.install')">下载二进制</NeumorphismButton>
+        <!-- 下载不占 busy：它是分钟级的，占住会把其余按钮全禁掉、把轮询也停掉。
+             靠 `installRunning` 单独挡重复点击。 -->
+        <NeumorphismButton :disabled="!!busy || installRunning" @click="startInstall">
+          {{ installRunning ? '下载中…' : '下载二进制' }}
+        </NeumorphismButton>
         <NeumorphismButton :disabled="!!busy || !canStart" @click="run('同步订阅', 'proxy.refresh')">同步订阅</NeumorphismButton>
         <NeumorphismButton :disabled="!!busy || !status?.unit.running" @click="run('挑节点', 'proxy.pick')">重新挑节点</NeumorphismButton>
         <NeumorphismButton :disabled="!!busy || !status?.unit.running" @click="run('探测', 'proxy.probe')">测试连通性</NeumorphismButton>
@@ -294,7 +422,38 @@ onUnmounted(() => {
         <NeumorphismButton :disabled="!!busy || !status?.unit.running" @click="run('停止', 'proxy.stop')">停止</NeumorphismButton>
         <NeumorphismButton :disabled="!!busy || !canStart" @click="run('重启', 'proxy.restart')">重启代理</NeumorphismButton>
       </div>
-      <div v-if="busy" class="proxy-settings__muted">{{ busy }} 中…（下载与挑节点是分钟级的，请等它返回）</div>
+      <!-- 安装进度（2026-12）：install 只负责"开始"，这里回答"到哪了"。
+           五个阶段里只有下载的百分比是真实可测的——但后面四步也必须报出来，
+           否则 100% 之后界面会僵住，看起来像卡死。 -->
+      <div v-if="install && install.state !== 'idle'" class="proxy-settings__install">
+        <div class="proxy-settings__install-head">
+          <span class="proxy-settings__label">二进制安装</span>
+          <NeumorphismTag :type="installTagType">{{ installLabel }}</NeumorphismTag>
+        </div>
+        <NeumorphismProgress
+          v-if="install.state !== 'failed'"
+          :model-value="install.percent ?? 0"
+          :max="100"
+          :indeterminate="install.state === 'running' && install.percent === null"
+          variant="primary"
+          :size="8"
+          show-label
+        />
+        <div class="proxy-settings__install-meta">
+          <span>{{ install.label }}</span>
+          <span v-if="install.total !== null">
+            {{ formatBytes(install.downloaded) }} / {{ formatBytes(install.total) }}
+          </span>
+          <span v-else-if="install.downloaded > 0">{{ formatBytes(install.downloaded) }}</span>
+          <span v-if="install.bytes_per_sec !== null">{{ formatRate(install.bytes_per_sec) }}</span>
+          <span>用时 {{ formatElapsed(install.elapsed_ms) }}</span>
+        </div>
+        <div v-if="install.error" class="proxy-settings__error">{{ install.error }}</div>
+        <div v-else-if="install.state === 'done' && install.path" class="proxy-settings__path">
+          {{ install.path }}
+        </div>
+      </div>
+      <div v-if="busy" class="proxy-settings__muted">{{ busy }} 中…（挑节点与同步订阅是分钟级的，请等它返回）</div>
     </NeumorphismCard>
 
     <NeumorphismDivider />
@@ -440,6 +599,28 @@ onUnmounted(() => {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
+}
+.proxy-settings__install {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--nm-border-subtle, color-mix(in srgb, currentColor 12%, transparent));
+}
+.proxy-settings__install-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.proxy-settings__install-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  font-size: 11px;
+  color: var(--nm-text-secondary);
+  font-variant-numeric: tabular-nums;
 }
 .proxy-settings__form {
   display: flex;
