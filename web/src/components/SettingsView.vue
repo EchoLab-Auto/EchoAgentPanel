@@ -91,7 +91,17 @@ const TOOL_BUILTIN = '内置工具';
 const TOOL_OTHER = '扩展工具';
 
 // ── 一级菜单：当前分类 ──
-type CategoryKey = 'api' | 'skill' | 'tool' | 'module' | 'team' | 'cores' | 'panel' | 'system' | 'logs';
+type CategoryKey =
+  | 'api'
+  | 'skill'
+  | 'tool'
+  | 'module'
+  | 'team'
+  | 'cores'
+  | 'panel'
+  | 'proxy'
+  | 'system'
+  | 'logs';
 const activeCategory = ref<CategoryKey>('api');
 
 // ── 面板分类的二级菜单：概览 / 外观 / 安全（2026-11）──────────────
@@ -135,7 +145,7 @@ watch(panelSection, (section) => {
 
 // ── 一级菜单的横向可滚性（2026-11 移动端观感）────────────────────────────
 //
-// 窄屏把 8 个分类压成一条横滑 tab 条（实测总宽 735 / 可视 359，要滑一半才
+// 窄屏把 9 个分类压成一条横滑 tab 条（实测总宽 735 / 可视 359，要滑一半才
 // 看得到「系统 / 日志」）。问题有两个，都属"用户不知道有东西在那儿"：
 //   ① 右缘没有提示——滚动条被隐藏，看着就是"到底了"；
 //   ② 切分类（或从别处跳到某分类）后，选中的 tab 可能整条滚出视野，
@@ -199,6 +209,10 @@ const categories = computed(() => [
   // 面板自身（2026-11）：目前只有「安全」（访问令牌 + 是否强制认证）。
   // 放在「系统」之前：它管的是这个 Web 界面本身，而「系统」管的是 Core。
   { key: 'panel' as const, label: '面板', count: null as number | null },
+  // 出口代理（2026-12 升为一级）：`echo-agent.proxy` 模块的控制面。
+  // 排在「系统」之前：它回答"这台机器怎么出去"（网络前提），而「系统」管的是
+  // 框架自身的升级与维护——两者读者不同（排障 vs 升级）。
+  { key: 'proxy' as const, label: '代理', count: null as number | null },
   // 连接管理合并页（2026-10：联邦并入）：上游 Core + 联邦节点。
   { key: 'system' as const, label: '系统', count: null as number | null },
   { key: 'logs' as const, label: '日志', count: null as number | null },
@@ -211,6 +225,7 @@ const disabledCount = computed(() => {
     case 'api':
     case 'logs':
     case 'cores':
+    case 'proxy':
       return 0;
     case 'skill':
       return state.skills.filter((s) => !s.enabled).length;
@@ -288,6 +303,12 @@ const toolbarSubtitle = computed(() => {
     if (c.ready && c.unready) parts.push(`${c.ready} 就绪 · ${c.unready} 未确认`);
     return parts.join(' · ');
   }
+  if (activeCategory.value === 'proxy') {
+    return '出口代理 · mihomo 托管 · 只服务 ChatGPT 订阅通道';
+  }
+  // 计数为 null 的分类（面板 / 系统）没有「共 N 项」可报：旧实现会落到下面
+  // 那行，渲染成「共 null 项」。
+  if (currentCategory.value.count === null) return '';
   return `共 ${currentCategory.value.count} 项${disabledCount.value ? ` · ${disabledCount.value} 已禁用` : ''}`;
 });
 
@@ -1394,6 +1415,7 @@ const EMPTY_HINT: Record<CategoryKey, string> = {
   team: '在左侧列表选择智能体进行配置；或点右上角「新建智能体」',
   cores: '',
   panel: '',
+  proxy: '',
   system: '',
   logs: '',
 };
@@ -1401,6 +1423,7 @@ const showEmpty = computed(() => {
   switch (activeCategory.value) {
     case 'api':
     case 'logs':
+    case 'proxy':
       return false;
     case 'skill':
       return !selectedSkill.value && !editing.value && !creating.value;
@@ -2350,7 +2373,7 @@ watch(
 
 <template>
   <div class="caps">
-    <!-- 一级菜单。窄屏是横滑 tab 条（8 项总宽 > 可视宽），`navScrollable &&
+    <!-- 一级菜单。窄屏是横滑 tab 条（9 项总宽 > 可视宽），`navScrollable &&
          !navAtEnd` 时右缘叠一个「›」提示还有更多——滚动条在窄屏被隐藏，
          没有它就只能靠"划一下试试"。 -->
     <nav ref="capsNavRef" class="caps-nav" @scroll.passive="syncNavScroll">
@@ -2581,12 +2604,20 @@ watch(
         </div>
       </div>
 
+      <!-- 代理工作区（2026-12）：出口代理升为一级菜单。
+           它此前挂在「系统」里、排在自更新之上，理由只是"自更新要靠网络
+           下载"——那是在给自更新找前置。而这一页回答的是"我这台机器怎么
+           出去"，与升级维护不是同一件事；升为一级后，模块没挂载时也能直接
+           看到「未挂载」，不必在系统页里翻。 -->
+      <div v-else-if="activeCategory === 'proxy'" class="caps-workspace">
+        <div class="caps-detail-pane">
+          <ProxySettings />
+        </div>
+      </div>
+
       <!-- 系统工作区：框架自更新 -->
       <div v-else-if="activeCategory === 'system'" class="caps-workspace">
         <div class="caps-detail-pane">
-          <!-- 出口代理在前：自更新要靠网络下载，先回答"能不能出去"。 -->
-          <ProxySettings />
-          <NeumorphismDivider />
           <SelfUpdateSettings />
         </div>
       </div>
