@@ -23,6 +23,7 @@ const SETTINGS = {
   controller_port: 19097,
   dns_port: 11053,
   binary_path: '',
+  download_mirror: '',
   unit_name: 'echo-agent-proxy',
   allowed_countries: 'US,JP,SG',
   exclude_keywords: [],

@@ -50,6 +50,8 @@ interface ProxySettings {
   controller_port: number;
   dns_port: number;
   binary_path: string;
+  /** GitHub 加速前缀（逗号分隔）。空 = 用内置候选；direct = 只用直连。 */
+  download_mirror: string;
   unit_name: string;
   allowed_countries: string;
   exclude_keywords: string[];
@@ -625,6 +627,16 @@ onUnmounted(() => {
       </div>
       <div v-if="!draft" class="proxy-settings__muted">读取中…</div>
       <div v-else class="proxy-settings__form">
+        <label class="proxy-settings__field">
+          <span class="proxy-settings__label">下载镜像</span>
+          <NeumorphismInput v-model="draft.download_mirror" placeholder="留空 = 内置候选（ghfast.top 等）；direct = 只用 GitHub 直连" />
+          <span class="proxy-settings__hint">
+            从 GitHub Releases 取 mihomo 时经它加速，逗号分隔可填多个。
+            直连在国内实测 6 KB/s 且会中途挂死（报 request or response body error）；
+            走镜像不影响安全——下载内容仍由钉死的 sha256 校验，对不上直接拒绝。
+          </span>
+        </label>
+
         <label class="proxy-settings__field">
           <span class="proxy-settings__label">订阅地址</span>
           <NeumorphismInput v-model="draft.subscription_url" placeholder="https://…/client/subscribe?token=…" />
