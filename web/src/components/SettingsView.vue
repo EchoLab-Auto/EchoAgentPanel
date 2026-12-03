@@ -2376,17 +2376,28 @@ watch(
     <!-- 一级菜单。窄屏是横滑 tab 条（9 项总宽 > 可视宽），`navScrollable &&
          !navAtEnd` 时右缘叠一个「›」提示还有更多——滚动条在窄屏被隐藏，
          没有它就只能靠"划一下试试"。 -->
-    <nav ref="capsNavRef" class="caps-nav" @scroll.passive="syncNavScroll">
-      <div
+    <nav
+      ref="capsNavRef"
+      class="caps-nav"
+      aria-label="设置分类"
+      @scroll.passive="syncNavScroll"
+    >
+      <!-- 分类是「切换内容面板」的操作，所以用 button 而不是 div：div + @click
+           键盘用户按不到（Tab 只能在 8 个可聚焦元素里跳，10 个分类全不可达），
+           屏幕阅读器也读不出这是什么。button 天然可聚焦、Enter/Space 触发、
+           有 role=button 语义，且不需要手写 keydown 与 roving tabindex。 -->
+      <button
         v-for="cat in categories"
         :key="cat.key"
+        type="button"
         class="caps-nav-item"
         :class="{ 'caps-nav-item--active': activeCategory === cat.key }"
+        :aria-current="activeCategory === cat.key ? 'page' : undefined"
         @click="switchCategory(cat.key)"
       >
         <span class="caps-nav-label">{{ cat.label }}</span>
         <span v-if="cat.count !== null" class="caps-count">{{ cat.count }}</span>
-      </div>
+      </button>
       <div class="caps-nav-spacer" />
       <NeumorphismButton :size="32" variant="glass" :loading="settingsLoading" @click="refresh">刷新</NeumorphismButton>
       <span v-if="navScrollable && !navAtEnd" class="caps-nav__more" aria-hidden="true">›</span>
@@ -4066,13 +4077,13 @@ watch(
   display: flex;
   height: 100%;
   min-height: 0;
-  gap: 14px;
-  padding: 12px;
+  gap: 16px;
+  padding: 16px;
 }
 
 /* ── 一级菜单 ── */
 .caps-nav {
-  width: 168px;
+  width: 176px;
   flex-shrink: 0;
   display: flex;
   flex-direction: column;
@@ -4085,14 +4096,35 @@ watch(
   justify-content: space-between;
   gap: 8px;
   padding: 9px 12px;
-  border-radius: 8px;
+  /* button 重置：分类项是 <button>（键盘可达，见模板注释），浏览器默认的
+     字体、底色、居中、边框、内边距都不适用。逐条压回原 div 的观感：
+     - font: inherit 拿回 13px/600（button 不继承字体）
+     - border: none 之后再声明 border-left——顺序不能反，否则 3px 指示条被清掉
+     - text-align: left：button 默认居中，而这一项是「标签左、计数右」
+     - width: 100%：flex 纵向容器里 button 不会自动撑满 */
+  width: 100%;
+  border: none;
   border-left: 3px solid transparent;
-  cursor: pointer;
+  border-radius: 8px;
+  background: transparent;
+  font-family: inherit;
   font-size: 13px;
+  text-align: left;
+  cursor: pointer;
   font-weight: 600;
   color: var(--nm-text-secondary);
   transition: background 0.15s, color 0.15s, border-color 0.15s;
   user-select: none;
+  /* 点击目标下限 36px（原 padding 撑出来正好 36，这里显式声明，
+     以免字号或内边距再调时缩水）；触摸端由文件末的 pointer: coarse 段抬到 44 */
+  min-height: 36px;
+}
+
+/* 焦点环：分类项改成 <button> 之后才有的概念（div 时代不可聚焦）。
+   内缩 2px，避免贴边时被 .caps 的 12px 内边距切掉。 */
+.caps-nav-item:focus-visible {
+  outline: 2px solid var(--panel-accent);
+  outline-offset: -2px;
 }
 .caps-nav-item:hover {
   background: var(--panel-hover);
@@ -4105,7 +4137,7 @@ watch(
 .caps-count {
   min-width: 20px;
   text-align: center;
-  font-size: 10px;
+  font-size: 12px;
   line-height: 1.4;
   padding: 1px 6px;
   border-radius: 9px;
@@ -4150,7 +4182,9 @@ watch(
 }
 .caps-toolbar-title h3 {
   margin: 0;
-  font-size: 15px;
+  /* 15px 与正文 13px 只差 2px，层级靠字重硬撑；17px 才读得出「这是本页标题」。
+     副标题 12px 进一步拉开，一眼能分出三级：标题 / 正文 / 辅助。 */
+  font-size: 17px;
 }
 .caps-toolbar-actions {
   display: flex;
@@ -4189,6 +4223,8 @@ watch(
   user-select: none;
 }
 .caps-list-group__head .caret {
+  /* 唯一的 10px：折叠三角是装饰符号（▸/▾），不是可读文字，跟着 12px 走会
+     撑宽分组头。字号守卫（__tests__/settings-typography.test.ts）为它留了口子。 */
   font-size: 10px;
   width: 10px;
 }
@@ -4196,6 +4232,8 @@ watch(
   display: flex;
   align-items: center;
   gap: 6px;
+  /* 单行条目的点击目标下限：12px 字 + 6px 竖内距只有 ~28px */
+  min-height: 30px;
   padding: 6px 8px 6px 12px;
   margin: 1px 0;
   border-radius: 6px;
@@ -4225,7 +4263,7 @@ watch(
   text-overflow: ellipsis;
   white-space: nowrap;
   font-family: var(--nm-font-mono, monospace);
-  font-size: 11px;
+  font-size: 12px;
   color: var(--nm-text-secondary, #8a8f98);
   letter-spacing: -0.2px;
 }
@@ -4237,7 +4275,7 @@ watch(
   white-space: nowrap;
 }
 .caps-list-item__flag {
-  font-size: 11px;
+  font-size: 12px;
   flex-shrink: 0;
 }
 /* 「未运行」= 需要人看一眼（配置说启用、实例却不在）：用错误色，别和
@@ -4329,7 +4367,7 @@ watch(
 }
 .caps-hint {
   margin: 0 0 4px;
-  font-size: 11px;
+  font-size: 12px;
 }
 
 .caps-delete-btn {
@@ -4387,7 +4425,7 @@ watch(
 }
 .team-hero__id {
   margin-top: 2px;
-  font-size: 11px;
+  font-size: 12px;
   color: var(--nm-text-secondary);
   font-family: var(--nm-font-mono, monospace);
   overflow: hidden;
@@ -4401,7 +4439,7 @@ watch(
 }
 .sec-summary {
   margin-left: 8px;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 400;
   color: var(--nm-text-secondary);
 }
@@ -4440,7 +4478,7 @@ watch(
   margin-bottom: 4px;
 }
 .caps-pkg-members {
-  font-size: 11px;
+  font-size: 12px;
   padding-left: 26px;
 }
 
@@ -4534,12 +4572,15 @@ watch(
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  padding: 3px 9px;
+  /* 点击目标 28px：12px 文字 + 3px 竖内距只得到 23px（实测），比同排的
+     NeumorphismSegmented(:size=26) 还矮，看着也不像能点的东西。 */
+  min-height: 28px;
+  padding: 3px 12px;
   border: 1px solid transparent;
   border-radius: 999px;
   background: color-mix(in srgb, var(--nm-text-primary) 6%, transparent);
   color: var(--nm-text-secondary);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
   cursor: pointer;
   transition: background 0.15s, color 0.15s, border-color 0.15s;
@@ -4556,7 +4597,7 @@ watch(
   color: var(--nm-text-primary);
 }
 .caps-chip__count {
-  font-size: 10px;
+  font-size: 12px;
   padding: 0 4px;
   border-radius: 7px;
   background: color-mix(in srgb, var(--nm-text-primary) 10%, transparent);
@@ -4569,7 +4610,7 @@ watch(
 /* 列表分组提示行（如「所属包已禁用」） */
 .caps-list-group__hint {
   padding: 2px 8px 6px 24px;
-  font-size: 10.5px;
+  font-size: 12px;
   color: var(--panel-warn);
   line-height: 1.35;
 }
@@ -4610,7 +4651,7 @@ watch(
   flex-shrink: 0;
 }
 .caps-mark {
-  font-size: 10px;
+  font-size: 12px;
   line-height: 1.5;
   padding: 0 4px;
   border-radius: 5px;
@@ -4670,7 +4711,7 @@ watch(
   border-radius: 10px;
   background: color-mix(in srgb, var(--nm-text-primary) 5%, transparent);
   border: 1px solid color-mix(in srgb, var(--nm-text-primary) 12%, transparent);
-  font-size: 11px;
+  font-size: 12px;
   line-height: 1.5;
 }
 .module-restart-blocked strong {
@@ -4684,7 +4725,7 @@ watch(
 }
 /* 技术信息「依据」列：长句折行，不撑破详情栏 */
 .skill-source__hint {
-  font-size: 11px;
+  font-size: 12px;
   line-height: 1.5;
   word-break: break-word;
 }
@@ -4711,7 +4752,7 @@ watch(
 }
 .module-mount-error p {
   margin: 4px 0 0;
-  font-size: 11px;
+  font-size: 12px;
   line-height: 1.5;
   word-break: break-all;
 }
@@ -4734,14 +4775,14 @@ watch(
   padding-left: 13px;
 }
 .caps-skill-item__desc {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--nm-text-secondary);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .caps-skill-item__kw {
-  font-size: 10px;
+  font-size: 12px;
   color: var(--nm-text-placeholder, #888);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -4771,7 +4812,7 @@ watch(
   min-width: 0;
 }
 .skill-detail__pkg {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--nm-text-placeholder, #888);
   padding: 1px 7px;
   border-radius: 999px;
@@ -4779,7 +4820,7 @@ watch(
 }
 .skill-detail__desc {
   margin: 0;
-  font-size: 12.5px;
+  font-size: 13px;
   color: var(--nm-text-secondary);
   line-height: 1.5;
 }
@@ -4809,7 +4850,7 @@ watch(
   min-height: 0;
 }
 .detail-section__title {
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 700;
   letter-spacing: 0.4px;
   text-transform: uppercase;
@@ -4831,7 +4872,7 @@ watch(
   color: var(--nm-text-secondary);
 }
 .detail-subfield__hint {
-  font-size: 11px;
+  font-size: 12px;
 }
 .skill-kw-add {
   display: inline-flex;
@@ -4873,7 +4914,7 @@ watch(
   min-width: 0;
 }
 .skill-source__row code {
-  font-size: 11px;
+  font-size: 12px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -4888,7 +4929,7 @@ watch(
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
-  font-size: 11.5px;
+  font-size: 12px;
 }
 .skill-content-preview {
   max-height: 460px;
@@ -4896,7 +4937,7 @@ watch(
   padding: 10px 12px;
   border-radius: 8px;
   background: rgba(0, 0, 0, 0.18);
-  font-size: 12.5px;
+  font-size: 12px;
 }
 .skill-content-pre {
   max-height: 460px;
@@ -4930,7 +4971,7 @@ watch(
   border: none;
   background: transparent;
   color: var(--nm-text-primary);
-  font-size: 12.5px;
+  font-size: 13px;
   font-family: inherit;
   text-align: left;
   padding: 6px 10px;
@@ -4956,7 +4997,7 @@ watch(
 }
 .form-actions__state {
   margin-right: auto;
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--nm-text-placeholder, #888);
 }
 .form-actions__state--dirty {
@@ -4994,7 +5035,7 @@ watch(
   display: flex;
   align-items: baseline;
   gap: 8px;
-  font-size: 11.5px;
+  font-size: 12px;
   line-height: 1.7;
   min-width: 0;
 }
@@ -5023,7 +5064,7 @@ watch(
   height: 100%;
 }
 .module-deps-view__hint {
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--nm-text-secondary);
   line-height: 1.5;
   flex-shrink: 0;
@@ -5039,7 +5080,7 @@ watch(
   margin: 2px 2px 8px;
   padding: 6px 8px;
   border-radius: 8px;
-  font-size: 10.5px;
+  font-size: 12px;
   line-height: 1.45;
   color: var(--nm-text-placeholder, #888);
   background: color-mix(in srgb, var(--nm-text-primary) 4%, transparent);
@@ -5067,7 +5108,7 @@ watch(
   flex-wrap: wrap;
 }
 .module-members__label {
-  font-size: 11.5px;
+  font-size: 12px;
   min-width: 30px;
   padding-top: 3px;
 }
@@ -5075,7 +5116,7 @@ watch(
   border: 1px solid var(--nm-border-color, rgba(255, 255, 255, 0.1));
   background: color-mix(in srgb, var(--nm-surface-raised) 60%, transparent);
   color: var(--nm-text-primary);
-  font-size: 11.5px;
+  font-size: 12px;
   font-family: inherit;
   padding: 2px 8px;
   border-radius: 999px;
@@ -5089,7 +5130,7 @@ watch(
 
 /* 模块详情：启停影响文案块 */
 .module-impact {
-  font-size: 12.5px;
+  font-size: 12px;
   line-height: 1.55;
   color: var(--nm-text-secondary);
 }
@@ -5149,7 +5190,12 @@ watch(
   .caps-nav-item {
     flex: 0 0 auto;
     padding: 8px 12px;
-    min-height: 40px;
+    min-height: 44px;
+  }
+  /* 触摸端列表项抬到 44：它是主操作目标（点进去编辑）。
+     chip 不跟——移动段末尾已按横向滚动条把它定在 32px（那里要省竖向空间）。 */
+  .caps-list-item {
+    min-height: 44px;
   }
   .caps-nav-spacer {
     display: none;

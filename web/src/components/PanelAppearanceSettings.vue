@@ -409,7 +409,7 @@ async function removeImage() {
   color: var(--nm-text-secondary);
 }
 .panel-appearance__control-hint {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--nm-text-secondary);
   opacity: 0.8;
 }

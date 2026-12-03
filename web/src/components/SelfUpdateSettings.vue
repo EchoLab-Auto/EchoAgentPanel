@@ -249,7 +249,7 @@ onUnmounted(stopPoll);
   flex-direction: column;
   align-items: center;
   gap: 4px;
-  font-size: 11px;
+  font-size: 12px;
   color: var(--nm-text-secondary, #999);
 }
 

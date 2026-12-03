@@ -487,7 +487,7 @@ onMounted(() => {
   align-items: center;
   gap: 6px;
   min-width: 0;
-  font-size: 11px;
+  font-size: 12px;
   color: var(--nm-text-secondary, #888);
   /* 标签（20px）比这一行文字高：固定行高免得随标签有无而抖 */
   min-height: 20px;
@@ -510,7 +510,7 @@ onMounted(() => {
   white-space: nowrap;
 }
 .up-item__err {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--nm-color-error, #d64545);
   overflow: hidden;
   text-overflow: ellipsis;

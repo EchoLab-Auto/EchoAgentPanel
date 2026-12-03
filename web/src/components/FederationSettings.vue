@@ -1486,7 +1486,7 @@ function migrateSession() {
   min-width: 0;
 }
 .fed-migrate__title {
-  font-size: 12.5px;
+  font-size: 12px;
   font-weight: 600;
   color: var(--nm-text-primary);
 }
@@ -1644,7 +1644,7 @@ function migrateSession() {
 }
 .fed-peer-diag {
   margin-top: 2px;
-  font-size: 11px;
+  font-size: 12px;
   color: var(--nm-text-placeholder);
 }
 .fed-peer-diag--warn {
@@ -1652,7 +1652,7 @@ function migrateSession() {
 }
 .fed-peer-drift {
   margin-top: 4px;
-  font-size: 11px;
+  font-size: 12px;
   color: var(--panel-warn, #d97706);
   display: flex;
   align-items: center;
@@ -1667,7 +1667,7 @@ function migrateSession() {
 }
 .fed-peer-drift-apply {
   padding: 0 6px;
-  font-size: 11px;
+  font-size: 12px;
 }
 .fed-peer-grant {
   margin-top: 6px;
@@ -1675,7 +1675,7 @@ function migrateSession() {
   border-top: 1px dashed var(--nm-border-color);
 }
 .fed-peer-grant__label {
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--nm-text-secondary);
   margin-bottom: 3px;
 }
@@ -1685,7 +1685,7 @@ function migrateSession() {
 }
 .fed-peer-grant__warn {
   margin-top: 3px;
-  font-size: 11px;
+  font-size: 12px;
   color: var(--panel-warn, #d97706);
 }
 .fed-peer-meta {

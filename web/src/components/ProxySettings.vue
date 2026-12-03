@@ -918,11 +918,11 @@ onUnmounted(() => {
 .proxy-settings__path {
   display: block;
   font-family: var(--nm-font-mono, monospace);
-  font-size: 11px;
+  font-size: 12px;
   color: var(--nm-text-secondary);
 }
 .proxy-settings__error {
-  color: var(--nm-danger, #d9534f);
+  color: var(--panel-err);
 }
 .proxy-settings__actions {
   display: flex;
@@ -947,7 +947,7 @@ onUnmounted(() => {
   display: flex;
   flex-wrap: wrap;
   gap: 12px;
-  font-size: 11px;
+  font-size: 12px;
   color: var(--nm-text-secondary);
   font-variant-numeric: tabular-nums;
 }
@@ -979,12 +979,12 @@ onUnmounted(() => {
   color: var(--nm-text-secondary);
 }
 .proxy-settings__step--done .proxy-settings__step-index {
-  background: color-mix(in srgb, var(--nm-success, #2e7d32) 16%, transparent);
-  color: var(--nm-success, #2e7d32);
+  background: color-mix(in srgb, var(--panel-ok) 16%, transparent);
+  color: var(--panel-ok);
 }
 .proxy-settings__step--current .proxy-settings__step-index {
-  background: color-mix(in srgb, var(--nm-accent, #4a7dff) 18%, transparent);
-  color: var(--nm-accent, #4a7dff);
+  background: color-mix(in srgb, var(--panel-accent) 18%, transparent);
+  color: var(--panel-accent);
 }
 .proxy-settings__step-body {
   flex: 1 1 auto;
@@ -1007,12 +1007,12 @@ onUnmounted(() => {
   color: var(--nm-text-secondary);
 }
 .proxy-settings__step-badge {
-  font-size: 10px;
+  font-size: 12px;
   font-weight: 500;
   padding: 1px 6px;
   border-radius: 999px;
-  background: color-mix(in srgb, var(--nm-accent, #4a7dff) 16%, transparent);
-  color: var(--nm-accent, #4a7dff);
+  background: color-mix(in srgb, var(--panel-accent) 16%, transparent);
+  color: var(--panel-accent);
 }
 .proxy-settings__step-badge--muted {
   background: color-mix(in srgb, currentColor 8%, transparent);
@@ -1048,7 +1048,7 @@ onUnmounted(() => {
   background: color-mix(in srgb, currentColor 6%, transparent);
 }
 .proxy-settings__node--current {
-  background: color-mix(in srgb, var(--nm-accent, #4a7dff) 10%, transparent);
+  background: color-mix(in srgb, var(--panel-accent) 10%, transparent);
   cursor: default;
 }
 .proxy-settings__node--busy {
@@ -1063,7 +1063,7 @@ onUnmounted(() => {
   background: color-mix(in srgb, currentColor 22%, transparent);
 }
 .proxy-settings__node-dot--on {
-  background: var(--nm-accent, #4a7dff);
+  background: var(--panel-accent);
 }
 .proxy-settings__node-name {
   flex: 1 1 auto;
@@ -1077,7 +1077,7 @@ onUnmounted(() => {
 }
 .proxy-settings__node-type {
   flex: 0 0 auto;
-  font-size: 10px;
+  font-size: 12px;
   color: var(--nm-text-secondary);
 }
 .proxy-settings__node-delay {
@@ -1088,13 +1088,13 @@ onUnmounted(() => {
   color: var(--nm-text-secondary);
 }
 .proxy-settings__node-delay--ok {
-  color: var(--nm-success, #2e7d32);
+  color: var(--panel-ok);
 }
 .proxy-settings__node-delay--warn {
-  color: var(--nm-warning, #b26a00);
+  color: var(--panel-warn);
 }
 .proxy-settings__node-delay--bad {
-  color: var(--nm-danger, #d9534f);
+  color: var(--panel-err);
 }
 .proxy-settings__node-delay--idle {
   color: var(--nm-text-secondary);
@@ -1102,12 +1102,12 @@ onUnmounted(() => {
 .proxy-settings__flow-done {
   margin-top: 10px;
   font-size: 12px;
-  color: var(--nm-success, #2e7d32);
+  color: var(--panel-ok);
 }
 .proxy-settings__flow-exit {
   display: block;
   margin-top: 4px;
-  font-size: 11px;
+  font-size: 12px;
   color: var(--nm-text-secondary);
   font-variant-numeric: tabular-nums;
 }
@@ -1130,7 +1130,7 @@ onUnmounted(() => {
   font-weight: 600;
 }
 .proxy-settings__hint {
-  font-size: 11px;
+  font-size: 12px;
   line-height: 1.5;
   color: var(--nm-text-secondary);
 }
@@ -1158,11 +1158,11 @@ onUnmounted(() => {
   word-break: break-word;
 }
 .proxy-settings__message--ok {
-  background: color-mix(in srgb, var(--nm-success, #2e7d32) 12%, transparent);
-  color: var(--nm-success, #2e7d32);
+  background: color-mix(in srgb, var(--panel-ok) 12%, transparent);
+  color: var(--panel-ok);
 }
 .proxy-settings__message--error {
-  background: color-mix(in srgb, var(--nm-danger, #d9534f) 12%, transparent);
-  color: var(--nm-danger, #d9534f);
+  background: color-mix(in srgb, var(--panel-err) 12%, transparent);
+  color: var(--panel-err);
 }
 </style>

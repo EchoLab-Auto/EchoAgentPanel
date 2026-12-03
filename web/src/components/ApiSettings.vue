@@ -136,7 +136,7 @@ const currentCategory = computed(
   () => categoryTabs.value.find((c) => c.id === category.value) ?? categoryTabs.value[0] ?? null,
 );
 
-/** 当前 provider 的规格（��识别走兜底：字段全可填，绝不把旧配置锁死）。 */
+/** 当前 provider 的规格（不识别走兜底：字段全可填，绝不把旧配置锁死）。 */
 const currentSpec = computed<ApiChannelInfo>(() =>
   specForOrFallback(channelTable.value, provider.value),
 );
@@ -1583,7 +1583,7 @@ watch(
 .chatgpt-login__url-text {
   flex: 1 1 auto;
   min-width: 0;
-  font-size: 11px;
+  font-size: 12px;
   line-height: 1.5;
   word-break: break-all;
   max-height: 84px;
@@ -1618,11 +1618,11 @@ watch(
 /* 局域网访问提醒：小一号、灰一点，但必须常显——这条提示缺失时用户只会
    看到浏览器的"无法访问此网站"，完全无法联想到回调落点问题。 */
 .chatgpt-login__lan {
-  font-size: 11px;
+  font-size: 12px;
   line-height: 1.6;
 }
 .chatgpt-login__lan code {
-  font-size: 11px;
+  font-size: 12px;
   word-break: break-all;
   padding: 1px 4px;
   border-radius: 4px;
@@ -1684,7 +1684,7 @@ watch(
   white-space: nowrap;
 }
 .profile-card__url {
-  font-size: 11px;
+  font-size: 12px;
   font-family: var(--nm-font-mono, monospace);
   color: var(--nm-text-secondary);
   overflow: hidden;
@@ -1692,7 +1692,7 @@ watch(
   white-space: nowrap;
 }
 .profile-card__key {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--nm-text-secondary);
 }
 /* footer 槽：余额行 + 操作行（统一纵向节奏） */
@@ -1742,12 +1742,12 @@ watch(
 }
 .profile-card__balance-amount.fail {
   color: var(--panel-err);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 400;
 }
 /* 分账行：充值 / 赠送（小字、次要色） */
 .profile-card__balance-sub {
-  font-size: 10px;
+  font-size: 12px;
   color: var(--nm-text-secondary);
   opacity: 0.75;
   font-variant-numeric: tabular-nums;
@@ -1774,7 +1774,7 @@ watch(
   gap: 2px;
 }
 .profile-card__chart-label {
-  font-size: 10px;
+  font-size: 12px;
   color: var(--nm-text-secondary);
   opacity: 0.85;
   overflow: hidden;
@@ -1812,7 +1812,7 @@ watch(
 }
 .api-summary-balance.fail .api-summary-balance__amount {
   color: var(--panel-err);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 400;
 }
 .api-remote-import {
