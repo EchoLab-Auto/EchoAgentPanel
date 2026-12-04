@@ -111,16 +111,48 @@ const REASONING_OPTIONS = [
 const api = computed(() => state.api);
 
 /**
- * 全局默认激活项（`[agent].active_api`）。
+ * 乐观值：用户刚选、Core 还没回推的那个名字。
  *
- * 2026-12 起「保存 profile」**不再**顺手激活（Core 侧 `upsert` 同步去掉了那个
- * 副作用）：改配置与切通道是两件事，混在一起会让"只想改个 base_url"把正在用
- * 的通道换掉。切换必须显式发生——就是下面这个下拉。
+ * 下拉是**受控**组件（`:model-value` 只认 `state.api.active_api`），而它要等
+ * Core 回推 `ApiConfigUpdated` 才变。中间这一趟往返里控件会停在旧值上——
+ * 用户看到的是"选了没反应，过一会儿才跳"。跨机 Core 更明显。
  *
- * 首项是「不指定」：Core 的 `active_api` 空串语义 = 用顶层默认配置
- * （`[agent].provider/model/base_url`），不是"没有可用配置"。
+ * 所以：选择后立刻显示，回推吻合就清掉；3 秒没回（离线 / 被拒）也清掉——
+ * 失败不能停在一个根本没生效的选择上。
  */
-const activeProfile = computed(() => api.value?.active_api ?? '');
+const optimisticActive = ref<string | null>(null);
+let optimisticTimer: number | undefined;
+
+function clearOptimistic() {
+  optimisticActive.value = null;
+  if (optimisticTimer !== undefined) {
+    window.clearTimeout(optimisticTimer);
+    optimisticTimer = undefined;
+  }
+}
+
+watch(
+  () => api.value?.active_api ?? '',
+  (real) => {
+    if (optimisticActive.value !== null && optimisticActive.value === real) clearOptimistic();
+  },
+);
+
+onUnmounted(clearOptimistic);
+
+/**
+ * 当前显示的激活项：乐观值优先，否则用 Core 的真值。
+ *
+ * 兜底逻辑与 `api-providers` 一致——`active_api` 指向一个已不存在的 profile 时
+ * （配置手改过、或另一台 Core 的池不同），退回"不指定"，不要让控件显示一个
+ * 选项列表里没有的值（select 会渲染成空白）。
+ */
+const activeProfile = computed(() => {
+  const profiles = api.value?.profiles ?? [];
+  const shown = optimisticActive.value ?? api.value?.active_api ?? '';
+  if (shown === '') return '';
+  return profiles.some((p) => p.name === shown) ? shown : '';
+});
 
 const activeProfileOptions = computed(() => [
   // 不标具体 provider/model：事件里的顶层字段是**解析后**的生效值，激活某个
@@ -140,10 +172,22 @@ const activeProfileOptions = computed(() => [
  */
 function setActiveProfile(value: string | number | (string | number)[] | undefined) {
   const name = Array.isArray(value) ? String(value[0] ?? '') : String(value ?? '');
-  sendCommand({ SwitchApi: { name } });
+  // 只在**明确拒发**（`false`）时放弃乐观值，别让控件显示一个没提交的选择。
+  //
+  // 判 `=== false` 而不是取反：`sendCommand` 的返回值不是本函数的契约输入
+  // （测试里 mock 成 `vi.fn()` 就是 `undefined`），用取反会把"没返回"误判成
+  // "发送失败"，乐观值当场被吞——控件还是弹回旧值。
+  if (sendCommand({ SwitchApi: { name } }) === false) {
+    clearOptimistic();
+    return;
+  }
+  optimisticActive.value = name;
+  if (optimisticTimer !== undefined) window.clearTimeout(optimisticTimer);
+  optimisticTimer = window.setTimeout(clearOptimistic, 3000);
 }
 
 /** 表单状态：none = 概览（默认）；edit = 编辑已有 profile；add = 新增 API 服务商 */
+
 const formMode = ref<'none' | 'edit' | 'add'>('none');
 /** 正在编辑的 profile 名（仅 edit 模式；提交用原名） */
 const editingProfile = ref<string | null>(null);
@@ -1308,14 +1352,15 @@ watch(
       v-if="formMode === 'none' && (api?.profiles?.length ?? 0) > 0"
       class="api-active-row"
     >
+      <div class="api-active-row__text">
+        <div class="api-active-row__label">全局默认激活</div>
+        <div class="api-active-row__hint">
+          未指定通道的智能体用它；切换立即生效，已指定通道的智能体不受影响。
+        </div>
+      </div>
       <NeumorphismSelect
         class="api-active-row__select"
         id="api-active-profile"
-        :model-value="activeProfile"
-        :options="activeProfileOptions"
-        aria-label="全局默认激活"
-        @update:model-value="setActiveProfile"
-      />
         :model-value="activeProfile"
         :options="activeProfileOptions"
         aria-label="全局默认激活"

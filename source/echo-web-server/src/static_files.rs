@@ -194,6 +194,43 @@ fn content_hashed(path: &Path) -> bool {
     false
 }
 
+/// 静态文件的 `Cache-Control` 策略（纯函数，便于单测钉住）。
+///
+/// 判据是**「这个 URL 的字节会不会变」**，不是「它在不在 assets/」：
+///
+/// | 形状 | 策略 | 典型文件 |
+/// |---|---|---|
+/// | HTML（SPA 壳） | `no-store, no-cache, must-revalidate` | `index.html` |
+/// | 内容哈希名（`foo-<hash>.js`） | `max-age=31536000, immutable` | 构建出的分块 |
+/// | 固定名 + 内容会变 | `no-cache`（每次协商，未变化回 304） | import map 共享入口、`panel-extensions/<id>/index.js` |
+/// | 其它（图标等） | `max-age=300` | `icons/*.png` |
+///
+/// 「固定名」这一档是两次真实事故的产物，不要再合并回最后一档：
+///
+/// - 2026-11：共享入口（`assets/panel-sdk.js` 等）被标成 immutable，升级后老访客
+///   长期拿到旧 barrel，其内部带哈希的 chunk 已不存在 → 404 → 全部 UI 扩展消失；
+/// - 2026-12：模块 UI 扩展 bundle（`panel-extensions/*/index.js`）落到 `max-age=300`，
+///   重装扩展后刷新页面仍是旧界面——**新功能"不见了"**，而服务端磁盘上是新字节。
+///   模块的 bundle 路径是编译期常量（`panel-extensions/<id>/index.js`），文件名
+///   永远不变，只能靠每次协商 + ETag。
+fn cache_control_for(relative: &Path, content_hashed: bool) -> &'static str {
+    if relative.extension().and_then(|ext| ext.to_str()) == Some("html") {
+        // HTML（SPA shell）禁止任何缓存：no-store 避免浏览器启发式缓存旧壳。
+        return "no-store, no-cache, must-revalidate";
+    }
+    let in_assets = relative.starts_with("assets");
+    if in_assets && content_hashed {
+        // 内容哈希文件名 → 永久强缓存；新构建换名，天然免过期。
+        return "public, max-age=31536000, immutable";
+    }
+    if in_assets || relative.starts_with("panel-extensions") {
+        // 固定名：内容随每次重建变化，名字不能变。每次都协商，ETag 让未变化时
+        // 只回 304，代价很小。
+        return "no-cache";
+    }
+    "public, max-age=300"
+}
+
 async fn serve_file(root: &Path, file: PathBuf, headers: &HeaderMap) -> Response {
     let metadata = match tokio::fs::metadata(&file).await {
         Ok(metadata) => metadata,
@@ -202,27 +239,8 @@ async fn serve_file(root: &Path, file: PathBuf, headers: &HeaderMap) -> Response
     let modified = metadata.modified().unwrap_or(UNIX_EPOCH);
     let plain_len = metadata.len();
     let etag = etag_for(modified, plain_len);
-    let in_assets = file
-        .strip_prefix(root)
-        .map(|relative| relative.starts_with("assets"))
-        .unwrap_or(false);
-    let is_html = file.extension().and_then(|ext| ext.to_str()) == Some("html");
-    let cache_control = if is_html {
-        // HTML（SPA shell）禁止任何缓存：no-store 避免浏览器启发式缓存旧壳。
-        "no-store, no-cache, must-revalidate"
-    } else if in_assets && content_hashed(&file) {
-        // 内容哈希文件名 → 永久强缓存；新构建换名，天然免过期。
-        "public, max-age=31536000, immutable"
-    } else if in_assets {
-        // **固定名的共享入口**（import map 指向它们）：内容随每次重建变化，但
-        // 文件名不能变。若也给 immutable，老访客会长期拿旧模块配新 CSS——而
-        // scoped 样式靠 `data-v-*` 匹配，两边 hash 不同就整块失效：按钮退化成
-        // 没有背景与阴影的裸元素（2026-11 实际事故）。这里每次都协商，ETag 让
-        // 未变化时只回 304，代价很小。
-        "no-cache"
-    } else {
-        "public, max-age=300"
-    };
+    let relative = file.strip_prefix(root).unwrap_or(&file).to_path_buf();
+    let cache_control = cache_control_for(&relative, content_hashed(&file));
 
     // 条件请求命中：304 空体（协商缓存），ETag/Cache-Control 照常回带。
     if let Some(if_none_match) = headers.get(IF_NONE_MATCH).and_then(|v| v.to_str().ok()) {
@@ -565,6 +583,40 @@ mod tests {
                  它的名字必须固定，内容每次重建都变"
             );
         }
+    }
+
+    /// 缓存策略按「URL 的字节会不会变」分档——固定名文件必须每次协商。
+    ///
+    /// 三条断言各自对应一次事故形态：
+    /// - `panel-extensions/*/index.js` 拿到 `max-age=300` → 重装扩展后刷新仍是旧界面；
+    /// - 共享入口被判成 immutable → 升级后老访客永久拿旧 barrel（2026-11）；
+    /// - 带哈希分块被降级成协商 → 只是多一次 304，但会丢掉 immutable 的收益。
+    #[test]
+    fn cache_control_matches_url_stability() {
+        let cc = |path: &str, hashed: bool| cache_control_for(Path::new(path), hashed);
+
+        // 模块 UI 扩展 bundle：固定名 → 必须每次协商。
+        assert_eq!(
+            cc("panel-extensions/echo-agent.workspace/index.js", false),
+            "no-cache",
+            "扩展 bundle 是固定文件名，不能强缓存"
+        );
+        assert_eq!(cc("panel-extensions/echo-agent.prodoc/index.js.map", false), "no-cache");
+
+        // import map 共享入口：固定名 → 协商。
+        assert_eq!(cc("assets/panel-sdk.js", false), "no-cache");
+
+        // 构建分块：带哈希 → immutable。
+        assert_eq!(
+            cc("assets/index-CHecbJNP.js", true),
+            "public, max-age=31536000, immutable"
+        );
+
+        // HTML 壳：no-store。
+        assert_eq!(cc("index.html", false), "no-store, no-cache, must-revalidate");
+
+        // 图标等：短缓存。
+        assert_eq!(cc("icons/icon-192.png", false), "public, max-age=300");
     }
 
     #[test]

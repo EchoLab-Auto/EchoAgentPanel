@@ -103,3 +103,153 @@ describe('Panel 只渲染（开发准则的机械守护）', () => {
     ).toEqual([]);
   });
 });
+
+// ── 模板里"掉出标签"的属性行（2026-12）──────────────────────────────────
+//
+// 两次真实事故，同一个形状：编辑模板时把一段属性复制到了 `/>` **之后**，
+// Vue 把那些行当普通文本编译（`createTextVNode(":model-value=\"x\"")`），
+// 于是界面上出现一串源码字面量：
+//
+//   - `ChatView.vue`：AgentSwitcher 后多一行裸 `/>`，卡片右边显示 `/` 和 `>`；
+//   - `ApiSettings.vue`：下拉后多五行属性，界面显示
+//     `:model-value="activeProfile" :options="…" @update:model-value="…" />`。
+//
+/** 取一个 SFC 的 template 段（含行号偏移，便于报错定位）。 */
+function templateLines(file: string): Array<{ line: string; index: number }> {
+  const all = readFileSync(file, 'utf8').split('\n');
+  const start = all.findIndex((l) => l.trim().startsWith('<template'));
+  if (start < 0) return [];
+  const end = all.map((l) => l.trim()).lastIndexOf('</template>');
+  const body = all.slice(start + 1, end > start ? end : all.length);
+  return body.map((line, i) => ({ line, index: start + 2 + i }));
+}
+
+/** 模板里"这一行开头是否处在某个未闭合的开标签内部"。 */
+interface MarkedLine {
+  line: string;
+  index: number;
+  /** 行首是否在 `<tag ...` 内部（= 这一行是属性行，合法）。 */
+  inTag: boolean;
+}
+
+/**
+ * 逐行扫描模板，标出每行行首是否在开标签内部。
+ *
+ * 为什么需要状态机而不是"这行含不含 `<`"：多行属性是**正常写法**——
+ *
+ * ```vue
+ * <Foo
+ *   :a="1"      ← 不含 `<`，但合法
+ * />
+ * ```
+ *
+ * 用"不含 `<`"当判据会把全仓的多行属性全判成残留（实测 200+ 命中，全是误报）。
+ * 只有跟踪 `<`/`>` 的配对状态，「`/>` 之后又出现的属性行」才被识别出来。
+ *
+ * 引号内的 `>`（`:title="a > b"`）、`{{ }}` 插值里的 `<`、`<!-- -->` 注释都要
+ * 跳过，否则状态会跑偏。
+ */
+function markedTemplate(file: string): MarkedLine[] {
+  const lines = templateLines(file);
+  const marks: MarkedLine[] = [];
+  let inTag = false;
+  let quote: '"' | "'" | null = null;
+  let inComment = false;
+  let inMustache = false;
+  for (const { line, index } of lines) {
+    marks.push({ line, index, inTag });
+    for (let j = 0; j < line.length; j += 1) {
+      const c = line[j];
+      const next = line[j + 1];
+      if (inComment) {
+        if (c === '-' && next === '-' && line[j + 2] === '>') {
+          inComment = false;
+          j += 2;
+        }
+        continue;
+      }
+      if (inMustache) {
+        if (c === '}' && next === '}') {
+          inMustache = false;
+          j += 1;
+        }
+        continue;
+      }
+      if (quote) {
+        if (c === quote) quote = null;
+        continue;
+      }
+      if (!inTag) {
+        if (c === '<' && line.slice(j, j + 4) === '<!--') {
+          inComment = true;
+          j += 3;
+          continue;
+        }
+        if (c === '{' && next === '{') {
+          inMustache = true;
+          j += 1;
+          continue;
+        }
+        if (c === '<') inTag = true;
+        continue;
+      }
+      if (c === '"' || c === "'") {
+        quote = c;
+        continue;
+      }
+      if (c === '>') inTag = false;
+    }
+  }
+  return marks;
+}
+
+/** 所有 `.vue` 源文件（排除测试与 node_modules）。 */
+function vueFiles(dir: string): string[] {
+  const out: string[] = [];
+  for (const name of readdirSync(dir)) {
+    const full = join(dir, name);
+    if (statSync(full).isDirectory()) {
+      if (name === '__tests__' || name === 'node_modules') continue;
+      out.push(...vueFiles(full));
+      continue;
+    }
+    if (name.endsWith('.vue')) out.push(full);
+  }
+  return out;
+}
+
+describe('模板不渲染源码字面量（掉出标签的属性行）', () => {
+  it('没有掉在标签外的属性行（`:x=` / `@x=` / `v-x=`）', () => {
+    const hits: string[] = [];
+    for (const file of vueFiles(SRC)) {
+      for (const { line, index, inTag } of markedTemplate(file)) {
+        if (inTag) continue;
+        const t = line.trim();
+        if (!t || t.startsWith('<!--') || t.startsWith('//')) continue;
+        if (/^[:@][a-zA-Z][\w:.-]*\s*=/.test(t) || /^v-[a-z][\w:.-]*\s*=/.test(t)) {
+          hits.push(`${relative(SRC, file)}:${index}: ${t}`);
+        }
+      }
+    }
+    expect(
+      hits,
+      `这些行不在任何开标签内，会被 Vue 当成纯文本渲染到界面上（不是属性）。` +
+        `通常是编辑模板时把属性复制到了标签闭合之后：\n${hits.join('\n')}`,
+    ).toEqual([]);
+  });
+
+  it('没有掉在标签外的孤立 `/>`', () => {
+    const hits: string[] = [];
+    for (const file of vueFiles(SRC)) {
+      for (const { line, index, inTag } of markedTemplate(file)) {
+        if (!inTag && line.trim() === '/>') {
+          hits.push(`${relative(SRC, file)}:${index}: ${line.trim()}`);
+        }
+      }
+    }
+    expect(
+      hits,
+      `标签已闭合后又写了一次自闭合符号，会被 Vue 当文本渲染（界面上多出 "/>"）：\n${hits.join('\n')}`,
+    ).toEqual([]);
+  });
+});

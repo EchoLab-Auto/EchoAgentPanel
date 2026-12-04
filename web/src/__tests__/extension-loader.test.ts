@@ -128,9 +128,38 @@ describe('extension-loader：清单与版本', () => {
   });
 
   it('bundle 路径拼上应用基址（子路径部署）', () => {
-    // `import.meta.env.BASE_URL` 在测试里是 `/`。
+    // `import.meta.env.BASE_URL` 在测试里是 `/`；jsdom 里没有入口脚本 →
+    // 没有构建标记，URL 不带 `?v=`。
+    document.head.innerHTML = '<meta name="panel-ui-sdk" content="1" />';
     expect(bundleUrl('panel-extensions/x/index.js')).toBe('/panel-extensions/x/index.js');
     expect(bundleUrl('/panel-extensions/x/index.js')).toBe('/panel-extensions/x/index.js');
+  });
+
+  /**
+   * 构建标记：入口脚本带内容哈希时，bundle URL 追加 `?v=<hash>`。
+   *
+   * 这条守护的是"重装扩展后刷新页面仍是旧界面"（2026-12）：扩展 bundle 是固定
+   * 文件名，浏览器里那份旧副本必须靠换 URL 作废。标记缺失时退回纯路径（不是
+   * 拼一个空 `?v=`）。
+   */
+  it('有入口脚本时 bundle URL 带构建标记（作废浏览器里的旧副本）', () => {
+    // 保存/还原 head：其它用例靠 head 里的 meta 注入 SDK 版本，清空会连累它们。
+    const saved = document.head.innerHTML;
+    try {
+      document.head.insertAdjacentHTML(
+        'beforeend',
+        '<script type="module" src="/assets/index-CHecbJNP.js"></script>',
+      );
+      expect(bundleUrl('panel-extensions/x/index.js')).toBe(
+        '/panel-extensions/x/index.js?v=CHecbJNP',
+      );
+      // 同一页面内多次调用一致（标记被缓存，不会每帧重算）
+      expect(bundleUrl('panel-extensions/y/index.js')).toBe(
+        '/panel-extensions/y/index.js?v=CHecbJNP',
+      );
+    } finally {
+      document.head.innerHTML = saved;
+    }
   });
 
   /**

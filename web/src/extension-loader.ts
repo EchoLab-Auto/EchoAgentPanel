@@ -168,14 +168,56 @@ async function loadOne(
 }
 
 /**
+ * 本次页面加载的**构建标记**（取入口分块的内容哈希）。
+ *
+ * 为什么需要它：模块 UI 扩展的 bundle 路径是**编译期常量**
+ * （`panel-extensions/<id>/index.js`，模块把它烧进二进制），文件名永远不变。
+ * 于是「重装扩展后刷新页面」会命中浏览器里那份旧字节——用户看到的是
+ * 「新功能不见了」，而磁盘上明明是新的（2026-12 实际事故：workspace 的
+ * 「获取全部远端」按钮始终不出现）。
+ *
+ * 服务端已经把这类固定名改成 `no-cache`（见 Panel 仓
+ * `echo-web-server/src/static_files.rs::cache_control_for`），但**已经落进
+ * 浏览器的旧条目不会因此作废**——它们当初是按 `max-age=300` 存下的。换 URL
+ * 是唯一能对已缓存副本立即生效的手段（与 import map 的 `?v=` 同一个理由，
+ * 见 commit 62e7347）。
+ *
+ * 标记取自入口脚本的文件名（`assets/index-<hash>.js`）——它随每次重建变化，
+ * 且页面已经加载了它，读 `<script src>` 不产生额外请求。
+ */
+function buildMarker(): string {
+  // 不缓存：一次 `querySelectorAll` 的成本可以忽略（每次加载清单只调用数次），
+  // 而缓存会引入"DOM 变了但标记还是旧的"这类只在测试里可见的错位。
+  let marker = '';
+  if (typeof document !== 'undefined') {
+    const scripts = document.querySelectorAll<HTMLScriptElement>('script[src]');
+    for (const script of scripts) {
+      const match = /\/index-([A-Za-z0-9_-]{6,})\.js(?:\?|$)/.exec(script.src);
+      if (match) {
+        marker = match[1]!;
+        break;
+      }
+    }
+  }
+  return marker;
+}
+
+/**
  * bundle 的**站点相对路径** → 可 import 的 URL。
  *
  * Core 只接受相对路径（`panel-extensions/<id>/index.js`），拼上应用基址即可。
  * 子路径部署（`/agent-panel/`）下必须带前缀，否则请求落到站点根上别人的应用。
+ *
+ * 末尾的 `?v=<构建标记>` 用于**作废浏览器里旧副本**（见 [`buildMarker`]）。
+ * 查询参数不影响模块解析：扩展内部只 import 裸标识符（import map 解析），
+ * 没有相对路径会被查询串带歪。
  */
 export function bundleUrl(bundle: string): string {
   const base = import.meta.env.BASE_URL; // 恒以 `/` 结尾
-  return `${base}${bundle.replace(/^\/+/, '')}`;
+  const url = `${base}${bundle.replace(/^\/+/, '')}`;
+  const marker = buildMarker();
+  if (!marker) return url;
+  return `${url}${url.includes('?') ? '&' : '?'}v=${encodeURIComponent(marker)}`;
 }
 
 /**

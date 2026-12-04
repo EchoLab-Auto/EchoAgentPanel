@@ -234,6 +234,31 @@ describe('ApiSettings 快捷模板', () => {
     expect(lastCommand()).toMatchObject({ SwitchApi: { name: '' } });
   });
 
+  it('选完立刻回显（不等 Core 回推），回推吻合后清掉乐观值', async () => {
+    seedProfiles();
+    state.api!.active_api = 'deepseek';
+    const wrapper = mount(ApiSettings);
+    expect(activeSelect(wrapper).props('modelValue')).toBe('deepseek');
+
+    await activeSelect(wrapper).vm.$emit('update:model-value', 'openai');
+    // Core 还没回推（state.api.active_api 仍是 deepseek），控件必须已经显示 openai
+    expect(state.api!.active_api).toBe('deepseek');
+    expect(activeSelect(wrapper).props('modelValue')).toBe('openai');
+
+    // Core 回推吻合 → 乐观值清掉，仍显示 openai
+    state.api!.active_api = 'openai';
+    await nextTick();
+    expect(activeSelect(wrapper).props('modelValue')).toBe('openai');
+  });
+
+  it('active_api 指向不存在的 profile → 退回「不指定」，不显示选项外的值', () => {
+    seedProfiles();
+    state.api!.active_api = 'ghost';
+    const wrapper = mount(ApiSettings);
+    // select 会渲染成空白，用户看不到"当前是什么"
+    expect(activeSelect(wrapper).props('modelValue')).toBe('');
+  });
+
   it('没有 profile 时不渲染全局默认激活下拉（无处可切）', () => {
     const wrapper = mount(ApiSettings);
     expect(wrapper.find('.api-active-row').exists()).toBe(false);
