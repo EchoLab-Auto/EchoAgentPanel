@@ -808,9 +808,24 @@ pub fn build_cat_command(cfg: &SshConfig, home: Option<&str>, id: &str) -> Strin
 /// 远端 Core 日志命令：两代单元名（历史 `-fixed` 与现役）**合并**查询，
 /// 取跨单元的时间最新 N 行（与本地 read_journal 同策略——逐单元取首个
 /// 命中的话，已停用旧单元的残留日志会遮蔽现役单元）。
+///
+/// 作用域回退与本地一致（2026-12）：先 `--user`，为空再查系统 journal。
+/// 远端装在系统作用域（容器 / `systemctl --system`）时，只查 `--user` 会
+/// 恒空——日志页于是显示"未找到"，而 `journalctl -u <unit>` 明明有数据。
+///
+/// 判"第一条有没有内容"而不是看退出码：`journalctl` 无匹配 unit 时**照样返回
+/// 0**，只是输出为空——所以必须把 stdout 收下来再判空，直接用 `||` 串两条
+/// 永远走不到兜底。
+///
+/// 整串用 `sh -c '…'` 包住：SSH 的 exec 请求交给远端 **login shell** 执行，
+/// 而那可能是 fish / csh（`$( )` 与 `if` 语法不通）。显式点名 POSIX shell
+/// 后，命令语义不再取决于对方用户的默认 shell。
 pub fn build_journal_command(lines: u32) -> String {
+    let units = "-u echo-agent-core-fixed -u echo-agent-core";
     format!(
-        "journalctl --user -u echo-agent-core-fixed -u echo-agent-core -n {lines} --no-pager -q"
+        "sh -c 'out=$(journalctl --user {units} -n {lines} --no-pager -q 2>/dev/null); \
+         if [ -n \"$out\" ]; then printf \"%s\\n\" \"$out\"; \
+         else journalctl {units} -n {lines} --no-pager -q 2>/dev/null || true; fi'"
     )
 }
 
@@ -910,11 +925,36 @@ mod tests {
     #[test]
     fn journal_command_shape() {
         let cmd = build_journal_command(120);
-        // 单次合并查询（两代单元名同现）——不得退化为逐单元循环
-        assert!(cmd.contains("journalctl --user"));
+        // 两代单元名同现于**同一条** journalctl 调用——不得退化为逐单元循环
         assert!(cmd.contains("-u echo-agent-core-fixed"));
-        assert!(cmd.contains("-u echo-agent-core "));
-        assert!(cmd.contains("-n 120"));
+        assert!(cmd.contains("-u echo-agent-core -n 120"));
         assert!(!cmd.contains("for u in"));
+        // user 优先、系统兜底：两条命令都在，且兜底那条不带 --user
+        assert!(cmd.contains("journalctl --user"), "{cmd}");
+        assert_eq!(
+            cmd.matches("journalctl").count(),
+            2,
+            "必须恰好两条（user + system）：{cmd}"
+        );
+        let system_call = cmd.rsplit("journalctl").next().unwrap_or_default();
+        assert!(
+            !system_call.contains("--user"),
+            "兜底的那条不能带 --user：{system_call}"
+        );
+        // 显式 POSIX shell：远端 login shell 可能是 fish/csh
+        assert!(cmd.starts_with("sh -c '"), "{cmd}");
+    }
+
+    /// 真实 shell 里跑一遍命令串，确认没有语法错误（`||` / `$()` / 引号）。
+    #[test]
+    fn journal_command_is_valid_shell() {
+        let cmd = build_journal_command(10);
+        let status = std::process::Command::new("sh")
+            .arg("-n")
+            .arg("-c")
+            .arg(&cmd)
+            .status()
+            .expect("run sh -n");
+        assert!(status.success(), "生成的命令串 shell 语法错误：{cmd}");
     }
 }
