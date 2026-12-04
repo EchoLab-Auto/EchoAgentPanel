@@ -22,7 +22,7 @@ import type { AppState } from './state';
 export interface EffectiveSessionApi {
   /** profile 名（空 = 没有任何 profile 生效，走顶层默认配置）。 */
   name: string;
-  /** 来源说明（"本会话覆盖" / "agent「X」" / "全局激活" / "顶层默认配置"）。 */
+  /** 来源说明（"本会话覆盖" / "本会话（跟随 agent 默认）" / "agent「X」" / "全局激活" / "顶层默认配置"）。 */
   scope: string;
   /** 展示文本 `provider / model`（取不到时为空串）。 */
   label: string;
@@ -36,6 +36,14 @@ export interface EffectiveSessionApi {
    */
   provider: string;
   model: string;
+  /**
+   * 该会话是否有**显式**的会话级决定（覆盖某 profile，或明确要求跟随默认）。
+   *
+   * 与 `name` 的区别：`name` 是"最终生效的 profile"，`explicit` 是"用户在
+   * 这一层表过态"。后者用于两件事：选择器高亮当前层级、以及说明"你改了
+   * 全局/agent 设置但这条会话不跟随"。
+   */
+  explicit: boolean;
 }
 /**
  * 解析某会话实际生效的 API。
@@ -58,23 +66,37 @@ export function effectiveSessionApi(
     state.teams.find((item) => item.id === resolvedTeamId) ??
     null;
 
+  // 会话级条目的三态（2026-12）：键不存在 = 从未设过；
+  // `Some('')` = 用户明确选择跟随 agent 默认（显式继承）；`Some(p)` = 覆盖 p。
+  // 展示上"从未设过"与"显式继承"落到同一层，但来源文案要能区分——否则用户
+  // 点了「跟随」之后看不出自己点过，会以为按钮没生效。
+  const entry = sessionId ? state.sessionApiOverrides[sessionId] : undefined;
+  const explicit = entry !== undefined;
+
   const resolve = (): { name: string; scope: string } => {
-    const override = sessionId ? (state.sessionApiOverrides[sessionId] ?? '') : '';
-    if (override) return { name: override, scope: '本会话覆盖' };
+    if (entry) return { name: entry, scope: '本会话覆盖' };
     const persona = team?.api_profile ?? '';
-    if (persona) return { name: persona, scope: `agent「${team?.name || team?.id || ''}」` };
+    const personaScope = `agent「${team?.name || team?.id || ''}」`;
+    if (explicit) {
+      // 显式跟随：最终值还是 agent/全局那层，但来源要说清"你点过跟随"。
+      if (persona) return { name: persona, scope: `本会话（跟随 ${personaScope}）` };
+      const g = api?.active_api ?? '';
+      if (g) return { name: g, scope: '本会话（跟随全局激活）' };
+      return { name: '', scope: '本会话（跟随顶层默认）' };
+    }
+    if (persona) return { name: persona, scope: personaScope };
     const global = api?.active_api ?? '';
     if (global) return { name: global, scope: '全局激活' };
     return { name: '', scope: '顶层默认配置' };
   };
 
   const { name, scope } = resolve();
-  if (!api) return { name, scope, label: '', provider: '', model: '' };
+  if (!api) return { name, scope, label: '', provider: '', model: '', explicit };
   const profile = name ? api.profiles?.find((item) => item.name === name) : undefined;
   const provider = profile?.provider || api.provider || '';
   const model = profile?.model || api.model || '';
   const label = !provider && !model ? '' : !provider ? model : !model ? provider : `${provider} / ${model}`;
-  return { name, scope, label, provider, model };
+  return { name, scope, label, provider, model, explicit };
 }
 
 /**

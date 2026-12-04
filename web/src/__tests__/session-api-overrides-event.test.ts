@@ -104,9 +104,12 @@ describe('SessionApiOverrides 事件', () => {
     expect(state.sessionApiOverrides[TUI]).toBe('deepseek');
   });
 
-  it('空 profile 的条目被忽略（空 = 无覆盖，不该出现在表里）', () => {
+  it('空 profile 的条目要保留（= 显式继承，不是"没有条目"）', () => {
+    // 2026-12：Core 用空 profile 表达"用户明确选择跟随 agent 默认"
+    // （`profile: None`）。过滤掉它，前端就分不清"我点过跟随"和"没设过"，
+    // 而这两种状态在 Core 侧的迁移判定上是相反的。
     state = reduce(state, overridesEvent([{ session_id: TUI, profile: '' }]));
-    expect(state.sessionApiOverrides[TUI]).toBeUndefined();
+    expect(state.sessionApiOverrides[TUI]).toBe('');
   });
 });
 

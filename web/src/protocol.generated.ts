@@ -1448,9 +1448,23 @@ export type SessionApiOverrideEntry = {
  */
 session_id: string, 
 /**
- * profile 名（非空；空覆盖不出现——空 = 无覆盖）。
+ * profile 名。
+ *
+ * **空串 = 用户显式选择「跟随 agent 默认」**（显式继承），与"键不存在"
+ * （从未设过）不同：后者允许工作区对话文档里的 `api_profile` 迁入，
+ * 前者禁止任何来源把它复活。Panel 展示上两者都回落到同一层，差别只在
+ * 迁移与清除的判定。
  */
-profile: string, };
+profile: string, 
+/**
+ * 设置时间（epoch 毫秒）。旧文件缺省 = 0；冲突合并时较新的胜。
+ */
+set_at_ms: number, 
+/**
+ * 出处：`user`（用户在面板/TUI 选择）/ `migrated`（从工作区对话文档
+ * 迁入）/ 空串（旧数据，无出处）。
+ */
+origin: string, };
 export type ApiMetricsEntry = { 
 /**
  * 配置名（空 = 顶层默认配置）。

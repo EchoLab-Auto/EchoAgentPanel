@@ -2111,9 +2111,14 @@ export function reduce(state: AppState, event: BackendEvent, entry?: string): Ap
       //
       // 与乐观更新的关系：用户点选后本地先改（见 SessionApiPicker），Core
       // 回推的这份快照是权威值——它到达时覆盖乐观值，正是我们要的收敛方向。
+      //
+      // **空 profile 的条目要保留**（2026-12）：那是"用户明确选择跟随 agent
+      // 默认"（显式继承），与"从未设过"是两种状态。过滤掉它，界面上就分不清
+      // "我点过跟随"和"这会话没设过"，也让"禁止迁移复活"这条 Core 契约在
+      // 前端无迹可寻。真值镜像优先于"看起来干净"。
       const next: Record<string, string> = {};
       for (const item of e.overrides ?? []) {
-        if (item.session_id && item.profile) next[item.session_id] = item.profile;
+        if (item.session_id) next[item.session_id] = item.profile ?? '';
       }
       state.sessionApiOverrides = next;
       return state;

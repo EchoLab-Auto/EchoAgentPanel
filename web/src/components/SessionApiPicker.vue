@@ -77,15 +77,24 @@ function close() {
 /** `local:workspace:` 通道才有持久化载体（Core 侧同判据）。 */
 const persistent = computed(() => sessionApiPersistent(props.sessionId));
 
-/** 当前会话的覆盖值（空 = 跟随 persona）。 */
+/**
+ * 当前会话的覆盖值（空 = 跟随 agent 默认）。
+ *
+ * 区分"键不存在"（从未设过）与"键存在但为空"（用户明确选择跟随）：
+ * `current` 两者都是空串，`explicitInherit` 才能分开——选项高亮与提示文案
+ * 靠它，否则用户点完「跟随」看不出自己点过。
+ */
 const current = computed(() => state.sessionApiOverrides[props.sessionId] ?? '');
+const explicitInherit = computed(
+  () => current.value === '' && state.sessionApiOverrides[props.sessionId] === '',
+);
 
 /** 选项：首项 = 清除覆盖。 */
 const options = computed(() => [
   {
     value: '',
-    name: '跟随 persona',
-    detail: '清除会话级覆盖，回到 agent 自己的 API 配置',
+    name: '跟随 agent 默认',
+    detail: '清除本会话的 API 选择，交给 agent 自己的配置',
   },
   ...(state.api?.profiles ?? []).map((profile) => ({
     value: profile.name,
@@ -100,13 +109,18 @@ function choose(value: string) {
     close();
     return;
   }
+  // 同一个决定重复点没有意义（含"已是跟随"再点跟随）。显式继承也算已表过态，
+  // 所以这里只在"目标和现状都是同一个值"时短路。
   if (value === current.value) {
     close();
     return;
   }
   // 乐观更新：Core 若拒绝（profile 解析失败）会 emit Error，届时以回推为准。
-  if (value) state.sessionApiOverrides[props.sessionId] = value;
-  else delete state.sessionApiOverrides[props.sessionId];
+  //
+  // 清除时写**空串而不是删键**：空串 = "用户明确选择跟随"，Core 会把它存成
+  // 显式继承（`profile: None`）。删键在本地看不出差别，但下一次工作区变更
+  // 就会让 Core 把文档里的旧 `api_profile` 迁回来——那正是要消灭的行为。
+  state.sessionApiOverrides[props.sessionId] = value;
   const target = props.core ?? undefined;
   if (value) {
     sendCommand(
@@ -199,11 +213,22 @@ const triggerTitle = computed(() => {
           </button>
         </div>
         <div class="api-picker__hint">
-          {{
-            persistent
-              ? '写入该工作区对话，重启后仍生效。'
-              : '由 Core 持久化（`echo-session-api`），重启后仍生效。'
-          }}
+          <template v-if="explicitInherit">
+            你已选择<b>跟随 agent 默认</b>；即使对话里留有旧的 API 记录也不会被采用。
+          </template>
+          <template v-else-if="effective.explicit">
+            本会话已固定使用<b>{{ effective.name }}</b>；改设置页只影响没有会话级选择的会话。
+          </template>
+          <template v-else>
+            当前用的是 agent / 全局配置（本会话未单独设置）。
+          </template>
+          <span class="api-picker__hint-note">
+            {{
+              persistent
+                ? '选择会写入 Core 并同步进该工作区对话，重启后仍生效。'
+                : '选择由 Core 持久化（`echo-session-api`），重启后仍生效。'
+            }}
+          </span>
         </div>
       </div>
     </template>
@@ -352,11 +377,20 @@ const triggerTitle = computed(() => {
 }
 
 .api-picker__hint {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
   padding: 6px 6px 2px;
   border-top: 1px solid var(--nm-border-subtle, rgba(128, 128, 128, 0.2));
   margin-top: 4px;
   color: var(--nm-text-secondary);
   font-size: 10px;
   line-height: 1.5;
+}
+/* 第二行（持久化边界）单独降一档：它是"存在哪"的技术细节，不该和
+   "这条会话现在听谁的"抢同一层的注意力。 */
+.api-picker__hint-note {
+  color: var(--nm-text-tertiary, var(--nm-text-secondary));
+  opacity: 0.85;
 }
 </style>

@@ -21,6 +21,7 @@ import { state } from '../store';
 import { panelSessionPresentation } from '../extensions/registry';
 import { sessionScopedKey } from '../keys';
 import { sessionLabelsFor } from '../session-labels';
+import { effectiveSessionApi } from '../session-api';
 import { type SessionInfo } from '../protocol';
 
 const props = defineProps<{
@@ -148,6 +149,20 @@ function pick(session: SessionInfo & { core?: string | null }) {
   emit('select', session.id);
 }
 
+/**
+ * 该会话的 API 徽标（2026-12「按会话管理 API」）。
+ *
+ * 只在**有会话级选择**时显示：那是用户主动为这条会话做的决定，值得在列表里
+ * 一眼看见（否则切来切去时"这条到底用哪个模型"只能逐个点开卡片查）。跟随
+ * agent/全局的会话不显示——每行都挂一个 provider 名会把列表淹掉，而"跟随"
+ * 本身就是默认状态，不需要重复声明。
+ */
+function apiBadge(session: SessionInfo & { core?: string | null }): string | null {
+  const effective = effectiveSessionApi(state, session.id, session.team_id ?? props.activeTeamId ?? null);
+  if (!effective.explicit) return null;
+  return effective.name || null;
+}
+
 /** 会话来源 Core（多上游聚合视图；null = 单上游不显示徽标）。 */
 function coreBadge(session: SessionInfo & { core?: string | null }): string | null {
   return state.knownCores.size > 0 && session.core ? session.core : null;
@@ -182,6 +197,11 @@ function coreBadge(session: SessionInfo & { core?: string | null }): string | nu
       >
         <span class="sw-tag" :class="`tag-${sessionTag(session).tagKey}`">{{ sessionTag(session).tag }}</span>
         <span class="sw-label">{{ sessionTag(session).label }}</span>
+        <span
+          v-if="apiBadge(session)"
+          class="sw-api"
+          :title="`本会话固定使用 ${apiBadge(session)}（会话级 API 覆盖）`"
+        >{{ apiBadge(session) }}</span>
         <span v-if="coreBadge(session)" class="sw-core">{{ coreBadge(session) }}</span>
         <span v-if="isBusy(session)" class="sw-busy">●</span>
       </div>
@@ -190,6 +210,20 @@ function coreBadge(session: SessionInfo & { core?: string | null }): string | nu
 </template>
 
 <style scoped>
+/* 会话级 API 徽标：强调色边框而不是实底——它表达"这条会话有额外约束"，
+   不该和运行状态（●）、来源 Core 抢同一档视觉重量。 */
+.sw-api {
+  max-width: 96px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 10px;
+  padding: 0 5px;
+  border-radius: 4px;
+  border: 1px solid var(--nm-border-subtle, rgba(128, 128, 128, 0.3));
+  color: var(--nm-text-secondary);
+  flex-shrink: 0;
+}
 .sw-core {
   font-size: 10px;
   padding: 0 5px;

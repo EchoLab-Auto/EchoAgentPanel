@@ -94,8 +94,8 @@ describe('会话级 API：入口在「当前会话」侧栏卡片', () => {
   it('b) 点开 → 列出「跟随 persona」与全部 profile；选中即发 SetSessionApi', async () => {
     const wrapper = mountPicker();
     const options = await openPicker(wrapper);
-    expect(options.length).toBe(3); // 跟随 persona + 两个 profile
-    expect(options[0]!.textContent).toContain('跟随 persona');
+    expect(options.length).toBe(3); // 跟随 agent 默认 + 两个 profile
+    expect(options[0]!.textContent).toContain('跟随 agent 默认');
     // 顺序 = 供应商池原序（kimi 在前，deepseek 在后）
     const deepseek = options.find((o) => o.textContent?.includes('deepseek'))!;
     expect(deepseek, '供应商池里的 profile 都要能选').toBeTruthy();
@@ -112,7 +112,7 @@ describe('会话级 API：入口在「当前会话」侧栏卡片', () => {
     wrapper.unmount();
   });
 
-  it('c) 选「跟随 persona」→ 发 ClearSessionApi 并清掉本地覆盖', async () => {
+  it('c) 选「跟随 agent 默认」→ 发 ClearSessionApi，本地留下显式继承标记', async () => {
     state.sessionApiOverrides[WORKSPACE] = 'deepseek';
     const wrapper = mountPicker();
     const options = await openPicker(wrapper);
@@ -121,7 +121,9 @@ describe('会话级 API：入口在「当前会话」侧栏卡片', () => {
     expect(sendCommand.mock.calls[0]![0]).toEqual({
       ClearSessionApi: { team_id: 'alice', session_id: WORKSPACE },
     });
-    expect(state.sessionApiOverrides[WORKSPACE]).toBeUndefined();
+    // **保留空串，不是删键**：空串 = 用户明确选择跟随（Core 侧存成显式继承），
+    // 与"从未设过"是两种状态——删键会让工作区文档里的旧 api_profile 被迁回来。
+    expect(state.sessionApiOverrides[WORKSPACE]).toBe('');
     wrapper.unmount();
   });
 
@@ -145,7 +147,7 @@ describe('会话级 API：入口在「当前会话」侧栏卡片', () => {
     localStorage.clear();
     const tui = mountPicker({ sessionId: TUI });
     const options = await openPicker(tui);
-    // 索引 0 = 「跟随 persona」，1 = kimi，2 = deepseek
+    // 索引 0 = 「跟随 agent 默认」，1 = kimi，2 = deepseek
     options[2]!.click();
     await nextTick();
     expect(sendCommand).toHaveBeenCalledWith(

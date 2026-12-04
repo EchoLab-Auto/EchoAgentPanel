@@ -45,6 +45,60 @@ function persona(id: string, apiProfile: string | null = null) {
   return { id, name: id, enabled: true, sessions: 0, api_profile: apiProfile };
 }
 
+describe('会话级三态：未设过 / 覆盖 / 显式跟随（2026-12）', () => {
+  const base = () =>
+    makeState({
+      api: {
+        provider: 'deepseek',
+        model: 'top-level-model',
+        active_api: 'global-profile',
+        profiles: [
+          { name: 'global-profile', provider: 'deepseek', model: 'global-model' },
+          { name: 'persona-profile', provider: 'deepseek', model: 'persona-model' },
+          { name: 'session-profile', provider: 'openai-chatgpt', model: 'gpt-6.2-sol' },
+        ],
+      } as never,
+      teams: [persona('EchoCode', 'persona-profile')] as never,
+    });
+
+  it('键不存在 = 从未设过：来源只说 agent', () => {
+    const got = effectiveSessionApi(base(), SESSION, 'EchoCode');
+    expect(got.explicit).toBe(false);
+    expect(got.name).toBe('persona-profile');
+    expect(got.scope).toBe('agent「EchoCode」');
+  });
+
+  it('键存在且非空 = 覆盖：来源说「本会话覆盖」', () => {
+    const state = base();
+    state.sessionApiOverrides[SESSION] = 'session-profile';
+    const got = effectiveSessionApi(state, SESSION, 'EchoCode');
+    expect(got.explicit).toBe(true);
+    expect(got.scope).toBe('本会话覆盖');
+    expect(got.name).toBe('session-profile');
+  });
+
+  it('键存在但为空 = 显式跟随：值同 agent，但来源要能看出"我点过跟随"', () => {
+    // 这条是 2026-12 报障的界面侧：如果空串被当成"没有条目"，用户点完
+    // 「跟随 agent 默认」看不到任何痕迹，会以为按钮没生效反复点。
+    const state = base();
+    state.sessionApiOverrides[SESSION] = '';
+    const got = effectiveSessionApi(state, SESSION, 'EchoCode');
+    expect(got.explicit, '显式跟随也是"表过态"').toBe(true);
+    expect(got.name).toBe('persona-profile');
+    expect(got.scope).toContain('跟随');
+    expect(got.scope).toContain('EchoCode');
+  });
+
+  it('显式跟随且 agent 无 api_profile → 落到全局激活，来源仍标明跟随', () => {
+    const state = base();
+    state.teams = [persona('EchoCode', null)] as never;
+    state.sessionApiOverrides[SESSION] = '';
+    const got = effectiveSessionApi(state, SESSION, 'EchoCode');
+    expect(got.name).toBe('global-profile');
+    expect(got.scope).toContain('跟随');
+  });
+});
+
 describe('effectiveSessionApi 四层优先级', () => {
   it('① 会话级覆盖压过 persona 与全局', () => {
     const state = makeState({
