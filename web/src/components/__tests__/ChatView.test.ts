@@ -13,6 +13,7 @@ import { displayContentOf } from '../../state_domains/timeline';
 import { resetReasoningAnimForTests } from '../../reasoning-anim';
 import type { DisplayMessage } from '../../state';
 import { teamKey } from '../../keys';
+import { setSessionOverrideOptimistic } from '../../session-api';
 
 // 会话历史补拉（RequestSessionHistory）断言用：拦截命令发送。importOriginal
 // 保证其余导出（startConnection 等）保持真实；本文件其余用例不触网。
@@ -339,7 +340,7 @@ describe('状态行（2026-10：从入口行浮条搬进输入区）', () => {
   beforeEach(() => {
     state.trunk = [];
     state.activities = {};
-    state.sessionApiOverrides = {};
+    state.sessionApiOverridesByCore = {};
     // teams 也清空：徽标现在会读当前 agent 的 `api_profile`（见下方
     // 「agent 的 profile 优先于全局 active_api」用例），残留的 teams 会串味。
     state.teams = [];
@@ -454,7 +455,7 @@ describe('状态行（2026-10：从入口行浮条搬进输入区）', () => {
     wrapper.unmount();
 
     // 有会话级覆盖 → 覆盖优先（与入口行「模型」按钮显示的 persona 级不同）
-    state.sessionApiOverrides[SESSION] = 'session-profile';
+    setSessionOverrideOptimistic(state, SESSION, null, 'session-profile');
     wrapper = mountChatView(SESSION);
     expect(wrapper.find('.chat-status__api').text()).toBe('kimi / k3-session');
     // 状态行是**只读展示**：悬停说明（含生效层级）仍在这里；可编辑入口在
@@ -463,7 +464,7 @@ describe('状态行（2026-10：从入口行浮条搬进输入区）', () => {
     wrapper.unmount();
 
     // 两层都空 → 顶层默认配置
-    delete state.sessionApiOverrides[SESSION];
+    delete state.sessionApiOverridesByCore[''][SESSION];
     state.api!.active_api = '';
     wrapper = mountChatView(SESSION);
     expect(wrapper.find('.chat-status__api').text()).toBe('deepseek / top-level-model');
@@ -515,7 +516,7 @@ describe('状态行（2026-10：从入口行浮条搬进输入区）', () => {
 
     // 会话级覆盖仍最高优先（即便 agent 自己有 profile）
     await wrapper.setProps({ activeTeamId: 'EchoCode' });
-    state.sessionApiOverrides[SESSION] = 'kimi';
+    setSessionOverrideOptimistic(state, SESSION, null, 'kimi');
     await nextTick();
     expect(wrapper.find('.chat-status__api').text()).toBe('kimi / k3.1-pro');
     // 状态行是**只读展示**：悬停说明（含生效层级）仍在这里；可编辑入口在

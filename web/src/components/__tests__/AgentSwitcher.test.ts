@@ -20,6 +20,7 @@ import { mount, type VueWrapper } from '@vue/test-utils';
 
 import AgentSwitcher from '../AgentSwitcher.vue';
 import { state } from '../../store';
+import { setSessionOverrideOptimistic } from '../../session-api';
 
 const SESSION = 'local:workspace:echo-agent/api:local_user';
 
@@ -29,7 +30,7 @@ afterEach(() => {
   wrapper?.unmount();
   wrapper = null;
   state.teams = [];
-  state.sessionApiOverrides = {};
+  state.sessionApiOverridesByCore = { '': {} };
   state.activeTeamId = null;
   state.activeRegion = null;
 });
@@ -73,7 +74,7 @@ describe('Agent 卡片：显示会话实际路由的模型', () => {
 
   it('有会话覆盖 → 显示覆盖的模型（不再显示 persona 的）', () => {
     seedState();
-    state.sessionApiOverrides[SESSION] = 'openai';
+    setSessionOverrideOptimistic(state, SESSION, null, 'openai');
     wrapper = mountSwitcher('EchoCode', SESSION);
     // 修复前这里会输出 deepseek-flash —— 与状态行徽标矛盾。
     expect(wrapper.find('.agent-card__model').text()).toBe('gpt-6.2-sol');
@@ -81,7 +82,7 @@ describe('Agent 卡片：显示会话实际路由的模型', () => {
 
   it('悬停说明写清模型来自哪一层（"为什么切了 agent 模型没变"的答案）', () => {
     seedState();
-    state.sessionApiOverrides[SESSION] = 'openai';
+    setSessionOverrideOptimistic(state, SESSION, null, 'openai');
     wrapper = mountSwitcher('EchoCode', SESSION);
     const title = wrapper.find('.agent-card__model').attributes('title') ?? '';
     expect(title).toContain('本会话覆盖');
@@ -96,7 +97,7 @@ describe('Agent 卡片：显示会话实际路由的模型', () => {
 
   it('会话覆盖对该人格同样生效（覆盖压过 persona）', () => {
     seedState();
-    state.sessionApiOverrides[SESSION] = 'deepseek';
+    setSessionOverrideOptimistic(state, SESSION, null, 'deepseek');
     wrapper = mountSwitcher('Alice', SESSION);
     expect(wrapper.find('.agent-card__model').text()).toBe('deepseek-flash');
   });
@@ -105,7 +106,7 @@ describe('Agent 卡片：显示会话实际路由的模型', () => {
 describe('Agent 菜单：其他人格仍显示各自的 persona 配置', () => {
   it('菜单行不受当前会话覆盖影响', () => {
     seedState();
-    state.sessionApiOverrides[SESSION] = 'openai';
+    setSessionOverrideOptimistic(state, SESSION, null, 'openai');
     wrapper = mountSwitcher('EchoCode', SESSION);
     // 卡片是覆盖值，菜单里 EchoCode 那行仍是它自己的 api_profile。
     expect(wrapper.find('.agent-card__model').text()).toBe('gpt-6.2-sol');

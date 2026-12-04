@@ -23,6 +23,7 @@ vi.mock('../connection', () => ({
 import SessionApiPicker from '../components/SessionApiPicker.vue';
 import SessionSwitcher from '../components/SessionSwitcher.vue';
 import { state } from '../store';
+import { setSessionOverrideOptimistic } from '../session-api';
 import type { SessionInfo } from '../protocol';
 
 const WORKSPACE = 'local:workspace:echo-agent/v:local_user';
@@ -31,7 +32,7 @@ const TUI = 'local:tui::local_user';
 beforeEach(() => {
   sendCommand.mockClear();
   document.body.innerHTML = '';
-  state.sessionApiOverrides = {};
+  state.sessionApiOverridesByCore = { '': {}, 'core-a': {} };
   state.teams = [{ id: 'alice', name: 'Alice', enabled: true, sessions: 0 } as never];
   state.activities = {};
   state.api = {
@@ -108,12 +109,12 @@ describe('会话级 API：入口在「当前会话」侧栏卡片', () => {
     });
     expect(sendCommand.mock.calls[0]![1]).toBe('core-a');
     // 乐观更新：徽标立刻指向新值（不等 Core 回推）
-    expect(state.sessionApiOverrides[WORKSPACE]).toBe('deepseek');
+    expect(state.sessionApiOverridesByCore['core-a']![WORKSPACE]).toBe('deepseek');
     wrapper.unmount();
   });
 
   it('c) 选「跟随 agent 默认」→ 发 ClearSessionApi，本地留下显式继承标记', async () => {
-    state.sessionApiOverrides[WORKSPACE] = 'deepseek';
+    setSessionOverrideOptimistic(state, WORKSPACE, 'core-a', 'deepseek');
     const wrapper = mountPicker();
     const options = await openPicker(wrapper);
     options[0]!.click();
@@ -123,7 +124,7 @@ describe('会话级 API：入口在「当前会话」侧栏卡片', () => {
     });
     // **保留空串，不是删键**：空串 = 用户明确选择跟随（Core 侧存成显式继承），
     // 与"从未设过"是两种状态——删键会让工作区文档里的旧 api_profile 被迁回来。
-    expect(state.sessionApiOverrides[WORKSPACE]).toBe('');
+    expect(state.sessionApiOverridesByCore['core-a']![WORKSPACE]).toBe('');
     wrapper.unmount();
   });
 

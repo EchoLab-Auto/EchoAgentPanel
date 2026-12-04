@@ -29,6 +29,8 @@ import {
   effectiveSessionApi,
   profileMissing,
   sessionApiPersistent,
+  sessionOverrideOf,
+  setSessionOverrideOptimistic,
 } from '../session-api';
 
 const props = defineProps<{
@@ -47,7 +49,7 @@ const props = defineProps<{
  * 好"的值就会分叉（2026-10 就是这么出现"卡片说 deepseek、徽标说 kimi"的）。
  */
 const effective = computed(() =>
-  effectiveSessionApi(state, props.sessionId, props.teamId),
+  effectiveSessionApi(state, props.sessionId, props.teamId, props.core),
 );
 
 /**
@@ -83,10 +85,13 @@ const persistent = computed(() => sessionApiPersistent(props.sessionId));
  * 区分"键不存在"（从未设过）与"键存在但为空"（用户明确选择跟随）：
  * `current` 两者都是空串，`explicitInherit` 才能分开——选项高亮与提示文案
  * 靠它，否则用户点完「跟随」看不出自己点过。
+ *
+ * 读的是**该会话所属 core** 的桶（见 `sessionOverrideOf`）：多台上游时每台
+ * 各有一张覆盖表，读错桶会显示另一台机器的（或什么都读不到）。
  */
-const current = computed(() => state.sessionApiOverrides[props.sessionId] ?? '');
+const current = computed(() => sessionOverrideOf(state, props.sessionId, props.core) ?? '');
 const explicitInherit = computed(
-  () => current.value === '' && state.sessionApiOverrides[props.sessionId] === '',
+  () => current.value === '' && sessionOverrideOf(state, props.sessionId, props.core) === '',
 );
 
 /** 选项：首项 = 清除覆盖。 */
@@ -120,7 +125,7 @@ function choose(value: string) {
   // 清除时写**空串而不是删键**：空串 = "用户明确选择跟随"，Core 会把它存成
   // 显式继承（`profile: None`）。删键在本地看不出差别，但下一次工作区变更
   // 就会让 Core 把文档里的旧 `api_profile` 迁回来——那正是要消灭的行为。
-  state.sessionApiOverrides[props.sessionId] = value;
+  setSessionOverrideOptimistic(state, props.sessionId, props.core, value);
   const target = props.core ?? undefined;
   if (value) {
     sendCommand(
@@ -148,7 +153,9 @@ function choose(value: string) {
 const triggerTitle = computed(() => {
   const { name, scope, label } = effective.value;
   const profile = name ? ` · profile「${name}」` : '';
-  const missing = profileMissing(state, name) ? '（供应商池中无此 profile，实际回落顶层默认）' : '';
+  const missing = profileMissing(state, name, props.core)
+    ? '（这台 Core 的供应商池里没有该 profile，实际回落顶层默认）'
+    : '';
   const head = `当前会话 API：${label || '未知'}\n来源：${scope}${profile}${missing}`;
   // 两条路径现在都是"Core 持久化"——差别只在存哪：工作区对话写进对话文档
   // （模块的领域数据，Panel 的 ProDoc/工作区视图要读），其余通道写进
@@ -388,9 +395,14 @@ const triggerTitle = computed(() => {
   line-height: 1.5;
 }
 /* 第二行（持久化边界）单独降一档：它是"存在哪"的技术细节，不该和
-   "这条会话现在听谁的"抢同一层的注意力。 */
+   "这条会话现在听谁的"抢同一层的注意力。
+
+   降档只能用 opacity，不能靠"更浅的文字色"：ui-frame 没有三级文字令牌，
+   此前写的 `--nm-text-tertiary` 是**幻影令牌**（`lint-styles.mjs` 的历史
+   缺陷名单里有它），始终走 fallback 到 secondary——两行颜色其实一模一样，
+   注释里"降一档"只由 opacity 兑现。写回真实令牌，别再让那句注释骗人。 */
 .api-picker__hint-note {
-  color: var(--nm-text-tertiary, var(--nm-text-secondary));
+  color: var(--nm-text-secondary);
   opacity: 0.85;
 }
 </style>

@@ -16,7 +16,12 @@
 //! 不从 `label` 切分——provider 里可能含斜杠）。
 
 import { describe, expect, it } from 'vitest';
-import { effectiveSessionApi, profileMissing, sessionApiPersistent } from '../../session-api';
+import {
+  effectiveSessionApi,
+  profileMissing,
+  sessionApiPersistent,
+  setSessionOverrideOptimistic,
+} from '../../session-api';
 import type { AppState } from '../../state';
 
 const SESSION = 'local:workspace:echo-agent/api:local_user';
@@ -33,7 +38,7 @@ function makeState(over: Partial<AppState> = {}): AppState {
       profiles: [],
     },
     teams: [],
-    sessionApiOverrides: {},
+    sessionApiOverridesByCore: { '': {} },
     activeTeamId: null,
     activeRegion: null,
     ...over,
@@ -62,7 +67,7 @@ describe('会话级三态：未设过 / 覆盖 / 显式跟随（2026-12）', () 
     });
 
   it('键不存在 = 从未设过：来源只说 agent', () => {
-    const got = effectiveSessionApi(base(), SESSION, 'EchoCode');
+    const got = effectiveSessionApi(base(), SESSION, 'EchoCode', null);
     expect(got.explicit).toBe(false);
     expect(got.name).toBe('persona-profile');
     expect(got.scope).toBe('agent「EchoCode」');
@@ -70,8 +75,8 @@ describe('会话级三态：未设过 / 覆盖 / 显式跟随（2026-12）', () 
 
   it('键存在且非空 = 覆盖：来源说「本会话覆盖」', () => {
     const state = base();
-    state.sessionApiOverrides[SESSION] = 'session-profile';
-    const got = effectiveSessionApi(state, SESSION, 'EchoCode');
+    setSessionOverrideOptimistic(state, SESSION, null, 'session-profile');
+    const got = effectiveSessionApi(state, SESSION, 'EchoCode', null);
     expect(got.explicit).toBe(true);
     expect(got.scope).toBe('本会话覆盖');
     expect(got.name).toBe('session-profile');
@@ -81,8 +86,8 @@ describe('会话级三态：未设过 / 覆盖 / 显式跟随（2026-12）', () 
     // 这条是 2026-12 报障的界面侧：如果空串被当成"没有条目"，用户点完
     // 「跟随 agent 默认」看不到任何痕迹，会以为按钮没生效反复点。
     const state = base();
-    state.sessionApiOverrides[SESSION] = '';
-    const got = effectiveSessionApi(state, SESSION, 'EchoCode');
+    setSessionOverrideOptimistic(state, SESSION, null, '');
+    const got = effectiveSessionApi(state, SESSION, 'EchoCode', null);
     expect(got.explicit, '显式跟随也是"表过态"').toBe(true);
     expect(got.name).toBe('persona-profile');
     expect(got.scope).toContain('跟随');
@@ -92,8 +97,8 @@ describe('会话级三态：未设过 / 覆盖 / 显式跟随（2026-12）', () 
   it('显式跟随且 agent 无 api_profile → 落到全局激活，来源仍标明跟随', () => {
     const state = base();
     state.teams = [persona('EchoCode', null)] as never;
-    state.sessionApiOverrides[SESSION] = '';
-    const got = effectiveSessionApi(state, SESSION, 'EchoCode');
+    setSessionOverrideOptimistic(state, SESSION, null, '');
+    const got = effectiveSessionApi(state, SESSION, 'EchoCode', null);
     expect(got.name).toBe('global-profile');
     expect(got.scope).toContain('跟随');
   });
@@ -113,10 +118,10 @@ describe('effectiveSessionApi 四层优先级', () => {
         ],
       } as never,
       teams: [persona('EchoCode', 'persona-profile')] as never,
-      sessionApiOverrides: { [SESSION]: 'session-profile' },
+      sessionApiOverridesByCore: { '': { [SESSION]: 'session-profile' } },
     });
 
-    const got = effectiveSessionApi(state, SESSION, 'EchoCode');
+    const got = effectiveSessionApi(state, SESSION, 'EchoCode', null);
     expect(got.name).toBe('session-profile');
     expect(got.scope).toBe('本会话覆盖');
     expect(got.model).toBe('gpt-6.2-sol');
@@ -140,7 +145,7 @@ describe('effectiveSessionApi 四层优先级', () => {
       teams: [persona('EchoCode', 'deepseek')] as never,
     });
 
-    const got = effectiveSessionApi(state, SESSION, 'EchoCode');
+    const got = effectiveSessionApi(state, SESSION, 'EchoCode', null);
     expect(got.name).toBe('deepseek');
     expect(got.scope).toContain('EchoCode');
     expect(got.model).toBe('deepseek-flash');
@@ -157,7 +162,7 @@ describe('effectiveSessionApi 四层优先级', () => {
       teams: [persona('plain')] as never,
     });
 
-    const got = effectiveSessionApi(state, SESSION, 'plain');
+    const got = effectiveSessionApi(state, SESSION, 'plain', null);
     expect(got.name).toBe('openai');
     expect(got.scope).toBe('全局激活');
     expect(got.model).toBe('gpt-6.2-sol');
@@ -166,7 +171,7 @@ describe('effectiveSessionApi 四层优先级', () => {
   it('④ 全空 → 顶层默认配置（name 为空串）', () => {
     const state = makeState({ teams: [persona('plain')] as never });
 
-    const got = effectiveSessionApi(state, SESSION, 'plain');
+    const got = effectiveSessionApi(state, SESSION, 'plain', null);
     expect(got.name).toBe('');
     expect(got.scope).toBe('顶层默认配置');
     expect(got.model).toBe('top-level-model');
@@ -183,10 +188,10 @@ describe('effectiveSessionApi 的边界与回落', () => {
         active_api: '',
         profiles: [],
       } as never,
-      sessionApiOverrides: { [SESSION]: 'deleted-profile' },
+      sessionApiOverridesByCore: { '': { [SESSION]: 'deleted-profile' } },
     });
 
-    const got = effectiveSessionApi(state, SESSION, null);
+    const got = effectiveSessionApi(state, SESSION, null, null);
     // 名字仍报出来（好让 UI 说明"引用了不存在的 profile"），模型回落顶层。
     expect(got.name).toBe('deleted-profile');
     expect(got.model).toBe('top-level-model');
@@ -212,18 +217,18 @@ describe('effectiveSessionApi 的边界与回落', () => {
 
   it('sessionId 为空时不崩、不误用别人的覆盖', () => {
     const state = makeState({
-      sessionApiOverrides: { [SESSION]: 'session-profile' },
+      sessionApiOverridesByCore: { '': { [SESSION]: 'session-profile' } },
     });
 
-    expect(() => effectiveSessionApi(state, null, null)).not.toThrow();
-    expect(effectiveSessionApi(state, null, null).name).toBe('');
-    expect(effectiveSessionApi(state, undefined, undefined).name).toBe('');
+    expect(() => effectiveSessionApi(state, null, null, null)).not.toThrow();
+    expect(effectiveSessionApi(state, null, null, null).name).toBe('');
+    expect(effectiveSessionApi(state, undefined, undefined, null).name).toBe('');
   });
 
   it('api 尚未下发时给出可读的退化值（不返回 undefined 字段）', () => {
     const state = makeState({ api: null });
 
-    const got = effectiveSessionApi(state, SESSION, null);
+    const got = effectiveSessionApi(state, SESSION, null, null);
     expect(got.label).toBe('');
     expect(got.provider).toBe('');
     expect(got.model).toBe('');
@@ -237,10 +242,10 @@ describe('effectiveSessionApi 的边界与回落', () => {
         active_api: '',
         profiles: [{ name: 'third', provider: 'third-party/openai', model: 'gpt-6.1-sol' }],
       } as never,
-      sessionApiOverrides: { [SESSION]: 'third' },
+      sessionApiOverridesByCore: { '': { [SESSION]: 'third' } },
     });
 
-    const got = effectiveSessionApi(state, SESSION, null);
+    const got = effectiveSessionApi(state, SESSION, null, null);
     // label 里出现两个斜杠 —— 按分隔符切分会把 provider 切坏。
     expect(got.label).toBe('third-party/openai / gpt-6.1-sol');
     expect(got.provider).toBe('third-party/openai');

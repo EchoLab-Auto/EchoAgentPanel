@@ -103,7 +103,7 @@ describe('SessionContextCard', () => {
       active_api: '',
       profiles: [{ name: 'kimi', provider: 'moonshot', model: 'k3' }],
     } as never;
-    state.sessionApiOverrides = { 'session-a': 'kimi' };
+    state.sessionApiOverridesByCore = { '': { 'session-a': 'kimi' } };
     wrapper = mount(SessionContextCard, { props: { teamId: 'alix' } });
     await nextTick();
     const picker = wrapper.findComponent({ name: 'SessionApiPicker' });

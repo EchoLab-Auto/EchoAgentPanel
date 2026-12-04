@@ -158,7 +158,15 @@ function pick(session: SessionInfo & { core?: string | null }) {
  * 本身就是默认状态，不需要重复声明。
  */
 function apiBadge(session: SessionInfo & { core?: string | null }): string | null {
-  const effective = effectiveSessionApi(state, session.id, session.team_id ?? props.activeTeamId ?? null);
+  // core 用**该会话自己的**归属，不是当前选中的区域：多台上游下同一份会话
+  // 列表里混着不同 core 的会话，用 activeRegion 会把"A core 的会话"拿去查
+  // "B core 的覆盖表"，徽标要么消失要么显示别人的 profile。
+  const effective = effectiveSessionApi(
+    state,
+    session.id,
+    session.team_id ?? props.activeTeamId ?? null,
+    session.core ?? null,
+  );
   if (!effective.explicit) return null;
   return effective.name || null;
 }

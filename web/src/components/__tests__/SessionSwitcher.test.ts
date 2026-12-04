@@ -150,7 +150,7 @@ describe('SessionSwitcher 会话切换', () => {
   // 各说各话（一个显示 persona 级、一个显示会话级），用户无从判断哪个生效。
   it('会话行不再渲染会话级 API 下拉（入口已迁到状态行）', () => {
     state.api = null;
-    state.sessionApiOverrides = {};
+    state.sessionApiOverridesByCore = { '': {} };
     state.sessions.push(
       session({ id: 'local:workspace:echo-agent:local_user', scope: 'workspace', nickname: 'echo-agent', last_active: 99 }),
     );

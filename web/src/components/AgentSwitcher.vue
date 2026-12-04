@@ -104,6 +104,10 @@ const currentApi = computed(() =>
     state,
     props.sessionId ?? null,
     props.activeTeamId ?? current.value?.id ?? null,
+    // 这张卡片显示的是"切到这个人格后，当前会话会用哪个 API"。目标人格的
+    // core 才是覆盖表的归属——用 activeRegion 会在"人格属于 A、选中项还是
+    // B 的旧值"这一瞬间读到 B 的表。
+    current.value?.core ?? null,
   ),
 );
 

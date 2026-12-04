@@ -1330,10 +1330,39 @@ export interface AppState {
   moduleEvents: ModuleEventEntry[];
   /** Team 成员列表（多 agent） */
   teams: TeamInfo[];
-  /** 会话级 API 覆盖（session_id → profile 名；2026-10）。空值 = 跟随
-   * persona 级。Panel 从工作区对话的 api_profile 推导（WorkspaceSessions
-   * 事件回推时同步）。 */
-  sessionApiOverrides: Record<string, string>;
+  /**
+   * 会话级 API 覆盖，**按来源 Core 分桶**（2026-12 多上游修复）。
+   *
+   * 外层 key = Core 名（单上游无信封 → 空串），内层 = `session_id → profile 名`。
+   * 空 profile = 用户显式选择「跟随 agent 默认」（显式继承），与"从未设过"是
+   * 两种状态，都要保留。
+   *
+   * ## 为什么必须分桶
+   *
+   * Core 下发的这条事件是**进程级快照**（`team_id: null`），语义是"我这台 Core
+   * 上的全部覆盖"。面板同时连多台上游时每台各发一份；此前用一张扁平表 + 整体
+   * 替换，于是**后到的那台把先到的整片抹掉**。
+   *
+   * 实测（2026-12）：`core` 发 2 条、`docker-bin` 发 0 条且稳定晚约 45ms。
+   * 每次 `RequestState` 刷新，面板都落到"没有任何会话级覆盖"，而 Core 仍在按
+   * 覆盖路由——用户看到的就是"面板显示的 API 与实际使用的不一致"。
+   *
+   * 分桶后每台只替换自己那一桶，互不干扰。
+   */
+  sessionApiOverridesByCore: Record<string, Record<string, string>>;
+  /**
+   * **各台 Core 的**供应商池（profiles + 全局激活项），按来源 Core 分桶。
+   *
+   * `state.api` 是"管理面 core 的单值视图"（设置页编辑的就是它），只装
+   * `activeRegion` 那一台。而**会话级 API 的解析**要用会话所属那台的池：
+   * 多上游下两台的池不同（实测 `core` 有 `opencode go`/`deepseek`/`openai`，
+   * `docker-bin` 只有 `deepseek`），拿错池会让 profile 名解析不到、静默回落成
+   * 另一台的 provider/model——正是"面板显示的 API 与实际不符"的另一半。
+   *
+   * 只存解析需要的两项：`ApiConfigUpdated` / `ApiProfilesUpdated` 都带它们，
+   * 密钥类字段（`api_key`）本来就不下发。
+   */
+  apiPoolByCore: Record<string, { active_api: string; profiles: ApiProfileInfo[] }>;
   /** 当前激活 team（null = default/未指定），用于实时事件隔离 */
   activeTeamId: string | null;
   /**
@@ -1436,7 +1465,8 @@ export function initialState(): AppState {
     modulesByCore: {},
     moduleEvents: [],
     teams: [],
-    sessionApiOverrides: {},
+    sessionApiOverridesByCore: {},
+    apiPoolByCore: {},
     activeTeamId: null,
     activeRegion: null,
     windowSessionId: null,
@@ -2031,6 +2061,19 @@ export function reduce(state: AppState, event: BackendEvent, entry?: string): Ap
       return state;
     }
     case 'ApiConfigUpdated': {
+      // 供应商池**按 core 都收**：会话级 API 的解析要用会话所属那台的池，而
+      // `state.api` 只装管理面（activeRegion）那一台。多上游下两台的池不同
+      // （实测 core 有 3 个 profile、docker-bin 只有 1 个），只留一台会让
+      // 另一台的 profile 名解析不到、静默回落成错台的 provider/model。
+      const cfgCore = payloadCore(event) ?? '';
+      const cfgEvent = (event as { ApiConfigUpdated: ApiConfig }).ApiConfigUpdated;
+      state.apiPoolByCore = {
+        ...state.apiPoolByCore,
+        [cfgCore]: {
+          active_api: cfgEvent.active_api,
+          profiles: cfgEvent.profiles ?? [],
+        },
+      };
       if (!managementCoreCurrent(state, payloadCore(event))) return state;
       const e = (event as { ApiConfigUpdated: ApiConfig }).ApiConfigUpdated;
       state.api = {
@@ -2106,8 +2149,16 @@ export function reduce(state: AppState, event: BackendEvent, entry?: string): Ap
       if (e.team_id != null && state.activeTeamId != null && e.team_id !== state.activeTeamId) {
         return state;
       }
-      // **整体替换**，不是合并：这是 Core 的路由状态快照，"某个会话不再出现"
-      // 就是"它已经没有覆盖了"。合并会让已清除的条目永远留在前端。
+      // **按来源 Core 分桶**（2026-12 多上游修复）。见
+      // `AppState.sessionApiOverridesByCore` 的文档：这张表是"某台 Core 上的
+      // 全部覆盖"，多台上游各发一份，扁平表 + 整体替换会让后到的那台把先到的
+      // 整片抹掉（实测 docker-bin 的空表稳定晚 45ms，面板因此永远显示"没有
+      // 任何会话级覆盖"，而 Core 仍在按覆盖路由）。
+      //
+      // key 用空串表示"单上游无信封"——与 `core` 缺省同义，行为与分桶之前等价。
+      const core = payloadCore(event) ?? '';
+      // **桶内整体替换**，不是合并：这是 Core 的路由状态快照，"某个会话不再
+      // 出现"就是"它已经没有覆盖了"。合并会让已清除的条目永远留在前端。
       //
       // 与乐观更新的关系：用户点选后本地先改（见 SessionApiPicker），Core
       // 回推的这份快照是权威值——它到达时覆盖乐观值，正是我们要的收敛方向。
@@ -2120,15 +2171,26 @@ export function reduce(state: AppState, event: BackendEvent, entry?: string): Ap
       for (const item of e.overrides ?? []) {
         if (item.session_id) next[item.session_id] = item.profile ?? '';
       }
-      state.sessionApiOverrides = next;
+      state.sessionApiOverridesByCore = { ...state.sessionApiOverridesByCore, [core]: next };
       return state;
     }
     case 'ApiProfilesUpdated': {
+      const poolCore = payloadCore(event) ?? '';
+      const poolEvent = (
+        event as { ApiProfilesUpdated: { active_api: string; profiles: ApiProfileInfo[] } }
+      ).ApiProfilesUpdated;
+      // 与 `ApiConfigUpdated` 同一条理由：池按 core 都收（会话解析要用）。
+      state.apiPoolByCore = {
+        ...state.apiPoolByCore,
+        [poolCore]: {
+          active_api: poolEvent.active_api,
+          profiles: poolEvent.profiles ?? [],
+        },
+      };
       if (!managementCoreCurrent(state, payloadCore(event))) return state;
-      const e = (event as { ApiProfilesUpdated: { active_api: string; profiles: ApiProfileInfo[] } }).ApiProfilesUpdated;
       if (state.api) {
-        state.api.active_api = e.active_api;
-        state.api.profiles = e.profiles;
+        state.api.active_api = poolEvent.active_api;
+        state.api.profiles = poolEvent.profiles;
       }
       return state;
     }

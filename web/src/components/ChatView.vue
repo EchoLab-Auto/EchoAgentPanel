@@ -25,7 +25,7 @@ import { chatTabs, ensureChatTabsLoaded, syncActiveTab, type ChatTab } from '../
 import { state } from '../store';
 import { withBase } from '../base';
 import type { IncomingFile, PendingFile } from '../protocol';
-import { effectiveSessionApi, profileMissing } from '../session-api';
+import { coreOfSession, effectiveSessionApi, profileMissing } from '../session-api';
 import { activeTeam, pushToast, sessionMessagesFor } from '../state';
 import { sendCommand } from '../connection';
 import { formatTime, toChatMessage, type ChatMessageWithImages } from '../chat-adapter';
@@ -1384,7 +1384,14 @@ const activityText = computed(() => {
  * 配置属于会话属性，应当和会话名/上下文容量放在一起，而不是塞在输入区底部）。
  */
 const apiEffective = computed(() =>
-  effectiveSessionApi(state, props.sessionId, props.activeTeamId ?? null),
+  effectiveSessionApi(
+    state,
+    props.sessionId,
+    props.activeTeamId ?? null,
+    // 会话自己的 core：多台上游时覆盖表按 core 分桶，用 activeRegion 查会在
+    // "选中的 agent 属于 A、正在看的会话属于 B"时读到另一台的覆盖。
+    coreOfSession(state, props.sessionId),
+  ),
 );
 const apiLabel = computed(() => apiEffective.value.label);
 
@@ -1397,7 +1404,9 @@ const apiLabel = computed(() => apiEffective.value.label);
 const apiStatusTitle = computed(() => {
   const { name, scope, label } = apiEffective.value;
   const profile = name ? ` · profile「${name}」` : '';
-  const missing = profileMissing(state, name) ? '（供应商池中无此 profile，实际回落顶层默认）' : '';
+  const missing = profileMissing(state, name, coreOfSession(state, props.sessionId))
+    ? '（这台 Core 的供应商池里没有该 profile，实际回落顶层默认）'
+    : '';
   return `当前会话 API：${label || '未知'}\n来源：${scope}${profile}${missing}`;
 });
 

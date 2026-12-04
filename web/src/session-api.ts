@@ -2,8 +2,9 @@
 //!
 //! 解析顺序与 Core 完全一致（会话级覆盖 → persona 引用 → 全局激活 → 顶层默认）：
 //!
-//!   ① 会话级覆盖 `state.sessionApiOverrides[sessionId]`
-//!      （工作区对话自己的 `api_profile`，Core 侧 `set_session_provider`）
+//!   ① 会话级覆盖 `sessionOverrideOf(state, sessionId, core)`
+//!      （按来源 Core 分桶，见 `AppState.sessionApiOverridesByCore`；Core 侧
+//!      `set_session_provider`）
 //!   ② 目标 agent 的 `[agent.teams.*].api_profile`
 //!      （Core `apply_named_profile`：把该 profile 的 provider/model **合入**
 //!      这个 persona 自己的顶层字段，只影响该 agent 的会话）
@@ -46,16 +47,108 @@ export interface EffectiveSessionApi {
   explicit: boolean;
 }
 /**
+ * 某台 Core 的会话级覆盖表（`session_id → profile`）。没有该 core 的数据 = 空表。
+ *
+ * ## 为什么按 core 分桶
+ *
+ * Core 下发的 `SessionApiOverrides` 是**进程级快照**（`team_id: null`），语义是
+ * "我这台 Core 上的全部覆盖"。面板同时连着多台上游时每台各发一份，而这条事件
+ * 在 reducer 里是"整体替换"——用一张扁平表就变成"后到的那台把先到的抹掉"。
+ *
+ * 实测（2026-12）：`core` 发 2 条、`docker-bin` 发 0 条且稳定晚约 45ms，于是
+ * 面板每次刷新都落到"没有任何会话级覆盖"，状态行回落成 persona 值，而 Core
+ * 仍在按覆盖路由（用户报障原话：「我 panel 上看到的和实际使用的 api 不同」）。
+ *
+ * ## key 的约定
+ *
+ * 外层 key 是 Core 名；**单上游无信封时为空串**。调用方传 `null` 即命中空串桶，
+ * 与分桶之前的行为等价（那时全局只有一张表）。
+ */
+export function overridesForCore(
+  state: AppState,
+  core: string | null | undefined,
+): Record<string, string> {
+  return state.sessionApiOverridesByCore?.[core ?? ''] ?? {};
+}
+
+/**
+ * 某台 Core 的供应商池（`active_api` + `profiles`）。没有该 core 的数据 = `null`。
+ *
+ * `state.api` 只是**管理面 core**（activeRegion）那一台的单值视图——设置页编辑
+ * 的就是它。而解析"这条会话用哪个 provider/model"要用**会话所属那台**的池：
+ * 多上游下两台的池不同（实测 `core` 有 `opencode go`/`deepseek`/`openai`，
+ * `docker-bin` 只有 `deepseek`），拿错池的后果是 profile 名解析不到、静默回落
+ * 成另一台的顶层 provider/model——显示出来的 API 与实际路由不符。
+ */
+export function poolForCore(
+  state: AppState,
+  core: string | null | undefined,
+): { active_api: string; profiles: { name: string; provider: string; model: string }[] } | null {
+  return state.apiPoolByCore?.[core ?? ''] ?? null;
+}
+
+/**
+ * 某会话在某台 Core 上的覆盖条目。
+ *
+ * 返回 `undefined` = 从未设过；`''` = 用户明确选择「跟随 agent 默认」；
+ * 其它 = 覆盖的 profile 名。三者语义不同，调用方不得把前两者合并。
+ */
+export function sessionOverrideOf(
+  state: AppState,
+  sessionId: string | null | undefined,
+  core: string | null | undefined,
+): string | undefined {
+  if (!sessionId) return undefined;
+  return overridesForCore(state, core)[sessionId];
+}
+
+/**
+ * 乐观写入一条覆盖（点选后立刻回显，不等 Core 回推）。
+ *
+ * 写的是**该 core 的那一桶**，不碰其它 core 的表。Core 的 `SessionApiOverrides`
+ * 随后到达时整桶替换，乐观值被权威值覆盖——这正是收敛方向。
+ */
+export function setSessionOverrideOptimistic(
+  state: AppState,
+  sessionId: string,
+  core: string | null | undefined,
+  profile: string,
+): void {
+  const key = core ?? '';
+  const bucket = { ...(state.sessionApiOverridesByCore[key] ?? {}), [sessionId]: profile };
+  state.sessionApiOverridesByCore = { ...state.sessionApiOverridesByCore, [key]: bucket };
+}
+
+/**
+ * 某会话所属的 Core（`null` = 单上游无标注）。
+ *
+ * 覆盖表、供应商池都按 Core 分，调用方拿它去解析。查不到会话时返回 `null`——
+ * 那与"单上游"同义（空串桶），不会读到别人的数据。
+ */
+export function coreOfSession(state: AppState, sessionId: string | null | undefined): string | null {
+  if (!sessionId) return null;
+  const found = state.sessions.find((item) => item.id === sessionId) as
+    | { core?: string | null }
+    | undefined;
+  return found?.core ?? null;
+}
+
+/**
  * 解析某会话实际生效的 API。
  *
  * `teamId` 必须由调用方显式给出：它是"这条会话属于哪个 persona"的事实来源。
  * 缺省（null）时才退回 `state.activeTeamId` / 首个 agent——那只是给"还没解析
  * 出归属"的早期渲染兜底，不应作为常规路径。
+ *
+ * `core` 同样必须显式给出，理由见 [`overridesForCore`]：会话级覆盖表是按
+ * 来源 Core 分桶的，传错 core 就会读到另一台机器的覆盖（或读不到）。单上游
+ * 部署传 `null` 即可（对应空串桶，与分桶之前行为一致）。
  */
 export function effectiveSessionApi(
   state: AppState,
   sessionId: string | null | undefined,
   teamId: string | null | undefined,
+  core: string | null | undefined,
 ): EffectiveSessionApi {
   const api = state.api;
   const resolvedTeamId = teamId ?? state.activeTeamId ?? state.teams[0]?.id ?? null;
@@ -70,8 +163,13 @@ export function effectiveSessionApi(
   // `Some('')` = 用户明确选择跟随 agent 默认（显式继承）；`Some(p)` = 覆盖 p。
   // 展示上"从未设过"与"显式继承"落到同一层，但来源文案要能区分——否则用户
   // 点了「跟随」之后看不出自己点过，会以为按钮没生效。
-  const entry = sessionId ? state.sessionApiOverrides[sessionId] : undefined;
+  const entry = sessionOverrideOf(state, sessionId, core);
   const explicit = entry !== undefined;
+
+  // 全局激活项取**该会话所属 core** 的（`poolForCore`），不是管理面那台的：
+  // 两台的 `[agent].active_api` 不同（实测 core=openai、docker-bin=deepseek），
+  // 用错会显示"本会话走 openai"而实际走 deepseek，或者反过来。
+  const globalActive = poolForCore(state, core)?.active_api ?? state.api?.active_api ?? '';
 
   const resolve = (): { name: string; scope: string } => {
     if (entry) return { name: entry, scope: '本会话覆盖' };
@@ -80,21 +178,28 @@ export function effectiveSessionApi(
     if (explicit) {
       // 显式跟随：最终值还是 agent/全局那层，但来源要说清"你点过跟随"。
       if (persona) return { name: persona, scope: `本会话（跟随 ${personaScope}）` };
-      const g = api?.active_api ?? '';
-      if (g) return { name: g, scope: '本会话（跟随全局激活）' };
+      if (globalActive) return { name: globalActive, scope: '本会话（跟随全局激活）' };
       return { name: '', scope: '本会话（跟随顶层默认）' };
     }
     if (persona) return { name: persona, scope: personaScope };
-    const global = api?.active_api ?? '';
-    if (global) return { name: global, scope: '全局激活' };
+    if (globalActive) return { name: globalActive, scope: '全局激活' };
     return { name: '', scope: '顶层默认配置' };
   };
 
   const { name, scope } = resolve();
-  if (!api) return { name, scope, label: '', provider: '', model: '', explicit };
-  const profile = name ? api.profiles?.find((item) => item.name === name) : undefined;
-  const provider = profile?.provider || api.provider || '';
-  const model = profile?.model || api.model || '';
+  // profiles 用**该会话所属 core** 的那一份（见 `poolForCore`）：多上游下两台的
+  // 池不同，用管理面那台会解析不到 profile 名、静默回落成错台的 provider/model。
+  // 该 core 的池还没到时才回落 `state.api`（单上游与首屏是这条路径）。
+  const profiles = poolForCore(state, core)?.profiles ?? api?.profiles;
+  const profile = name ? profiles?.find((item) => item.name === name) : undefined;
+  if (!api && !profile) return { name, scope, label: '', provider: '', model: '', explicit };
+  // profile 命中 → 它自己的 provider/model。没命中分两种情况，都取顶层配置：
+  //  · `name` 为空 = 本来就跟随顶层默认；
+  //  · `name` 非空但池里没有 = 引用悬空（profile 被删/改名）。Core 的
+  //    `apply_named_profile` 失败后同样回落顶层，所以显示顶层就是实际路由的。
+  //    悬空这件事由 `profileMissing` 单独用文案点出来。
+  const provider = profile?.provider || api?.provider || '';
+  const model = profile?.model || api?.model || '';
   const label = !provider && !model ? '' : !provider ? model : !model ? provider : `${provider} / ${model}`;
   return { name, scope, label, provider, model, explicit };
 }
@@ -105,8 +210,13 @@ export function effectiveSessionApi(
  * Core 的 `apply_named_profile` 会保留顶层值，所以徽标会回落——但必须能说明
  * 白，否则用户会以为徽标在骗人。
  */
-export function profileMissing(state: AppState, name: string): boolean {
-  return !!name && !!state.api && !state.api.profiles?.some((item) => item.name === name);
+export function profileMissing(state: AppState, name: string, core?: string | null): boolean {
+  if (!name) return false;
+  // 有该 core 的池就以它为准（多上游下两台的 profile 列表不同，用管理面那台
+  // 的池会把"在别台存在"的 profile 误判成悬空，或反过来）。
+  const pool = poolForCore(state, core ?? null);
+  if (pool) return !pool.profiles?.some((item) => item.name === name);
+  return !!state.api && !state.api.profiles?.some((item) => item.name === name);
 }
 
 /** 会话级覆盖是否有持久化载体（Core 侧同判据：只有工作区通道）。 */
@@ -136,7 +246,8 @@ export function sessionApiPersistent(sessionId: string): boolean {
 // `echo-session-api-{persona}.json`）并随 `SessionApiOverrides` 事件下发，
 // 与路由依据同源。Panel 删掉了缓存与重放，只消费事件：
 //
-// - `state.sessionApiOverrides` 由 `SessionApiOverrides` 事件整体替换；
+// - `state.sessionApiOverridesByCore[core]` 由该 core 的 `SessionApiOverrides`
+//   事件**整桶替换**（别 core 的桶不动，见 `overridesForCore`）；
 // - 选择器只发命令，不再写本地存储。
 //
 // 这样"界面显示的"与"Core 实际路由的"是同一个值的两种呈现。
