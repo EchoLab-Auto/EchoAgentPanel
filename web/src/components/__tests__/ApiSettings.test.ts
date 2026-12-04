@@ -185,16 +185,58 @@ describe('ApiSettings 快捷模板', () => {
     expect(inputs[2].value).toBe('https://api.deepseek.com/anthropic');
   });
 
-  it('不再有「默认」标记与「设为默认」按钮（默认提供商功能已移除）', () => {
+  /**
+   * 「全局默认激活」那个下拉。
+   *
+   * 按 `id` 定位而不是按位置：本页表单展开时还有别的 `NeumorphismSelect`
+   * （思考模式 / 推理强度），位置断言会随表单增删而错。
+   */
+  function activeSelect(wrapper: ReturnType<typeof mount>) {
+    const found = wrapper
+      .findAllComponents({ name: 'NeumorphismSelect' })
+      .find((c) => c.props('id') === 'api-active-profile');
+    expect(found, '缺少「全局默认激活」下拉').toBeTruthy();
+    return found!;
+  }
+
+  it('全局默认激活：下拉回显当前激活项，选项 = 不指定 + 全部 profile', () => {
     seedProfiles();
-    // 旧版在 active_api 指向的卡上显示「默认」标签、其余卡显示「设为默认」；
-    // 即便 active_api 指向某 profile，也不应再出现任何默认标记。
     state.api!.active_api = 'deepseek';
     const wrapper = mount(ApiSettings);
-    expect(wrapper.text()).not.toContain('设为默认');
-    for (const card of wrapper.findAll('.profile-card')) {
-      expect(card.text(), card.text()).not.toContain('默认');
-    }
+
+    const select = activeSelect(wrapper);
+    expect(select.props('modelValue')).toBe('deepseek');
+    const options = select.props('options') as Array<{ label: string; value: string }>;
+    expect(options.map((o) => o.value)).toEqual(['', 'deepseek', 'openai']);
+    // 首项是"不指定"：空串 = 回落顶层默认配置（不是"没有可用配置"）
+    expect(options[0]!.label).toContain('顶层默认配置');
+    expect(wrapper.text()).toContain('全局默认激活');
+  });
+
+  /** 最近一次 `sendCommand` 的命令对象（mock 调用记录的最后一个）。 */
+  function lastCommand(): unknown {
+    const calls = (sendCommand as unknown as { mock: { calls: unknown[][] } }).mock.calls;
+    return calls[calls.length - 1]![0];
+  }
+
+  it('切换全局默认激活项 → 发 SwitchApi（选「不指定」= 空名回落顶层默认）', async () => {
+    seedProfiles();
+    (sendCommand as unknown as { mockClear: () => void }).mockClear();
+    state.api!.active_api = 'deepseek';
+    const wrapper = mount(ApiSettings);
+
+    await activeSelect(wrapper).vm.$emit('update:model-value', 'openai');
+    const cmd = lastCommand();
+    expect(commandName(cmd)).toBe('SwitchApi');
+    expect(cmd).toMatchObject({ SwitchApi: { name: 'openai' } });
+
+    await activeSelect(wrapper).vm.$emit('update:model-value', '');
+    expect(lastCommand()).toMatchObject({ SwitchApi: { name: '' } });
+  });
+
+  it('没有 profile 时不渲染全局默认激活下拉（无处可切）', () => {
+    const wrapper = mount(ApiSettings);
+    expect(wrapper.find('.api-active-row').exists()).toBe(false);
   });
 
   it('Profiles 以卡片展示：deepseek 卡带查余额，非 deepseek 卡不带', async () => {

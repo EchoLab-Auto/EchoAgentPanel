@@ -110,6 +110,39 @@ const REASONING_OPTIONS = [
 
 const api = computed(() => state.api);
 
+/**
+ * 全局默认激活项（`[agent].active_api`）。
+ *
+ * 2026-12 起「保存 profile」**不再**顺手激活（Core 侧 `upsert` 同步去掉了那个
+ * 副作用）：改配置与切通道是两件事，混在一起会让"只想改个 base_url"把正在用
+ * 的通道换掉。切换必须显式发生——就是下面这个下拉。
+ *
+ * 首项是「不指定」：Core 的 `active_api` 空串语义 = 用顶层默认配置
+ * （`[agent].provider/model/base_url`），不是"没有可用配置"。
+ */
+const activeProfile = computed(() => api.value?.active_api ?? '');
+
+const activeProfileOptions = computed(() => [
+  // 不标具体 provider/model：事件里的顶层字段是**解析后**的生效值，激活某个
+  // profile 时它就等于那个 profile 的值，写进这一项会自相矛盾。
+  { label: '顶层默认配置（不指定 profile）', value: '' },
+  ...(api.value?.profiles ?? []).map((p) => ({
+    label: `${p.name} · ${[p.provider, p.model].filter(Boolean).join(' / ') || '—'}`,
+    value: p.name,
+  })),
+]);
+
+/**
+ * 切换全局默认激活项（空串 = 回到顶层默认配置）。
+ *
+ * 入参类型跟 ui-frame 的 `NeumorphismSelect` 走（`string | number | 数组 |
+ * undefined`）：多选取值在这个下拉里不会出现，统一折成字符串再发。
+ */
+function setActiveProfile(value: string | number | (string | number)[] | undefined) {
+  const name = Array.isArray(value) ? String(value[0] ?? '') : String(value ?? '');
+  sendCommand({ SwitchApi: { name } });
+}
+
 /** 表单状态：none = 概览（默认）；edit = 编辑已有 profile；add = 新增 API 服务商 */
 const formMode = ref<'none' | 'edit' | 'add'>('none');
 /** 正在编辑的 profile 名（仅 edit 模式；提交用原名） */
@@ -1269,6 +1302,27 @@ watch(
       </template>
     </div>
 
+    <!-- 全局默认激活项（2026-12）：保存 profile 不再顺手激活，切换只有这一处
+         显式入口。没有配置过通道的智能体（`api_profile: null`）跟着它走。 -->
+    <div
+      v-if="formMode === 'none' && (api?.profiles?.length ?? 0) > 0"
+      class="api-active-row"
+    >
+      <NeumorphismSelect
+        class="api-active-row__select"
+        id="api-active-profile"
+        :model-value="activeProfile"
+        :options="activeProfileOptions"
+        aria-label="全局默认激活"
+        @update:model-value="setActiveProfile"
+      />
+        :model-value="activeProfile"
+        :options="activeProfileOptions"
+        aria-label="全局默认激活"
+        @update:model-value="setActiveProfile"
+      />
+    </div>
+
     <h3>API Profiles</h3>
     <div v-if="!api?.profiles || api.profiles.length === 0" class="muted">（暂无 profile）</div>
     <div class="profile-grid">
@@ -1513,6 +1567,34 @@ watch(
 .profile-add-row {
   margin-top: 12px;
   display: flex;
+}
+/* 全局默认激活：左侧说明 + 右侧下拉（窄屏折成两行）。 */
+.api-active-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin: 4px 0 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--panel-glass-border);
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--nm-surface-raised) 32%, transparent);
+}
+.api-active-row__text {
+  min-width: 200px;
+}
+.api-active-row__label {
+  font-size: 13px;
+  color: var(--nm-text-primary);
+}
+.api-active-row__hint {
+  margin-top: 2px;
+  font-size: 11px;
+  color: var(--nm-text-secondary);
+}
+.api-active-row__select {
+  min-width: 260px;
 }
 /* Profiles 卡片网格（卡片本体 = ui-frame NeumorphismCard，槽位结构） */
 .profile-grid {
