@@ -64,6 +64,21 @@ function seed() {
   state.skills = [];
   state.tools = [];
   state.modules = [];
+  // 供应商池按来源 Core 分桶（2026-12）：两台的池故意不同，用来钉「选项必须
+  // 取**该智能体所在那台**的池」，而不是管理面（activeRegion=core-a）那台。
+  state.apiPoolByCore = {
+    'core-a': {
+      active_api: 'kimi',
+      profiles: [
+        { name: 'kimi', provider: 'moonshot', model: 'k3' },
+        { name: 'deepseek', provider: 'deepseek', model: 'deepseek-v4-flash' },
+      ],
+    },
+    'core-b': {
+      active_api: 'deepseek',
+      profiles: [{ name: 'deepseek', provider: 'deepseek', model: 'deepseek-flash' }],
+    },
+  } as never;
 }
 
 /**
@@ -303,6 +318,100 @@ describe('SettingsView · 智能体 × 多 Core', () => {
       name: '新人',
     });
   });
+
+/** 「默认 LLM 提供商」那个下拉（按 id 定位：本页有两个 NeumorphismSelect）。 */
+function apiProfileSelect(wrapper: ReturnType<typeof mount>) {
+  const found = wrapper
+    .findAllComponents({ name: 'NeumorphismSelect' })
+    .find((c) => c.props('id') === 'team-api-profile');
+  expect(found, '默认 LLM 提供商下拉不存在').toBeTruthy();
+  return found!;
+}
+
+describe('SettingsView · 智能体：默认 LLM 提供商', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    seed();
+  });
+
+  it('选项取该智能体所在 Core 的池，首项是「跟随全局激活」', async () => {
+    const wrapper = await openTeam('Alix', 'core-a');
+    const options = apiProfileSelect(wrapper).props('options') as Array<{
+      label: string;
+      value: string;
+    }>;
+    // 空串 = 跟随全局（保存成 api_profile: null），后面是该 core 的池
+    expect(options.map((o) => o.value)).toEqual(['', 'kimi', 'deepseek']);
+    expect(options[0]!.label).toContain('跟随全局');
+    expect(options[0]!.label).toContain('kimi'); // 该 core 的激活项
+    // 选项标签带 provider / model，选之前就知道会用到什么
+    expect(options[1]!.label).toBe('kimi · moonshot / k3');
+  });
+
+  it('选项跟着「运行区域」走：切到 core-b 后只剩它那台的 profile', async () => {
+    // 多上游下"选哪台机器"与"用哪个 profile"是联动的：core-b 上不存在 kimi，
+    // 把 core-a 的池铺出来会让用户选到一个在那台机器上不存在的名字。
+    const wrapper = await openTeam('Alix', 'core-a');
+    const regionSelect = wrapper
+      .findAllComponents({ name: 'NeumorphismSelect' })
+      .find((c) => c.props('id') !== 'team-api-profile')!;
+    regionSelect.vm.$emit('update:model-value', 'core-b');
+    await wrapper.vm.$nextTick();
+
+    const options = apiProfileSelect(wrapper).props('options') as Array<{ value: string }>;
+    expect(options.map((o) => o.value)).toEqual(['', 'deepseek']);
+  });
+
+  it('保存把选中的 profile 带进 SaveTeam', async () => {
+    const wrapper = await openTeam('Alix', 'core-a');
+    // 回显：A 上的 Alix 本来就配了 kimi
+    expect(apiProfileSelect(wrapper).props('modelValue')).toBe('kimi');
+
+    await apiProfileSelect(wrapper).vm.$emit('update:model-value', 'deepseek');
+    await wrapper.vm.$nextTick();
+    await buttonByText(wrapper, '保存')!.trigger('click');
+
+    const [cmd, core] = sendCommand.mock.calls[0];
+    expect(core).toBe('core-a');
+    expect((cmd as { SaveTeam: Record<string, unknown> }).SaveTeam).toMatchObject({
+      api_profile: 'deepseek',
+    });
+  });
+
+  it('选「跟随全局激活」→ api_profile 存成 null（不是空串）', async () => {
+    // 空串在 Core 侧会被当成一个叫 "" 的 profile 名，apply_named_profile 找不到
+    // 就报错回落——必须是 null，那才是"跟随"的编码。
+    const wrapper = await openTeam('Alix', 'core-a');
+    await apiProfileSelect(wrapper).vm.$emit('update:model-value', '');
+    await wrapper.vm.$nextTick();
+    await buttonByText(wrapper, '保存')!.trigger('click');
+
+    const [cmd] = sendCommand.mock.calls[0];
+    expect((cmd as { SaveTeam: Record<string, unknown> }).SaveTeam).toMatchObject({
+      api_profile: null,
+    });
+  });
+
+  it('引用悬空（池里没有该名字）时给出回落说明，且不阻止保存', async () => {
+    // Core 的 apply_persona_api 对悬空引用是"报 Error + 回落全局默认"，
+    // 不是拒绝保存。界面要说清后果，而不是把按钮变灰（用户可能先删了
+    // profile 再来改 agent，卡住他就只能改文件）。
+    state.teams = [
+      {
+        id: 'ghosty',
+        name: 'Ghosty',
+        description: '',
+        core: 'core-a',
+        enabled: true,
+        sessions: 0,
+        api_profile: 'ghost',
+      },
+    ] as never;
+    const wrapper = await openTeam('Ghosty', 'core-a');
+    expect(wrapper.find('.team-editor').text()).toContain('供应商池里没有「ghost」');
+    expect(buttonByText(wrapper, '保存')).toBeTruthy();
+  });
+});
 
   it('运行区域下拉的选项 = 配置名 + 区域副注（与设置页/路由键同一口径）', async () => {
     // 2026-10 用户报告：同一台 Core 在设置页写 `core`、会话徽标显示 `core`、

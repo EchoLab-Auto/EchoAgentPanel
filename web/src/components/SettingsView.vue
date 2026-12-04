@@ -43,6 +43,7 @@ import { confirmDialog } from '../confirm';
 import { state } from '../store';
 import { coreDisplay, type ModuleEventEntry } from '../state';
 import { moveAgentToRegion } from '../agent-placement';
+import { poolForCore } from '../session-api';
 import {
   packageLabel,
   MODULE_KIND_LABELS,
@@ -1766,12 +1767,72 @@ const teamSections = [
 // 默认展开前两个分区；能力分区从摘要行按需展开（避免超长滚动）。
 const teamSectionOpen = ref<string[]>(['basic', 'prompt']);
 
-/** 分区摘要：基础（启用态 + 运行区域） */
+/** 分区摘要：基础（启用态 + 运行区域 + 默认 LLM） */
 const teamBasicSummary = computed(() => {
-  const base = teamFormEnabled.value ? '启用' : '停用';
+  const parts = [teamFormEnabled.value ? '启用' : '停用'];
   // 多区域部署下把区域并进摘要：「这个 agent 在哪台机器上」是一等信息，
   // 不该只藏在折叠分区里的选择器里（列表行同样带徽标，见 teamList 渲染）。
-  return multiRegion.value ? `${base} · ${coreDisplay(state, teamFormCore.value).name}` : base;
+  if (multiRegion.value) parts.push(coreDisplay(state, teamFormCore.value).name);
+  // 默认 LLM 同理：「这个 agent 用哪家的模型」与「在哪台机器上」同级重要，
+  // 而它同样只在该分区的折叠体里。跟随全局时不写"跟随全局"（那是默认态，
+  // 每行都挂一句只会淹掉摘要），直接省略。
+  if (teamFormApiProfile.value) parts.push(teamFormApiProfile.value);
+  return parts.join(' · ');
+});
+
+/**
+ * 该智能体所在 Core 的供应商池。
+ *
+ * 为什么不是 `state.api.profiles`：那是**管理面 core**（activeRegion）那一台的
+ * 池。多上游下各台的池不同（实测 core 有 opencode go / deepseek / openai，
+ * docker-bin 只有 deepseek），拿错池会出现"列表里没有我想要的 profile"或
+ * "选了一个在那台机器上不存在的名字"。池按 core 分桶见 `state.apiPoolByCore`。
+ *
+ * 回落 `state.api` 只发生在该 core 的池还没到时（首屏一两帧）——那时给一份
+ * 可用的选项，比给空下拉强。
+ */
+const teamApiPool = computed(() => {
+  const pool = poolForCore(state, teamFormCore.value);
+  if (pool) return { active: pool.active_api, profiles: pool.profiles };
+  return { active: state.api?.active_api ?? '', profiles: state.api?.profiles ?? [] };
+});
+
+/**
+ * 「默认 LLM 提供商」下拉项。
+ *
+ * 首项是**跟随全局**（value 空串 → 保存成 `api_profile: null`）：那是 Core 的
+ * 默认语义，也是绝大多数智能体的现状——不选它就需要给每个 agent 各配一遍，
+ * 而全局切一次全都要跟着改。
+ */
+const teamApiProfileOptions = computed(() => {
+  const active = teamApiPool.value.active;
+  const follow = active ? `跟随全局激活（${active}）` : '跟随全局激活（顶层默认配置）';
+  return [
+    { label: follow, value: '' },
+    ...teamApiPool.value.profiles.map((p) => ({
+      label: `${p.name} · ${[p.provider, p.model].filter(Boolean).join(' / ') || '—'}`,
+      value: p.name,
+    })),
+  ];
+});
+
+/** 选中项的解释：生效值是什么、影响面有多大、为什么可能落空。 */
+const teamApiProfileHint = computed(() => {
+  const name = teamFormApiProfile.value ?? '';
+  if (!name) {
+    const active = teamApiPool.value.active;
+    return active
+      ? `不指定：跟随全局激活项「${active}」，全局切换时这个智能体也跟着换。`
+      : '不指定：跟随全局顶层默认配置（`[agent].provider/model`）。';
+  }
+  const profile = teamApiPool.value.profiles.find((p) => p.name === name);
+  if (!profile) {
+    // Core 侧对悬空引用的处理是"报一条 Error + 回落全局默认"（见
+    // `apply_persona_api`），不是拒绝保存——所以这里只说后果，不拦着点保存。
+    return `这台 Core 的供应商池里没有「${name}」（可能已删除或改名）：保存后 Core 会回落到全局默认，并报一条错误。`;
+  }
+  const model = [profile.provider, profile.model].filter(Boolean).join(' / ') || '—';
+  return `生效：${model}。只影响这个智能体的会话；会话级覆盖（「当前会话」卡片）仍优先于它。`;
 });
 /** 分区摘要：提示词（自定义/继承 + 系统技能数） */
 const teamPromptSummary = computed(() => {
@@ -3467,6 +3528,23 @@ watch(
                   </NeumorphismFormItem>
                   <NeumorphismFormItem label="描述" name="description">
                     <NeumorphismInput v-model="teamFormDescription" placeholder="专注文档写作" />
+                  </NeumorphismFormItem>
+                  <!-- 默认 LLM 提供商（2026-12）：这个智能体的会话默认走哪条通道。
+                       此前 form 里**有字段无控件**——`teamFormApiProfile` 只在
+                       startTeamEdit / startTeamCreate 里被赋值、在 SaveTeam 里被
+                       透传，模板中没有任何输入，于是用户无从设置，新建的 agent
+                       一律 api_profile=null → 落回全局 active_api（当天那条是
+                       配额耗尽的 ChatGPT 通道，一发消息就超时）。 -->
+                  <NeumorphismFormItem label="默认 LLM 提供商" name="api_profile">
+                    <NeumorphismSelect
+                      id="team-api-profile"
+                      :model-value="teamFormApiProfile ?? ''"
+                      :options="teamApiProfileOptions"
+                      :size="36"
+                      aria-label="默认 LLM 提供商"
+                      @update:model-value="teamFormApiProfile = String($event ?? '') || null"
+                    />
+                    <p class="muted caps-hint">{{ teamApiProfileHint }}</p>
                   </NeumorphismFormItem>
                   <NeumorphismFormItem label="上下文容量（tokens）" name="memory_limit_tokens">
                     <NeumorphismInput
