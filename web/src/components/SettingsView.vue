@@ -50,7 +50,9 @@ import {
   isModuleCheckboxVisible,
   isInstanceModuleKind,
   moduleCheckboxState,
+  federationPeerOf,
 } from '../capabilities';
+import { federatedPeerLabel } from '../federation-names';
 import { sendCommand, sendPending } from '../connection';
 import { releasePending, usePending } from '../pending';
 import LoadHint from './LoadHint.vue';
@@ -90,6 +92,8 @@ import PanelUiExtensions from './PanelUiExtensions.vue';
 const UNCATEGORIZED = '未分类';
 const TOOL_BUILTIN = '内置工具';
 const TOOL_OTHER = '扩展工具';
+/** Core 给联邦代理工具打的 `category`（`federation`）的中文名。 */
+const TOOL_FEDERATION = '联邦工具';
 
 // ── 一级菜单：当前分类 ──
 type CategoryKey =
@@ -273,9 +277,18 @@ const toolbarSubtitle = computed(() => {
   }
   if (activeCategory.value === 'tool') {
     const c = toolFilterCounts.value;
-    const packages = new Set(state.tools.map((t) => t.package).filter(Boolean)).size;
+    // 统计与**列表同源**（toolCatalog = 当前选定节点的工具）：用 state.tools
+    // 时选了非 activeRegion 的节点会出现"共 33 项"而列表只有 24 行——模块页
+    // 2026-10 修过同一类问题，这里不重犯。
+    const catalog = toolCatalog.value;
+    const packages = new Set(catalog.map((t) => t.package).filter(Boolean)).size;
+    const peers = new Set(
+      catalog.map((t) => federationPeerOf(t.package)).filter((p): p is string => !!p),
+    ).size;
     const parts = [`共 ${c.all} 项`];
     if (packages) parts.push(`${packages} 个包`);
+    // 联邦来源数只在真有联邦工具时报：单机部署多一行「0 个节点」是噪音。
+    if (peers) parts.push(`${peers} 个联邦节点`);
     if (c.disabled) parts.push(`${c.disabled} 已禁用`);
     return parts.join(' · ');
   }
@@ -647,7 +660,15 @@ async function confirmDiscardSkillEdit(): Promise<boolean> {
 type ToolFilter = 'all' | 'enabled' | 'disabled';
 const toolSearch = ref('');
 const toolFilter = ref<ToolFilter>('all');
-const toolGroupBy = ref<'package' | 'category' | 'flat'>('package');
+/**
+ * 分组维度。
+ *
+ * `node`（2026-12）= 按**来源节点**分组：本机工具一组，每个联邦 peer 一组。
+ * 联邦代理工具在 Core 侧带 `package = echo-agent.federation.<peer>`，按包分组
+ * 时它们会被拆成几个长包名的组、与本机工具混在一屏，看不出"哪些能力来自别的
+ * 机器"；这一维直接把来源摊开。
+ */
+const toolGroupBy = ref<'node' | 'package' | 'category' | 'flat'>('node');
 
 const TOOL_FILTERS: { key: ToolFilter; label: string }[] = [
   { key: 'all', label: '全部' },
@@ -656,10 +677,60 @@ const TOOL_FILTERS: { key: ToolFilter; label: string }[] = [
 ];
 
 const TOOL_GROUP_OPTIONS = [
+  { label: '按节点', value: 'node' },
   { label: '按包', value: 'package' },
   { label: '按分类', value: 'category' },
   { label: '平铺', value: 'flat' },
 ];
+
+/**
+ * 工具页的**管理节点**（Panel 上游名）。
+ *
+ * 与模块页同一套三件套（`moduleCore` / `moduleCoreEffective` / `moduleCatalog`），
+ * 原因也同一个：`state.tools` 是"最后推送的那份"，多上游下切节点必须换源，
+ * 否则用户以为在看 A 机器，实际是 B 机器最后回的那份。
+ */
+const toolCore = ref<string | null>(state.activeRegion);
+watch(
+  () => state.activeRegion,
+  (next) => {
+    toolCore.value = next;
+  },
+);
+/** 可选节点：上游 ∪ 人格归属 core ∪ 已知的 toolsByCore 键。 */
+const toolCoreOptions = computed(() => {
+  const ids = new Set<string>();
+  for (const u of state.upstreams) ids.add(u.name);
+  for (const t of state.teams) if (t.core) ids.add(t.core);
+  for (const k of Object.keys(state.toolsByCore)) if (k) ids.add(k);
+  if (state.activeRegion) ids.add(state.activeRegion);
+  return [...ids].sort((a, b) => a.localeCompare(b, 'en'));
+});
+/** 实际生效的节点（未显式选择时回退 activeRegion → 唯一来源）。 */
+const toolCoreEffective = computed<string | null>(() => {
+  if (toolCore.value) return toolCore.value;
+  if (state.activeRegion) return state.activeRegion;
+  const known = Object.keys(state.toolsByCore);
+  return known.length === 1 ? known[0] : null;
+});
+/**
+ * 当前节点的工具清单。取数顺位与 `moduleCatalog` 完全一致：
+ * 显式选定 → 唯一来源（单上游无信封时键是空串）→ `state.tools` 兼容视图。
+ */
+const toolCatalog = computed<ToolInfo[]>(() => {
+  const known = Object.keys(state.toolsByCore);
+  // 从未归档过（旧 Core 不带 core 标记 / 清单一帧还没到）：只能用兼容视图。
+  // 少了这一条，多上游下刚打开工具页会闪一屏空白，而不是先给人看手里那份。
+  if (known.length === 0) return state.tools;
+  const key = toolCoreEffective.value;
+  if (key == null) {
+    return known.length === 1 ? (state.toolsByCore[known[0]] ?? []) : state.tools;
+  }
+  const exact = state.toolsByCore[key];
+  if (exact) return exact;
+  if (known.length === 1) return state.toolsByCore[known[0]] ?? [];
+  return [];
+});
 
 function toolMatchesFilter(t: ToolInfo, filter: ToolFilter): boolean {
   switch (filter) {
@@ -674,11 +745,11 @@ function toolMatchesFilter(t: ToolInfo, filter: ToolFilter): boolean {
 
 const toolFilterCounts = computed(() => {
   const counts: Record<ToolFilter, number> = {
-    all: state.tools.length,
+    all: toolCatalog.value.length,
     enabled: 0,
     disabled: 0,
   };
-  for (const t of state.tools) {
+  for (const t of toolCatalog.value) {
     if (t.enabled) counts.enabled += 1;
     else counts.disabled += 1;
   }
@@ -687,7 +758,7 @@ const toolFilterCounts = computed(() => {
 
 const filteredTools = computed(() => {
   const needle = toolSearch.value.trim().toLowerCase();
-  return state.tools.filter((t) => {
+  return toolCatalog.value.filter((t) => {
     if (!toolMatchesFilter(t, toolFilter.value)) return false;
     if (!needle) return true;
     return (
@@ -697,7 +768,56 @@ const filteredTools = computed(() => {
   });
 });
 
-/** 工具分组：按包 / 按分类 / 平铺（无包工具归「独立工具」）。 */
+/**
+ * 联邦包的显示名：`echo-agent.federation.<peer>` → `<peer 友好名>（联邦）`。
+ *
+ * 直接 `packageLabel` 会得到「联邦」——因为包 id 不是模块 id，`modules` 里
+ * 查不到就原样回显长串 `echo-agent.federation.node-01m7sp2m`（27 字符占满
+ * 侧栏）。这里先按联邦前缀拆出 peer，再用 Panel 的节点友好名（人工接入点名
+ * 优先，其次 node_name）拼一个人能读的标题。
+ */
+function toolPackageLabel(pkg: string | null | undefined, standalone: string): string {
+  const peer = federationPeerOf(pkg);
+  if (peer) return `节点 ${federatedPeerLabel(peer)}（联邦）`;
+  return skillPackageLabel(pkg, standalone);
+}
+
+/**
+ * 联邦 peer 的链路状态提示（`Online` / `Offline` / 未知）。
+ *
+ * 为什么要在工具列表里标：peer 掉线时 Core **不摘除**它的代理工具（清单是
+ * 注册表快照，不是连通性探针），于是界面上 9 个工具照常列着、点下去必然
+ * 失败。把这句写在组标题旁，用户就能把"工具坏了"和"节点离线"分开。
+ *
+ * 取数顺序与 `federation-names.ts` 一致：先看当前节点的联邦快照，再看
+ * 所有 core 的归档（同一 peer 名可能在别的 core 上也有配置）；
+ * 都不认识 = 未知（不猜"在线"）。
+ */
+function peerLinkHint(peer: string): string | undefined {
+  const status = state.federation ?? state.federations?.[toolCoreEffective.value ?? ''];
+  const exact = status?.peers?.find((p) => p.name === peer);
+  if (exact) {
+    return exact.link === 'Online'
+      ? '联邦链路在线：调用经本机中继到该节点执行'
+      : `联邦链路离线（${exact.last_error || '未连接'}）：工具仍在清单里，但调用会失败`;
+  }
+  for (const fed of Object.values(state.federations ?? {})) {
+    const p = fed?.peers?.find((x) => x.name === peer);
+    if (p) {
+      return p.link === 'Online' ? '联邦链路在线：调用经本机中继到该节点执行' : '联邦链路离线：工具仍在清单里，但调用会失败';
+    }
+  }
+  return undefined;
+}
+
+/**
+ * 工具分组：按节点 / 按包 / 按分类 / 平铺（无包工具归「独立工具」）。
+ *
+ * 「按节点」是本页回答"这些能力从哪来"的维度：本机一组，每个联邦 peer 一组。
+ * 分组键用 `peer:<配置名>`（配置名稳定，友好名只是展示层），并在 `hint` 里
+ * 标出 peer 当前的链路状态——离线节点的工具仍在清单里（Core 不摘除），只是
+ * 调用必然失败，这个区别必须在界面上说清，否则用户会以为工具坏了。
+ */
 const toolWorkbenchGroups = computed(() => {
   const groups = new Map<string, { title: string; hint?: string; items: ToolInfo[] }>();
   const push = (key: string, title: string, hint: string | undefined, t: ToolInfo) => {
@@ -707,20 +827,32 @@ const toolWorkbenchGroups = computed(() => {
   for (const t of filteredTools.value) {
     if (toolGroupBy.value === 'flat') {
       push('__all__', '全部工具', undefined, t);
+    } else if (toolGroupBy.value === 'node') {
+      const peer = federationPeerOf(t.package);
+      if (!peer) {
+        push('__local__', '本机工具', undefined, t);
+      } else {
+        push(`peer:${peer}`, `节点 ${federatedPeerLabel(peer)}`, peerLinkHint(peer), t);
+      }
     } else if (toolGroupBy.value === 'package') {
       const pkg = t.package?.trim();
       const key = pkg ? `pkg:${pkg}` : '__standalone__';
-      push(
-        key,
-        skillPackageLabel(pkg, '独立工具'),
-        pkg && disabledModuleIds.value.has(pkg) ? '所属包已禁用，包内工具当前不可用' : undefined,
-        t,
-      );
+      const peer = federationPeerOf(pkg);
+      // 联邦包的禁用判据不适用：`disabledModuleIds` 记的是**模块**失败，
+      // 而 peer 的可用性由联邦链路决定（见 `peerLinkHint`）。
+      const hint = peer
+        ? peerLinkHint(peer)
+        : pkg && disabledModuleIds.value.has(pkg)
+          ? '所属包已禁用，包内工具当前不可用'
+          : undefined;
+      push(key, toolPackageLabel(pkg, '独立工具'), hint, t);
     } else {
       const cat = t.category?.trim()
         ? t.category === 'builtin'
           ? TOOL_BUILTIN
-          : t.category
+          : t.category === 'federation'
+            ? TOOL_FEDERATION
+            : t.category
         : TOOL_OTHER;
       push(`cat:${cat}`, cat, undefined, t);
     }
@@ -2369,7 +2501,9 @@ function refreshSkills() {
   sendPending('RequestSkillsList', 'settings:skills');
 }
 function refreshTools() {
-  sendPending('RequestToolsList', 'settings:tools');
+  // 显式带节点：多上游下不带 targetCore 会被解析到 activeRegion，而用户可能
+  // 正在工具页的下拉里看另一台机器（选择器与取数必须指向同一处）。
+  sendPending('RequestToolsList', 'settings:tools', toolCoreEffective.value ?? undefined);
 }
 function refreshModules() {
   sendPending('RequestModulesList', 'settings:modules');
@@ -2533,9 +2667,16 @@ watch(
       </div>
 
       <div v-else-if="activeCategory === 'tool'" class="caps-filters">
+        <NeumorphismSelect
+          :model-value="toolCoreEffective ?? ''"
+          :options="toolCoreOptions.map(core => ({ label: coreDisplay(state, core).title, value: core }))"
+          :size="36"
+          aria-label="管理节点"
+          @update:model-value="toolCore = String($event ?? '') || null; sendPending('RequestToolsList', 'settings:tools', toolCoreEffective ?? undefined)"
+        />
         <NeumorphismInput
           v-model="toolSearch"
-          placeholder="搜索名称 / 描述"
+          placeholder="搜索名称 / 描述 / 节点"
           :size="36"
           class="caps-filters__search"
         />

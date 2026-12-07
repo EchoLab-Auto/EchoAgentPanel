@@ -1,8 +1,9 @@
 //! 设置视图 - 工具 / 模块工作台契约（2026-09-23 重排版）。
 //!
 //! 锁定的交互契约：
-//! - 工具：默认按包分组、双行行卡 + hover 快速启停、搜索/状态 chips、
-//!   详情分区（能力说明 / 被谁使用 / 所属包 / 参数表）；
+//! - 工具：默认**按节点**分组（本机 / 各联邦 peer；2026-12）、可切按包 / 按分类 /
+//!   平铺；双行行卡 + hover 快速启停、搜索/状态 chips；多 Core 下按选定节点取
+//!   列表（toolCatalog）；详情分区（能力说明 / 被谁使用 / 所属包 / 参数表）；
 //! - 模块：默认按来源分组（内部 / 外部），可切到门控语义 / kind / 平铺；
 //!   多 Core 下按选定节点取列表（moduleCatalog），包规模徽标、
 //!   受保护模块不给开关、详情四分区（带来什么 / 被谁使用 / 卸载·重启影响 / 技术信息）；
@@ -158,22 +159,112 @@ describe('SettingsView 工具工作台', () => {
     vi.mocked(sendCommand).mockClear();
   });
 
-  it('默认按包分组 + 副标题统计 + 状态 chips', async () => {
+  it('默认按节点分组：无联邦时只有「本机工具」一组 + 副标题统计 + 状态 chips', async () => {
     const wrapper = await openCategory('工具');
     const groups = wrapper.findAll('.caps-list-group__name').map((g) => g.text());
-    // 包显示名 = 模块 manifest 的 name（见 capabilities.ts::packageLabel）。
-    expect(groups).toEqual(['QQ 实例', '内置工具集', '独立工具']);
-    // 独立工具排最后
-    expect(groups[groups.length - 1]).toBe('独立工具');
+    // 2026-12 改：默认维度从「按包」改成「按节点」——这一页要回答"能力从哪来"，
+    // 联邦代理工具与本机工具混在一屏时按包分只能看出包名，看不出跨机来源。
+    expect(groups).toEqual(['本机工具']);
     const subtitle = wrapper.find('.caps-toolbar-title .muted').text();
     expect(subtitle).toContain('共 3 项');
     // 2 个包（内置工具集 + QQ 实例包），独立工具无包归属不计入
     expect(subtitle).toContain('2 个包');
+    // 无联邦工具 → 不出现「N 个联邦节点」（单机部署多这行是噪音）
+    expect(subtitle).not.toContain('联邦节点');
     expect(subtitle).toContain('1 已禁用');
     const chips = wrapper.findAll('.caps-chip').map((c) => c.text());
     expect(chips.length).toBe(3);
     expect(chips[0]).toContain('全部');
     expect(chips[2]).toContain('1');
+  });
+
+  it('切到按包分组：包显示名取模块 manifest 的 name，独立工具排最后', async () => {
+    const wrapper = await openCategory('工具');
+    // 分组维度分段控件：从「按节点」切到「按包」（第二项）。
+    const segmented = wrapper.findAll('.nm-segmented, [aria-label="分组维度"]').at(0);
+    expect(segmented).toBeTruthy();
+    const buttons = segmented!.findAll('button');
+    expect(buttons.map((b) => b.text())).toEqual(['按节点', '按包', '按分类', '平铺']);
+    await buttons[1].trigger('click');
+    const groups = wrapper.findAll('.caps-list-group__name').map((g) => g.text());
+    expect(groups).toEqual(['QQ 实例', '内置工具集', '独立工具']);
+  });
+
+  it('联邦工具按节点分组：本机一组，每个 peer 一组（离线也在，附链路提示）', async () => {
+    state.tools = [
+      {
+        name: 'bash',
+        description: '本机 shell',
+        parameters: null,
+        category: 'builtin',
+        enabled: true,
+        package: 'echo-agent.tools.builtin',
+      },
+      {
+        name: 'gpu-01__bash',
+        description: '远程 shell',
+        parameters: null,
+        category: 'federation',
+        enabled: true,
+        package: 'echo-agent.federation.gpu-01',
+      },
+      {
+        name: 'gpu-01__read_file',
+        description: '远程读文件',
+        parameters: null,
+        category: 'federation',
+        enabled: true,
+        package: 'echo-agent.federation.gpu-01',
+      },
+      {
+        name: 'lab-02__bash',
+        description: '远程 shell 2',
+        parameters: null,
+        category: 'federation',
+        enabled: false,
+        package: 'echo-agent.federation.lab-02',
+      },
+    ] as typeof state.tools;
+    // 链路状态：gpu-01 在线，lab-02 离线。
+    state.federation = {
+      enabled: true,
+      node_id: 'self',
+      listen: '0.0.0.0:3140',
+      panel_ready: true,
+      panel_access: 'readonly',
+      peers: [
+        { name: 'gpu-01', url: 'ws://gpu', token_set: true, allow_tools: [], require_confirm: [], allow_queries: [], allow_subagent: false, link: 'Online', consecutive_failures: 0, active_turns: 0 },
+        { name: 'lab-02', url: 'ws://lab', token_set: true, allow_tools: [], require_confirm: [], allow_queries: [], allow_subagent: false, link: 'Offline', consecutive_failures: 3, last_error: 'connect timeout', active_turns: 0 },
+      ],
+    } as typeof state.federation;
+
+    const wrapper = await openCategory('工具');
+    const titles = wrapper.findAll('.caps-list-group__name').map((g) => g.text());
+    // 本机组在前，联邦按 peer 分；组名用 peer 配置名（友好名在此环境无映射）
+    expect(titles).toEqual(['本机工具', '节点 gpu-01', '节点 lab-02']);
+    // 离线节点的工具照旧列出（Core 不摘除），但组头必须说清"调用会失败"
+    const hints = wrapper.findAll('.caps-list-group__hint').map((h) => h.text());
+    expect(hints.some((h) => h.includes('在线'))).toBe(true);
+    expect(hints.some((h) => h.includes('离线') && h.includes('connect timeout'))).toBe(true);
+    // 副标题报出联邦节点数（去重）
+    const subtitle = wrapper.find('.caps-toolbar-title .muted').text();
+    expect(subtitle).toContain('2 个联邦节点');
+
+    // 切到按包：联邦包名不再原样回显长 id，而是「节点 <peer>（联邦）」
+    const segmented = wrapper.findAll('[aria-label="分组维度"]').at(0)!;
+    await segmented.findAll('button')[1].trigger('click');
+    const pkgGroups = wrapper.findAll('.caps-list-group__name').map((g) => g.text());
+    expect(pkgGroups).toContain('节点 gpu-01（联邦）');
+    expect(pkgGroups).toContain('节点 lab-02（联邦）');
+    expect(pkgGroups.some((g) => g.includes('echo-agent.federation.'))).toBe(false);
+
+    // 切到按分类：federation 收成中文「联邦工具」
+    await segmented.findAll('button')[2].trigger('click');
+    const catGroups = wrapper.findAll('.caps-list-group__name').map((g) => g.text());
+    expect(catGroups).toContain('联邦工具');
+    expect(catGroups).not.toContain('federation');
+
+    state.federation = null;
   });
 
   it('搜索 + 状态筛选 + 行内快速启停（ToggleTool，不改变选中）', async () => {

@@ -18,6 +18,9 @@ import {
   isModuleCheckboxVisible,
   teamModuleEnabled,
   teamToolAvailable,
+  federationPeerOf,
+  isFederatedToolPkg,
+  FEDERATION_PACKAGE_PREFIX,
 } from '../capabilities';
 import type { TeamInfo } from '../protocol';
 import type { AppState } from '../state';
@@ -275,5 +278,43 @@ describe('模块是否真的挂载（moduleMounted）', () => {
     expect(teamToolAvailable(team, 'some-external-tool')).toBe(true);
     // 但部署里没有提供它的模块 → 入口不该出现（提供方扩展的判据是两者的合取）。
     expect(moduleMounted(withModules([]), 'echo-agent.sample')).toBe(false);
+  });
+});
+
+describe('联邦代理工具的来源分类（federationPeerOf）', () => {
+  // 2026-12：工具页要回答"这些能力从哪来"。Core 给每个 peer 的代理工具打
+  // 包标签 `echo-agent.federation.<peer 配置名>`（见 `federation_rt::peer_package`），
+  // Panel 只镜像这个字符串判据——这里锁住镜像的三个边界。
+
+  it('peer 包 → 取出配置名', () => {
+    expect(federationPeerOf('echo-agent.federation.node-01m7sp2m')).toBe('node-01m7sp2m');
+    expect(federationPeerOf('echo-agent.federation.ai_station_test')).toBe('ai_station_test');
+  });
+
+  it('本机包不是联邦来源', () => {
+    for (const pkg of [
+      'echo-agent.tools.builtin',
+      'echo-agent.shell',
+      'echo-agent.workspace',
+      'echo-agent.federation', // 联邦模块本身：不带 peer 后缀
+      null,
+      undefined,
+      '',
+    ]) {
+      expect(federationPeerOf(pkg)).toBeNull();
+      expect(isFederatedToolPkg(pkg)).toBe(false);
+    }
+  });
+
+  it('前缀之后的空白不算 peer（不猜一个不存在的节点）', () => {
+    expect(federationPeerOf(FEDERATION_PACKAGE_PREFIX)).toBeNull();
+    expect(federationPeerOf(`${FEDERATION_PACKAGE_PREFIX}   `)).toBeNull();
+  });
+
+  it('只看包名，不看工具名里的 `__` 约定', () => {
+    // 工具名 `<peer>__<tool>` 是 Core 的命名约定，不是归属判据：改名不该
+    // 让分类失效。反过来，本机工具名里带 `__` 也不该被当成联邦工具。
+    expect(federationPeerOf('echo-agent.tools.builtin')).toBeNull();
+    expect(federationPeerOf('echo-agent.federation.gpu-box')).toBe('gpu-box');
   });
 });

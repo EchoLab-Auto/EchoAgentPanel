@@ -1315,8 +1315,21 @@ export interface AppState {
   apiChannels: { categories: ApiChannelCategory[]; channels: ApiChannelInfo[] } | null;
   /** 已发现并注册的技能列表 */
   skills: SkillInfo[];
-  /** 已注册的工具定义列表 */
+  /**
+   * 已注册的工具定义列表（**当前 activeRegion 的兼容视图**）。
+   *
+   * ⚠️ 多上游下不要直接当列表用：它只在"本核是管理目标"时被更新，选了另一个
+   * core 会串显最后推送的那份。按来源归档见 [`toolsByCore`]——与 `modules`
+   * / `modulesByCore` 同一套约定（2026-12 补齐：此前工具页是唯一的例外，
+   * 表现是"切到别的节点看到的还是本机工具"）。
+   */
   tools: ToolInfo[];
+  /**
+   * 工具清单按**来源 Core**（Panel 上游名）归档。
+   *
+   * 键用上游名，单上游无信封时是空串（与 `modulesByCore` 同义）。
+   */
+  toolsByCore: Record<string, ToolInfo[]>;
   /** 已挂载模块列表（当前 activeRegion 的兼容视图）。 */
   modules: ModuleInfo[];
   /** 各 Core 节点的模块列表。 */
@@ -1461,6 +1474,7 @@ export function initialState(): AppState {
     apiChannels: null,
     skills: [],
     tools: [],
+    toolsByCore: {},
     modules: [],
     modulesByCore: {},
     moduleEvents: [],
@@ -2299,9 +2313,13 @@ export function reduce(state: AppState, event: BackendEvent, entry?: string): Ap
       return state;
     }
     case 'ToolsList': {
-      if (!managementCoreCurrent(state, payloadCore(event))) return state;
       const e = (event as { ToolsList: { tools: ToolInfo[] } }).ToolsList;
-      state.tools = e.tools;
+      const core = payloadCore(event) ?? '';
+      // 按来源归档：多上游下面板要能"选哪台看哪台"（工具页的管理节点选择器）。
+      // 只留兼容视图（`state.tools`）时那份会被最后到达的响应覆盖，切节点看到
+      // 的仍是同一份——模块页 2026-10 修过同一个坑（见 `modulesByCore`）。
+      state.toolsByCore[core] = e.tools;
+      if (managementCoreCurrent(state, payloadCore(event))) state.tools = e.tools;
       return state;
     }
     case 'ModulesList': {

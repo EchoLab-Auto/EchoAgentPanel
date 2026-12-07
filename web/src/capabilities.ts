@@ -306,3 +306,33 @@ export function moduleMounted(state: AppState, moduleId: string): boolean {
 export function currentTeam(state: AppState): TeamInfo | null | undefined {
   return activeTeam(state);
 }
+
+/**
+ * 联邦代理工具的包名前缀（Core 侧 `federation_rt::peer_package` 的镜像）。
+ *
+ * Core 给每个 peer 的代理工具打一个包标签 `echo-agent.federation.<peer 配置名>`，
+ * 于是它们能和本机工具**同处一个清单**（面板一张表看全）又**各自可整包启停**。
+ * Panel 只镜像这个字符串判据，不参与决定谁能被代理。
+ */
+export const FEDERATION_PACKAGE_PREFIX = 'echo-agent.federation.';
+
+/**
+ * 从工具包名里取出「这个工具来自哪个联邦 peer」；本机工具返回 `null`。
+ *
+ * 为什么按**包名**判而不是按工具名：工具名里的 `__` 前缀是 Core 的命名约定
+ * （`<peer>__<tool>`），而包名是 Core 明确声明给人读/门控用的归属键；工具
+ * 改名不该让分类失效。
+ *
+ * 边界：`echo-agent.federation` 本身（模块 id，不带 peer 后缀）不算 peer 包——
+ * 那是框架的联邦模块，不是某个节点的代理工具。
+ */
+export function federationPeerOf(pkg: string | null | undefined): string | null {
+  if (!pkg || !pkg.startsWith(FEDERATION_PACKAGE_PREFIX)) return null;
+  const peer = pkg.slice(FEDERATION_PACKAGE_PREFIX.length).trim();
+  return peer ? peer : null;
+}
+
+/** 该工具是否来自联邦节点（跨机代理工具）。 */
+export function isFederatedToolPkg(pkg: string | null | undefined): boolean {
+  return federationPeerOf(pkg) != null;
+}
