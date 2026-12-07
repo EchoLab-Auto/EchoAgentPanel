@@ -21,6 +21,10 @@ import {
   federationPeerOf,
   isFederatedToolPkg,
   FEDERATION_PACKAGE_PREFIX,
+  toolAliasPrefix,
+  toolDescriptionText,
+  toolDisplayName,
+  toolGroupLabel,
 } from '../capabilities';
 import type { TeamInfo } from '../protocol';
 import type { AppState } from '../state';
@@ -316,5 +320,46 @@ describe('联邦代理工具的来源分类（federationPeerOf）', () => {
     // 让分类失效。反过来，本机工具名里带 `__` 也不该被当成联邦工具。
     expect(federationPeerOf('echo-agent.tools.builtin')).toBeNull();
     expect(federationPeerOf('echo-agent.federation.gpu-box')).toBe('gpu-box');
+  });
+});
+
+describe('联邦工具的清单展示（把"来源"从名字/描述里搬进分组与徽标）', () => {
+  const PKG = `${FEDERATION_PACKAGE_PREFIX}node-01m7sp2m`;
+
+  it('短名剥掉别名前缀，本机工具原样保留', () => {
+    // 契约：`<alias>__<tool>`（Core `remote_tool_name`），别名对整组工具相同，
+    // 排成一列时完全重复，真正区分彼此的那段被挤到末尾。
+    expect(toolDisplayName('node-01m7sp2m__bash', PKG)).toBe('bash');
+    expect(toolDisplayName('ai_station__search_code', PKG)).toBe('search_code');
+    // 本机工具名里的 `__` 不属于这个约定：不能被误剥。
+    expect(toolDisplayName('mcp__foo', 'echo-agent.tools.builtin')).toBe('mcp__foo');
+    expect(toolDisplayName('bash', null)).toBe('bash');
+    // 形态不符（没有前缀 / 前缀在开头 / 以分隔符结尾）→ 原样返回，不猜。
+    expect(toolDisplayName('__tool', PKG)).toBe('__tool');
+    expect(toolDisplayName('peer__', PKG)).toBe('peer__');
+    expect(toolDisplayName('plain', PKG)).toBe('plain');
+  });
+
+  it('别名前缀单独取出（短名相同时仍能对上真实调用名）', () => {
+    expect(toolAliasPrefix('node-01m7sp2m__bash', PKG)).toBe('node-01m7sp2m');
+    expect(toolAliasPrefix('bash', PKG)).toBeNull();
+    expect(toolAliasPrefix('node-01m7sp2m__bash', 'echo-agent.tools.builtin')).toBeNull();
+  });
+
+  it('描述剥掉 Core 的 `【远程·…】` 前缀，正文原样（含后续方括号）', () => {
+    expect(toolDescriptionText('【远程·node-01m7sp2m】Run a shell command')).toBe(
+      'Run a shell command',
+    );
+    // 只剥开头那一个，正文里的方括号不能动。
+    expect(toolDescriptionText('【远程·x】见 [docs] 说明')).toBe('见 [docs] 说明');
+    // 本机工具描述（没有该前缀）逐字不变。
+    expect(toolDescriptionText('本地工具说明')).toBe('本地工具说明');
+  });
+
+  it('组标题：联邦包用节点友好名，其余走包名映射', () => {
+    // 27 字符的 `echo-agent.federation.node-01m7sp2m` 不该出现在标题里。
+    expect(toolGroupLabel(PKG, [])).toBe('节点 node-01m7sp2m（联邦）');
+    expect(toolGroupLabel('echo-agent.tools.builtin', [{ id: 'echo-agent.tools.builtin', name: '内置工具集' }])).toBe('内置工具集');
+    expect(toolGroupLabel(null, [], '独立工具')).toBe('独立工具');
   });
 });

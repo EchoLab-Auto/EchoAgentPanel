@@ -51,6 +51,7 @@ import {
   isInstanceModuleKind,
   moduleCheckboxState,
   federationPeerOf,
+  toolGroupLabel,
 } from '../capabilities';
 import { federatedPeerLabel } from '../federation-names';
 import { sendCommand, sendPending } from '../connection';
@@ -769,17 +770,14 @@ const filteredTools = computed(() => {
 });
 
 /**
- * 联邦包的显示名：`echo-agent.federation.<peer>` → `<peer 友好名>（联邦）`。
+ * 工具包显示名（联邦包 → `节点 <友好名>（联邦）`，其余 → 包的中文名）。
  *
- * 直接 `packageLabel` 会得到「联邦」——因为包 id 不是模块 id，`modules` 里
- * 查不到就原样回显长串 `echo-agent.federation.node-01m7sp2m`（27 字符占满
- * 侧栏）。这里先按联邦前缀拆出 peer，再用 Panel 的节点友好名（人工接入点名
- * 优先，其次 node_name）拼一个人能读的标题。
+ * 判据与措辞的单一来源是 `capabilities.ts::toolGroupLabel`——智能体配置弹层
+ * 的工具清单用同一个函数，两处不再各写一份联邦前缀判断（此前这里单独实现
+ * 过一次，改一处忘另一处就会出现"设置页好看、弹层还是长包名"）。
  */
 function toolPackageLabel(pkg: string | null | undefined, standalone: string): string {
-  const peer = federationPeerOf(pkg);
-  if (peer) return `节点 ${federatedPeerLabel(peer)}（联邦）`;
-  return skillPackageLabel(pkg, standalone);
+  return toolGroupLabel(pkg, state.modules, standalone);
 }
 
 /**

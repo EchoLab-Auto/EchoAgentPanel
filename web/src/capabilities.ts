@@ -10,6 +10,7 @@
 
 import type { TeamInfo } from './protocol';
 import { activeTeam, type AppState } from './state';
+import { federatedPeerLabel } from './federation-names';
 
 /**
  * 包维度门控模块 id（单一来源）——「启用模块」勾选区中除 kind 类
@@ -335,4 +336,68 @@ export function federationPeerOf(pkg: string | null | undefined): string | null 
 /** 该工具是否来自联邦节点（跨机代理工具）。 */
 export function isFederatedToolPkg(pkg: string | null | undefined): boolean {
   return federationPeerOf(pkg) != null;
+}
+
+/**
+ * 联邦代理工具名的分隔符（Core `remote_tool_name`：`<alias>__<tool>`）。
+ *
+ * `alias` 是 peer 的调用别名（人工配置名，或对端宣告的 node_name），工具名
+ * 因此带上了一个**对整组工具都相同**的前缀。9 个工具排下来，前缀重复 9 遍，
+ * 真正区分彼此的那段被挤到末尾。
+ */
+const FEDERATION_TOOL_SEP = '__';
+
+/**
+ * 工具在清单里显示的**短名**：联邦工具剥掉别名前缀，本机工具原样返回。
+ *
+ * 判据用**包名**而不是工具名里的 `__`：包名是 Core 声明给人读/门控的归属键，
+ * 而本机工具名里的 `__` 与这个约定无关（不能被误剥）；反过来，改名也不该
+ * 让"这是远程工具"这件事失效。
+ *
+ * 前缀本身不丢弃——UI 把它降级成行内小徽标（见 [`toolAliasPrefix`]），
+ * 因为别名可能有两个（`<node_name>__bash` 与 `<配置名>__bash` 同时存在），
+ * 短名相同时用户仍需要一个能对上的真实调用名。
+ */
+export function toolDisplayName(name: string, pkg: string | null | undefined): string {
+  if (!isFederatedToolPkg(pkg)) return name;
+  const cut = name.indexOf(FEDERATION_TOOL_SEP);
+  // 没有前缀、前缀在开头（`__tool`）、或以分隔符结尾 → 不是这个约定，原样返回。
+  if (cut <= 0 || cut + FEDERATION_TOOL_SEP.length >= name.length) return name;
+  return name.slice(cut + FEDERATION_TOOL_SEP.length);
+}
+
+/** 联邦工具名的别名前缀（`node-01m7sp2m__bash` → `node-01m7sp2m`）；本机工具 `null`。 */
+export function toolAliasPrefix(name: string, pkg: string | null | undefined): string | null {
+  if (!isFederatedToolPkg(pkg)) return null;
+  const cut = name.indexOf(FEDERATION_TOOL_SEP);
+  if (cut <= 0 || cut + FEDERATION_TOOL_SEP.length >= name.length) return null;
+  return name.slice(0, cut);
+}
+
+/**
+ * 工具描述的**正文**：剥掉 Core 加的 `【远程·<alias>】` 前缀。
+ *
+ * Core 用这个前缀让模型知道"这个工具在别的机器上执行"（协议语义，不能删），
+ * 但在清单里它是重复噪音：来源已经由分组标题与行内徽标说清，而介绍列是
+ * 唯一的信息位，空格留给真正的说明。
+ */
+export function toolDescriptionText(description: string): string {
+  return description.replace(/^【远程·[^】]*】\s*/, '');
+}
+
+/**
+ * 工具分组的显示名：联邦包 → `节点 <友好名>（联邦）`；其余退回 [`packageLabel`]。
+ *
+ * 直接 `packageLabel` 会原样回显 `echo-agent.federation.node-01m7sp2m`（27 字符
+ * 占满一行）——包 id 不是模块 id，`modules` 里查不到就没有人读名。先按联邦
+ * 前缀拆出 peer，再用节点友好名（人工接入点名优先，其次 node_name）拼标题。
+ */
+export function toolGroupLabel(
+  pkg: string | null | undefined,
+  modules: readonly { id: string; name: string }[],
+  standalone = '独立工具',
+): string {
+  const peer = federationPeerOf(pkg);
+  if (peer) return `节点 ${federatedPeerLabel(peer)}（联邦）`;
+  return packageLabel(pkg, modules, standalone);
 }

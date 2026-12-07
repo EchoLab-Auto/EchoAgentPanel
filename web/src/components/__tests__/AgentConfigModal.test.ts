@@ -238,3 +238,103 @@ describe('AgentConfigModal 内层元素 = ui-frame 组件', () => {
     expect(rawTables.map((t) => (t as HTMLElement).className)).toEqual([]);
   });
 });
+
+// ── 联邦工具的清单展示（2026-12）────────────────────────────────────────────
+// 背景（用户实测截图）：一个联邦 peer 的 9 个代理工具在弹层里长这样——
+//   组头 `echo-agent.federation.node-01m7sp2m (9)`
+//   每行 `node-01m7sp2m__bash` + 每行一个重复的 `【远程·node-01m7sp2m】…`
+// 三处重复同一个来源，而真正区分彼此的工具名与被单行截断的介绍挤在最后。
+// 契约：来源收进组标题 + 行内小徽标，名称与介绍位留给内容。
+describe('AgentConfigModal 工具清单：联邦来源的展示', () => {
+  const FED_PKG = 'echo-agent.federation.node-01m7sp2m';
+
+  beforeEach(() => {
+    seed();
+    state.tools = [
+      {
+        name: 'bash',
+        description: 'Run a shell command',
+        parameters: null,
+        category: 'builtin',
+        enabled: true,
+        package: 'echo-agent.tools.builtin',
+      },
+      {
+        name: 'node-01m7sp2m__read_file',
+        description: '【远程·node-01m7sp2m】Read the contents of a file',
+        parameters: null,
+        category: 'federation',
+        enabled: true,
+        package: FED_PKG,
+      },
+      {
+        name: 'node-01m7sp2m__write_file',
+        description: '【远程·node-01m7sp2m】Create a new file or overwrite an existing file',
+        parameters: null,
+        category: 'federation',
+        enabled: true,
+        package: FED_PKG,
+      },
+    ] as typeof state.tools;
+  });
+
+  it('组标题是节点友好名，不回显 27 字符的包名', () => {
+    const wrapper = mountModal();
+    const text = wrapper.text();
+    expect(text).toContain('节点 node-01m7sp2m（联邦）（2）');
+    expect(text).not.toContain('echo-agent.federation.node-01m7sp2m');
+  });
+
+  it('行名只留工具名，来源降级成行内徽标', () => {
+    const wrapper = mountModal();
+    const names = wrapper.findAll('.agent-config__cell-name-text').map((n) => n.text());
+    expect(names).toContain('read_file');
+    expect(names).toContain('write_file');
+    // 长名不再占满名称列（真正区分彼此的那段被挤到最后）
+    expect(names.some((n) => n.includes('__'))).toBe(false);
+    const badges = wrapper.findAll('.agent-config__cell-prefix').map((b) => b.text());
+    expect(badges).toEqual(['node-01m7sp2m', 'node-01m7sp2m']);
+    // 徽标上仍能对出真实调用名
+    expect(wrapper.find('.agent-config__cell-prefix').attributes('title')).toContain(
+      'node-01m7sp2m__read_file',
+    );
+  });
+
+  it('介绍列剥掉重复的 `【远程·…】` 前缀，全文留在 title', () => {
+    const wrapper = mountModal();
+    const descs = wrapper.findAll('.agent-config__cell-desc');
+    expect(descs.map((d) => d.text())).not.toContain('【远程·');
+    const remote = descs.find((d) => d.text().startsWith('Read the contents'));
+    expect(remote).toBeTruthy();
+    expect(remote!.attributes('title')).toContain('【远程·node-01m7sp2m】');
+  });
+
+  it('搜索按短名 / 来源节点 / 描述过滤（不改变勾选白名单语义）', async () => {
+    const wrapper = mountModal();
+    const search = wrapper.find('.agent-config__filter input');
+    expect(search.exists()).toBe(true);
+    await search.setValue('write');
+    const afterName = wrapper.findAll('.agent-config__cell-name-text').map((n) => n.text());
+    expect(afterName).toContain('write_file');
+    expect(afterName).not.toContain('read_file');
+
+    // 来源前缀也能查：`node-01m7sp2m` 命中该 peer 的整组工具，本机 bash 被滤掉
+    await search.setValue(FED_PKG.split('.').pop()!);
+    const fedNames = wrapper.findAll('.agent-config__cell-name-text').map((n) => n.text());
+    expect(fedNames).toContain('read_file');
+    expect(fedNames).toContain('write_file');
+    expect(fedNames).not.toContain('bash');
+    expect(wrapper.findAll('.agent-config__cell-prefix').length).toBe(2);
+
+    // 描述全文（含被剥掉的前缀）同样可查
+    await search.setValue('overwrite');
+    const byDesc = wrapper.findAll('.agent-config__cell-name-text').map((n) => n.text());
+    expect(byDesc).toContain('write_file');
+    expect(byDesc).not.toContain('read_file');
+
+    // 无匹配时给明确空态，而不是一片空白
+    await search.setValue('zzz-nothing');
+    expect(wrapper.find('.agent-config__filter').exists()).toBe(true);
+    expect(wrapper.text()).toContain('无匹配工具');
+  });
+});

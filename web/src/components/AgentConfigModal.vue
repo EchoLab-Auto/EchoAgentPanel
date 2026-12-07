@@ -24,6 +24,10 @@ import {
   packageLabel,
   isModuleCheckboxVisible,
   moduleCheckboxState,
+  toolAliasPrefix,
+  toolDescriptionText,
+  toolDisplayName,
+  toolGroupLabel,
 } from '../capabilities';
 import { sendCommand, sendPending } from '../connection';
 import { releasePending, usePending } from '../pending';
@@ -102,37 +106,66 @@ watch(
     enabledSkills.value = t.enabled_skills ?? [];
     apiProfile.value = t.api_profile ?? '';
   },
+  // 打开即填：弹层按 `v-if` 重新挂载，首帧的 team 不会触发 watch 的"变化"。
   { immediate: true },
 );
 
 // ── 包（pkg）名称映射：同 pkg 的工具/技能视作一个整体分组
-//（单一来源在 capabilities.ts::packageLabel，包名来自模块自己的 manifest）──
+//（单一来源在 capabilities.ts::packageLabel / toolGroupLabel，包名来自模块
+// 自己的 manifest；联邦包再按 peer 换成节点友好名）──
 
 interface GroupedItem {
   key: string;
   name: string;
   description: string;
+  /** 完整描述：列表里按两行截断，悬浮（title）看全文。 */
+  fullDescription?: string;
+  /** 联邦工具的别名前缀（`node-01m7sp2m`）；本机项 / 技能 / 模块无此项。 */
+  prefix?: string;
   /** 所属分组（pkg 名或类别/空 = 未分组） */
   group?: string;
   /** 只读项：显示成"已勾选且不可改"（进程级能力，如管理面/交互面）。 */
   readonly?: boolean;
 }
 
-/** 工具：按 package 分组（无 package 按 category） */
+/** 工具：按来源分组（联邦包 → 节点组，其余按 package / category）。
+ *
+ * 联邦代理工具（包 `echo-agent.federation.<peer>`）在清单里原本是 9 行
+ * `node-01m7sp2m__bash` 式的长名 + 27 字符长组名 + 每行一个重复的
+ * `【远程·node-01m7sp2m】` 描述前缀：三处重复同一件事，而真正区分彼此的
+ * 工具名和被截断的说明挤在最后。这里把"来源"收进组标题与行内徽标，名称与
+ * 介绍位留给内容（判据在 capabilities.ts，纯展示，不影响勾选键）。 */
 const toolItems = computed<GroupedItem[]>(() =>
-  state.tools.map((t) => ({
-    key: t.name,
-    name: t.name,
-    description: t.description || '（无描述）',
-    group: t.package ? packageLabel(t.package, state.modules) : t.category || undefined,
-  })),
+  state.tools.map((t) => {
+    const description = t.description || '（无描述）';
+    return {
+      key: t.name,
+      name: toolDisplayName(t.name, t.package),
+      description: toolDescriptionText(description),
+      fullDescription: description,
+      prefix: toolAliasPrefix(t.name, t.package) ?? undefined,
+      group: toolGroupLabel(t.package, state.modules, '独立工具'),
+    };
+  }),
 );
+/** 工具搜索：名字 / 别名前缀 / 描述全文都能命中（联邦工具按短名也查得到）。 */
+const toolSearch = ref('');
+const filteredToolItems = computed<GroupedItem[]>(() => {
+  const needle = toolSearch.value.trim().toLowerCase();
+  if (!needle) return toolItems.value;
+  return toolItems.value.filter((i) =>
+    [i.name, i.key, i.prefix ?? '', i.fullDescription ?? ''].some((v) =>
+      v.toLowerCase().includes(needle),
+    ),
+  );
+});
 /** 技能：按 package 分组（无 package 按 category） */
 const skillItems = computed<GroupedItem[]>(() =>
   state.skills.map((sk) => ({
     key: sk.name,
     name: sk.name,
     description: sk.description || '（无描述）',
+    fullDescription: sk.description || '（无描述）',
     group: sk.package ? packageLabel(sk.package, state.modules) : sk.category || undefined,
   })),
 );
@@ -183,7 +216,7 @@ function groupBy(items: GroupedItem[]): GroupedTable[] {
     }))
     .sort((a, b) => a.group.localeCompare(b.group, 'en'));
 }
-const toolGroups = computed(() => groupBy(toolItems.value));
+const toolGroups = computed(() => groupBy(filteredToolItems.value));
 const skillGroups = computed(() => groupBy(skillItems.value));
 const moduleGroups = computed(() => groupBy(moduleItems.value));
 
@@ -399,10 +432,22 @@ function save() {
                 class="agent-config__table"
               >
                 <template #cell-name="{ row }">
-                  <span class="agent-config__cell-name">{{ row.name }}</span>
+                  <span class="agent-config__cell-name">
+                    <span class="agent-config__cell-name-text">{{ row.name }}</span>
+                    <span
+                      v-if="row.prefix"
+                      class="agent-config__cell-prefix"
+                      :title="`远程调用名前缀：${row.prefix}__${row.name}`"
+                      >{{ row.prefix }}</span
+                    >
+                  </span>
                 </template>
                 <template #cell-description="{ row }">
-                  <span class="agent-config__cell-desc">{{ row.description }}</span>
+                  <span
+                    class="agent-config__cell-desc"
+                    :title="String(row.fullDescription || row.description)"
+                    >{{ row.description }}</span
+                  >
                 </template>
                 <template #cell-check="{ row }">
                   <NeumorphismCheckbox
@@ -417,12 +462,34 @@ function save() {
           </template>
 
           <template #header-tools>
-            <span class="agent-config__sec-title">启用工具（按 pkg 分组）</span>
-            <span class="agent-config__sec-summary">{{ toolLoading ? '…' : `${toolItems.length} 项` }}</span>
+            <span class="agent-config__sec-title">启用工具（按来源分组）</span>
+            <span class="agent-config__sec-summary">{{
+              toolLoading
+                ? '…'
+                : filteredToolItems.length === toolItems.length
+                  ? `${toolItems.length} 项`
+                  : `${filteredToolItems.length} / ${toolItems.length} 项`
+            }}</span>
           </template>
           <template #tools>
             <LoadHint :phase="toolPhase" label="工具清单" @retry="requestTools" />
-            <div v-if="!toolGroups.length && toolPhase === 'idle'" class="muted">（无）</div>
+            <div class="agent-config__filter">
+              <NeumorphismInput
+                v-model="toolSearch"
+                :size="32"
+                placeholder="搜索工具名 / 来源节点 / 描述"
+              />
+              <NeumorphismButton
+                v-if="toolSearch.trim()"
+                :size="32"
+                variant="glass"
+                @click="toolSearch = ''"
+                >清除</NeumorphismButton
+              >
+            </div>
+            <div v-if="!toolGroups.length && toolPhase === 'idle'" class="muted">
+              {{ toolSearch.trim() ? '无匹配工具' : '（无）' }}
+            </div>
             <div v-for="g in toolGroups" :key="g.group" class="agent-config__pkg">
               <div class="agent-config__pkg-head">
                 <NeumorphismCheckbox
@@ -441,10 +508,22 @@ function save() {
                 class="agent-config__table"
               >
                 <template #cell-name="{ row }">
-                  <span class="agent-config__cell-name">{{ row.name }}</span>
+                  <span class="agent-config__cell-name">
+                    <span class="agent-config__cell-name-text">{{ row.name }}</span>
+                    <span
+                      v-if="row.prefix"
+                      class="agent-config__cell-prefix"
+                      :title="`远程调用名前缀：${row.prefix}__${row.name}`"
+                      >{{ row.prefix }}</span
+                    >
+                  </span>
                 </template>
                 <template #cell-description="{ row }">
-                  <span class="agent-config__cell-desc">{{ row.description }}</span>
+                  <span
+                    class="agent-config__cell-desc"
+                    :title="String(row.fullDescription || row.description)"
+                    >{{ row.description }}</span
+                  >
                 </template>
                 <template #cell-check="{ row }">
                   <NeumorphismCheckbox
@@ -482,10 +561,22 @@ function save() {
                 class="agent-config__table"
               >
                 <template #cell-name="{ row }">
-                  <span class="agent-config__cell-name">{{ row.name }}</span>
+                  <span class="agent-config__cell-name">
+                    <span class="agent-config__cell-name-text">{{ row.name }}</span>
+                    <span
+                      v-if="row.prefix"
+                      class="agent-config__cell-prefix"
+                      :title="`远程调用名前缀：${row.prefix}__${row.name}`"
+                      >{{ row.prefix }}</span
+                    >
+                  </span>
                 </template>
                 <template #cell-description="{ row }">
-                  <span class="agent-config__cell-desc">{{ row.description }}</span>
+                  <span
+                    class="agent-config__cell-desc"
+                    :title="String(row.fullDescription || row.description)"
+                    >{{ row.description }}</span
+                  >
                 </template>
                 <template #cell-check="{ row }">
                   <NeumorphismCheckbox
@@ -575,14 +666,62 @@ function save() {
 .agent-config__table :deep(.nm-table__head) {
   background: color-mix(in srgb, var(--nm-text-primary) 4%, transparent);
 }
-.agent-config__cell-name { font-weight: 600; white-space: nowrap; }
+/* 固定表格布局：名称 180px / 启用 64px 之外，剩下的全给介绍列。
+   `table-layout: auto`（库默认）按内容算宽，一条长描述会把表格撑出横向滚动
+   条、并把名称列压到不可读；fixed 让介绍列吃剩余宽度、按两行折行。 */
+.agent-config__table :deep(.nm-table__inner) {
+  table-layout: fixed;
+}
+/* 名称列：短名 + 来源徽标。
+   原来是 `white-space: nowrap`——`node-01m7sp2m__bash` 这种长名装不进 180px，
+   于是整列撑宽、把介绍列挤成一条被截断的省略号。现在允许换行/断词，徽标可以
+   落到第二行，窄屏也不会把表格顶出可视区。 */
+.agent-config__cell-name {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px;
+  font-weight: 600;
+  word-break: break-word;
+}
+.agent-config__cell-name-text {
+  white-space: nowrap;
+}
+/* 联邦工具的别名前缀：从名字里剥出来后降级成次要小徽标——
+   来源已经由分组标题说清，这里只是让用户仍能对上真实调用名。 */
+.agent-config__cell-prefix {
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-family: var(--nm-font-mono, monospace);
+  font-size: 10.5px;
+  font-weight: 500;
+  color: var(--nm-text-secondary);
+  background: color-mix(in srgb, var(--nm-text-primary) 8%, transparent);
+  white-space: nowrap;
+}
+/* 介绍列：最多两行，超出省略；完整文本在 `title`（悬停可读）。
+   原来单行 nowrap 时，描述一长就只剩半句——而这一列是清单里唯一的信息位。 */
 .agent-config__cell-desc {
-  display: block;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
   color: var(--nm-text-secondary);
   line-height: 1.5;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  white-space: normal;
+  word-break: break-word;
+}
+/* 工具搜索条：清单 30+ 项时按名/来源/描述过滤 */
+.agent-config__filter {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.agent-config__filter :deep(.nm-input),
+.agent-config__filter :deep(.nm-input__wrapper) {
+  flex: 1;
+  min-width: 0;
 }
 .agent-config__foot {
   display: flex;
