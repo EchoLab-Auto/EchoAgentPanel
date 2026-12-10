@@ -181,7 +181,7 @@ describe('SettingsView 工具工作台', () => {
   it('切到按包分组：包显示名取模块 manifest 的 name，独立工具排最后', async () => {
     const wrapper = await openCategory('工具');
     // 分组维度分段控件：从「按节点」切到「按包」（第二项）。
-    const segmented = wrapper.findAll('.nm-segmented, [aria-label="分组维度"]').at(0);
+    const segmented = wrapper.findAll('.nm-segmented, [aria-label="分组维度"]')[0];
     expect(segmented).toBeTruthy();
     const buttons = segmented!.findAll('button');
     expect(buttons.map((b) => b.text())).toEqual(['按节点', '按包', '按分类', '平铺']);
@@ -251,7 +251,7 @@ describe('SettingsView 工具工作台', () => {
     expect(subtitle).toContain('2 个联邦节点');
 
     // 切到按包：联邦包名不再原样回显长 id，而是「节点 <peer>（联邦）」
-    const segmented = wrapper.findAll('[aria-label="分组维度"]').at(0)!;
+    const segmented = wrapper.findAll('[aria-label="分组维度"]')[0]!;
     await segmented.findAll('button')[1].trigger('click');
     const pkgGroups = wrapper.findAll('.caps-list-group__name').map((g) => g.text());
     expect(pkgGroups).toContain('节点 gpu-01（联邦）');
