@@ -79,6 +79,9 @@ struct Config {
     bind: Option<String>,
     /// 前端目录（含 `index.html` 的 `web/dist`）。缺省走自动发现。
     static_dir: Option<PathBuf>,
+    /// 模块 UI 扩展的根目录。缺省 = `static_dir` 的兄弟目录 `panel-extensions`
+    /// （与独立外壳一致，见 `echo_web_server::config::sibling_extensions_dir`）。
+    extensions_dir: Option<PathBuf>,
     /// 管理面 WS 地址。缺省 = 宿主注入值。
     core: Option<String>,
     /// 管理面令牌（**不推荐**写在模块配置里：会进诊断面）。
@@ -259,6 +262,20 @@ fn runtime_config(
             .as_deref()
             .or_else(|| panel.as_ref().map(|p| Path::new(&p.server.static_dir))),
     )?;
+    // 扩展根：模块配置 > Panel TOML > `static_dir` 的兄弟目录。**推导而不是
+    // 写死** `static_dir/panel-extensions`：后者正是"发布面板删光模块界面"的
+    // 那个布局（2026-12 两次事故）。
+    let extensions_dir = cfg
+        .extensions_dir
+        .clone()
+        .map(|path| expand_home(&path))
+        .or_else(|| {
+            panel.as_ref().map(|p| {
+                p.server
+                    .effective_extensions_dir(Path::new(&p.server.static_dir))
+            })
+        })
+        .unwrap_or_else(|| echo_web_server::config::sibling_extensions_dir(&static_dir));
     let core = cfg
         .core
         .clone()
@@ -325,6 +342,7 @@ fn runtime_config(
         config_file: cfg.config_file.map(|path| expand_home(&path)),
         bind,
         static_dir,
+        extensions_dir,
         core,
         core_access_token,
         access_token,

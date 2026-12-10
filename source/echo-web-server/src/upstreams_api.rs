@@ -248,6 +248,18 @@ pub struct PanelIdentityView {
     pub bind: String,
     /// 子路径部署时是否同时接受根路径入口。
     pub serve_root: bool,
+    /// 模块 UI 扩展的根目录（绝对路径；`[server] extensions_dir` 或其推导值）。
+    ///
+    /// 界面要能把它原样显示出来：扩展加载失败时**唯一**有效的动作是去这个目录
+    /// 里把模块产物补上，而用户/运维在没有路径时只能猜。
+    pub extensions_dir: String,
+    /// 磁盘上**入口文件缺失**的扩展 id（有目录但没有 `index.js`）。
+    ///
+    /// 与前端清单交叉就能一眼分开两种失败：清单里有、这里也有 → 文件丢了；
+    /// 清单里有、这里没有 → 文件在（那问题在版本/SDK 或 bundle 内容本身）。
+    pub extensions_broken: Vec<String>,
+    /// 磁盘上真正存在入口文件的扩展 id（诊断用，给"到底装了几个"一个事实）。
+    pub extensions_ready: Vec<String>,
 }
 
 /// 判定前端产物来自**安装布局**还是**源码目录**。
@@ -287,6 +299,37 @@ fn detect_layout(static_dir: &std::path::Path) -> &'static str {
     "unknown"
 }
 
+/// 扫一遍扩展根，分出「入口文件在」与「只有目录、入口不在」两组 id。
+///
+/// 只认一层子目录里的 `index.js`（与 `panel-extensions/<id>/index.js` 的约定
+/// 一致）：更深的布局没有任何模块在用，多扫一层只会把 `index.js.map` 之类误判。
+///
+/// 目录不存在时两组都是空——**这不是错误**：没装任何带界面的模块的部署本来
+/// 就没有这个目录（`update.sh` 快路径也据此不判坏）。
+fn scan_extensions(root: &std::path::Path) -> (Vec<String>, Vec<String>) {
+    let mut ready = Vec::new();
+    let mut broken = Vec::new();
+    let Ok(entries) = std::fs::read_dir(root) else {
+        return (ready, broken);
+    };
+    for entry in entries.flatten() {
+        if !entry.file_type().map(|t| t.is_dir()).unwrap_or(false) {
+            continue;
+        }
+        let Some(name) = entry.file_name().to_str().map(ToString::to_string) else {
+            continue;
+        };
+        if entry.path().join("index.js").is_file() {
+            ready.push(name);
+        } else {
+            broken.push(name);
+        }
+    }
+    ready.sort();
+    broken.sort();
+    (ready, broken)
+}
+
 pub async fn panel_identity(State(state): State<AppState>) -> impl IntoResponse {
     let panel_key_set = !state.registry.panel_key().is_empty();
     // `static_dir` 配置里可能是相对路径（独立外壳的 `web/dist`）：绝对化一次，
@@ -294,6 +337,10 @@ pub async fn panel_identity(State(state): State<AppState>) -> impl IntoResponse 
     let static_dir = std::path::absolute(state.static_dir.as_ref())
         .unwrap_or_else(|_| std::path::PathBuf::from(state.static_dir.as_ref()));
     let layout = detect_layout(&static_dir);
+    // 扩展根同样绝对化：它在 `panel-identity` 里是**给人照着敲**的路径。
+    let extensions_dir = std::path::absolute(state.extensions_dir.as_ref())
+        .unwrap_or_else(|_| std::path::PathBuf::from(state.extensions_dir.as_ref()));
+    let (extensions_ready, extensions_broken) = scan_extensions(&extensions_dir);
     Json(PanelIdentityView {
         panel_key_set,
         discover: state.registry.can_discover(),
@@ -304,6 +351,9 @@ pub async fn panel_identity(State(state): State<AppState>) -> impl IntoResponse 
         base_path: state.base_path.to_string(),
         bind: state.bind.clone(),
         serve_root: state.serve_root,
+        extensions_dir: extensions_dir.display().to_string(),
+        extensions_broken,
+        extensions_ready,
     })
 }
 

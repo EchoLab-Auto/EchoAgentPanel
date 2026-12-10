@@ -83,41 +83,81 @@ pub async fn static_handler(
     headers: HeaderMap,
     State(state): State<AppState>,
 ) -> Response {
-    let root = PathBuf::from(state.static_dir.as_ref());
+    let static_root = PathBuf::from(state.static_dir.as_ref());
+    let extensions_root = PathBuf::from(state.extensions_dir.as_ref());
     let requested = strip_base(uri.path(), state.base_path()).trim_start_matches('/');
     let relative = if requested.is_empty() {
         "index.html"
     } else {
         requested
     };
+
+    // ── 模块 UI 扩展：独立根（2026-12） ──
+    //
+    // 扩展产物由各模块产出，面板产物由面板构建产出**且整目录替换**。两者同处
+    // 一棵子树时，发布一次面板就删光全部模块界面（界面上只表现成「全部 N 个
+    // 扩展加载失败」，Core 侧清单照发、日志无异常）。这里让它们分家。
+    if let Some(inner) = extensions_inner(relative) {
+        if let Some((served_root, served)) = resolve_served(&extensions_root, inner).await {
+            return serve_file(&served_root, served, &headers).await;
+        }
+        // 升级过渡：旧部署把扩展放在 `<static_dir>/panel-extensions/` 里。
+        // 回退读一次，让"只升级二进制、没搬磁盘"的部署继续能用；正式搬迁由
+        // `scripts/deploy-web.sh` / `scripts/deploy-extensions.sh` 完成。
+        if extensions_root != static_root {
+            if let Some((served_root, served)) = resolve_served(&static_root, relative).await {
+                return serve_file(&served_root, served, &headers).await;
+            }
+        }
+        // 扩展路径**绝不**回 SPA 壳：拿 HTML 去喂 `import()` 只会得到
+        // "Unexpected token '<'"，把真正的原因（文件缺失）变成一个语法错误。
+        return missing_asset();
+    }
+
+    // ── 面板自身产物 + SPA 兜底 ──
+    //
     // 词法解析阶段就拒绝绝对路径与 `..`：`root.join("../x")` 再
     // `starts_with(root)` 仍为真（组件前缀相同），旧检查形同虚设。
-    let Some(file) = resolve_static_path(&root, relative) else {
-        return not_found();
-    };
+    // 存在的文件 / SPA shell 都要 canonicalize：符号链接可以指向根外，
+    // 词法前缀检查看不见真实目标。
+    if let Some((served_root, served)) = resolve_served(&static_root, relative).await {
+        return serve_file(&served_root, served, &headers).await;
+    }
     // 读不到（不存在）→ SPA 兜底：未知**路由**给 app shell；但看起来是
     // 静态资源的路径（`assets/` 前缀或带非 html 扩展名）必须 404——
     // 否则部署后旧标签页请求旧哈希 chunk 会拿到 200 text/html，动态
     // import 失败、异步组件永久空白（2026-10 弹层空白故障根因）。
-    //
-    // 存在的文件 / SPA shell 都要 canonicalize：符号链接可以指向根外，
-    // 词法前缀检查看不见真实目标。
-    let (served_root, served) = match tokio::fs::metadata(&file).await {
-        Ok(_) => match real_path_within(&root, &file).await {
-            Some((root, real)) if !real.is_dir() => (root, real),
-            _ => return not_found(),
-        },
-        Err(_) => {
-            if looks_like_asset(relative) {
-                return missing_asset();
-            }
-            match real_path_within(&root, &root.join("index.html")).await {
-                Some((root, real)) if !real.is_dir() => (root, real),
-                _ => return not_found(),
-            }
-        }
-    };
-    serve_file(&served_root, served, &headers).await
+    if looks_like_asset(relative) {
+        return missing_asset();
+    }
+    match resolve_served(&static_root, "index.html").await {
+        Some((served_root, served)) => serve_file(&served_root, served, &headers).await,
+        None => not_found(),
+    }
+}
+
+/// 请求路径在**扩展根**里的相对路径（非扩展请求返回 `None`）。
+///
+/// `panel-extensions/<id>/index.js` → `Some("<id>/index.js")`。
+/// 恰好等于 `panel-extensions` 或带尾斜杠（目录请求）时返回 `Some("")` 之外的
+/// 形态统一交给调用方判空——目录没有入口文件，本来就是 404。
+fn extensions_inner(relative: &str) -> Option<&str> {
+    relative.strip_prefix("panel-extensions/")
+}
+
+/// 在 `root` 下解析并确认一个**可服务的文件**（存在、不是目录、符号链接没跑出根）。
+///
+/// 返回 `(真实根, 真实文件)`：真实根用于计算相对路径——缓存策略按"文件名会不会
+/// 变"分档，而符号链接跳转后的相对路径与词法路径可能不同。
+async fn resolve_served(root: &Path, relative: &str) -> Option<(PathBuf, PathBuf)> {
+    let candidate = resolve_static_path(root, relative)?;
+    if tokio::fs::metadata(&candidate).await.is_err() {
+        return None;
+    }
+    match real_path_within(root, &candidate).await {
+        Some((root, real)) if !real.is_dir() => Some((root, real)),
+        _ => None,
+    }
 }
 
 /// 去掉应用基址前缀（`/agent-panel/assets/x.js` → `/assets/x.js`）。
@@ -522,6 +562,64 @@ mod tests {
         assert!(!compressible_ext(Path::new("icons/icon-192.png")));
     }
 
+    /// 扩展请求被识别成"扩展根内路径"，其它请求一概不碰扩展根。
+    ///
+    /// 这条是分家的入口判据：判错（比如把 `panel-extensions` 当普通目录）会让
+    /// 扩展回落到 `static_dir`，等于没拆。
+    #[test]
+    fn extensions_requests_are_split_from_panel_output() {
+        assert_eq!(
+            extensions_inner("panel-extensions/echo-agent.workspace/index.js"),
+            Some("echo-agent.workspace/index.js")
+        );
+        assert_eq!(
+            extensions_inner("panel-extensions/echo-agent.prodoc/chunk-abc.js"),
+            Some("echo-agent.prodoc/chunk-abc.js")
+        );
+        // 只是一段前缀同名：不能误判
+        assert_eq!(extensions_inner("panel-extensions.js"), None);
+        assert_eq!(extensions_inner("panel-extensionsx/a.js"), None);
+        assert_eq!(extensions_inner("assets/panel-extensions/a.js"), None);
+        assert_eq!(extensions_inner("index.html"), None);
+        // 目录请求（尾斜杠）也归扩展分支——它会解析失败并回 404，
+        // 不该掉进 SPA 兜底拿一份 HTML。
+        assert_eq!(extensions_inner("panel-extensions/"), Some(""));
+    }
+
+    /// 扩展根与新布局的落地判定：文件在扩展根里就能服务；不在就**不能**跑到
+    /// `static_dir` 之外去找，也不能把目录当文件。
+    #[tokio::test]
+    async fn resolve_served_only_serves_files_inside_the_root() {
+        let base = std::env::temp_dir().join(format!(
+            "panel-static-test-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let root = base.join("panel-extensions");
+        std::fs::create_dir_all(root.join("echo-agent.workspace")).unwrap();
+        std::fs::write(root.join("echo-agent.workspace/index.js"), "export {};").unwrap();
+        std::fs::create_dir_all(base.join("secret")).unwrap();
+        std::fs::write(base.join("secret/x.js"), "nope").unwrap();
+
+        // 正常命中
+        assert!(resolve_served(&root, "echo-agent.workspace/index.js")
+            .await
+            .is_some());
+        // 目录不是可服务文件
+        assert!(resolve_served(&root, "echo-agent.workspace")
+            .await
+            .is_none());
+        // 不存在
+        assert!(resolve_served(&root, "echo-agent.missing/index.js")
+            .await
+            .is_none());
+        // 越界（词法阶段就该被拦）
+        assert!(resolve_served(&root, "../secret/x.js").await.is_none());
+        assert!(resolve_served(&root, "/etc/passwd").await.is_none());
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
     #[test]
     fn static_path_components_cannot_escape_root() {
         let root = Path::new("/srv/panel/web");
@@ -601,7 +699,10 @@ mod tests {
             "no-cache",
             "扩展 bundle 是固定文件名，不能强缓存"
         );
-        assert_eq!(cc("panel-extensions/echo-agent.prodoc/index.js.map", false), "no-cache");
+        assert_eq!(
+            cc("panel-extensions/echo-agent.prodoc/index.js.map", false),
+            "no-cache"
+        );
 
         // import map 共享入口：固定名 → 协商。
         assert_eq!(cc("assets/panel-sdk.js", false), "no-cache");
@@ -613,7 +714,10 @@ mod tests {
         );
 
         // HTML 壳：no-store。
-        assert_eq!(cc("index.html", false), "no-store, no-cache, must-revalidate");
+        assert_eq!(
+            cc("index.html", false),
+            "no-store, no-cache, must-revalidate"
+        );
 
         // 图标等：短缓存。
         assert_eq!(cc("icons/icon-192.png", false), "public, max-age=300");

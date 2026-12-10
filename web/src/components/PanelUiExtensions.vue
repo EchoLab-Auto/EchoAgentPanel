@@ -73,6 +73,13 @@ async function reload() {
     </ul>
 
     <p v-if="status.phase === 'idle'" class="panel-ui-ext__hint">等待与 Core 建立连接后加载。</p>
+
+    <!-- 失败时的落地信息：**磁盘路径**。没有它，"扩展加载失败"这句提示只能让
+         人去猜产物该放哪儿（2026-12 两次事故的排查都卡在这一步）。 -->
+    <p v-if="failedCount" class="panel-ui-ext__hint">
+      模块界面由各模块自己构建，部署在服务器的扩展目录（路径见上方「部署方式」）。
+      补部署：在服务器上跑 <code>scripts/deploy-extensions.sh</code>，然后点「重新加载」。
+    </p>
   </section>
 </template>
 

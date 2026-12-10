@@ -21,7 +21,7 @@
 //! 而"某个模块的 UI 没加载"只该失去那个模块的入口。所以这里把失败收进
 //! [`setPanelUiStatus`]（设置页可见），`console.error` 留原始错误。
 
-import { watch } from 'vue';
+import { ref, watch } from 'vue';
 import { invokeService } from './panel-services';
 import { state } from './store';
 import {
@@ -65,9 +65,104 @@ export type BundleLoader = (url: string) => Promise<unknown>;
 
 const defaultLoader: BundleLoader = (url) => import(/* @vite-ignore */ url);
 
+/**
+ * 探测一个 bundle URL 的 HTTP 结果（只取状态码；网络失败返回 `null`）。
+ *
+ * 为什么失败后要再探一次：`import()` 的错误**不携带状态码**。文件不存在时
+ * Chrome 抛 `Failed to fetch dynamically imported module`，与"网络断了"、
+ * "服务端 500" 完全同一个字符串。而三种情况的处置完全不同：
+ *
+ * | 实际原因 | 用户该做什么 |
+ * |---|---|
+ * | 404（磁盘上没这个文件） | 去服务器上补部署模块产物 |
+ * | 401/403（令牌） | 重新登录 / 补访问令牌 |
+ * | 200 但仍失败 | 产物本身坏了（语法/依赖），重建模块 |
+ *
+ * 探一次 HEAD 就能把这三档分开。代价是一次请求，只在**已经失败**时发生。
+ */
+export type BundleProbe = (url: string) => Promise<{ status: number } | null>;
+
+const defaultProbe: BundleProbe = async (url) => {
+  try {
+    const response = await fetch(url, { method: 'HEAD', cache: 'no-store' });
+    return { status: response.status };
+  } catch {
+    return null;
+  }
+};
+
 export interface LoadPanelExtensionsOptions {
   /** 替换动态 import（测试注入；生产走 [`defaultLoader`]）。 */
   load?: BundleLoader;
+  /** 替换失败后的状态码探测（测试注入；生产走 [`defaultProbe`]）。 */
+  probe?: BundleProbe;
+}
+
+/**
+ * 一份清单回执 + 它来自哪台上游（`null` = 单上游，无壳直发）。
+ */
+interface FetchedManifest {
+  core: string | null;
+  data: PanelUiListData | null;
+}
+
+/** 上一次拉清单失败的原因（`unavailable` 时原样给设置页看）。 */
+const unavailableReason = ref('');
+
+/** 失败条目/日志里的来源标注：多上游下必须能看出是哪台机器的扩展。 */
+function label(core: string | null): string {
+  return core ? `[${core}] ` : '';
+}
+
+/** 失败条目的 id：多上游下同名模块会来自不同 core，用 `core / id` 区分。 */
+function tag(core: string | null, id: string): string {
+  return core ? `${core} / ${id}` : id;
+}
+
+/**
+ * 向**每台上游**各要一次清单，合并成一次加载。
+ *
+ * ## 为什么要逐台问（2026-12 修）
+ *
+ * 此前只发一条不带目标 Core 的 `InvokeService`。多上游下中继**拒发**它
+ * （实测报「无法确定目标 Agent」），于是：清单一条都拿不到 → 全部扩展消失；
+ * 而且那时的重试只在「重连 / 标签页切回前台」时发生，用户选中一个 Agent 完全
+ * 不会触发——表现就是「扩展时有时无，刷新几次也许就好了」。
+ *
+ * 另一件事：每台上游各自登记自己的模块 UI。只问一台，另一台的模块入口永远
+ * 不会出现（多上游的核心用途恰恰是「两台机器的能力都摆在同一个面板上」）。
+ *
+ * 失败按 core 分开记，**不**因为一台不可达就把整批判成 unavailable：一台
+ * 在线、一台离线时，在线的那些扩展理应照常可用。
+ */
+async function fetchManifests(): Promise<{
+  manifests: FetchedManifest[];
+  failures: PanelUiStatus['failed'];
+}> {
+  // `?? []` 是给"store 还没初始化"（测试替身 / 极早期调用）兜底：多上游清单
+  // 是增强，不该因为一个可选字段缺失把整条加载路径抛成未捕获异常。
+  const cores = (state.upstreams ?? []).map((u) => u.name).filter(Boolean);
+  const targets: Array<string | null> = cores.length > 1 ? cores : [null];
+  const manifests: FetchedManifest[] = [];
+  const failures: PanelUiStatus['failed'] = [];
+  const errors: string[] = [];
+  for (const core of targets) {
+    try {
+      const data = (await invokeService(PANEL_UI_SERVICE, 'list', {}, null, core)) as
+        | PanelUiListData
+        | null;
+      manifests.push({ core, data });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      errors.push(`${label(core)}${message}`.trim());
+      // 多上游时某台拉不到，只是那台的界面缺；单上游时它最终会走 unavailable。
+      if (targets.length > 1) {
+        failures.push({ id: tag(core, '清单'), reason: `清单拉取失败：${message}` });
+      }
+    }
+  }
+  unavailableReason.value = errors.join('；') || 'Core 未提供清单服务（echo-agent.panel-ui）';
+  return { manifests, failures };
 }
 
 /**
@@ -80,16 +175,15 @@ export async function loadPanelExtensions(
   options: LoadPanelExtensionsOptions = {},
 ): Promise<number> {
   const load = options.load ?? defaultLoader;
+  const probe = options.probe ?? defaultProbe;
   // 「已加载」的唯一真值是 `panelUiStatus.loaded`（设置页显示的就是它）。
   // 不另存一份模块级 Set：两份状态迟早不同步，表现是"设置页说加载了、
   // 实际又 import 了一次"，而重复 import 会让扩展的 `registerPanelExtension`
   // 抛 duplicate（整块 UI 消失）。
   const loaded = new Set(panelUiStatus.value.loaded);
   const sdk = localSdkVersion();
-  let data: PanelUiListData | null;
-  try {
-    data = (await invokeService(PANEL_UI_SERVICE, 'list')) as PanelUiListData | null;
-  } catch (error) {
+  const { manifests, failures: manifestFailures } = await fetchManifests();
+  if (!manifests.length && !manifestFailures.length) {
     // 服务不可用（老 Core / 嵌入式部署 / 连接未就绪）：不是错误路径，只是
     // "这个部署没有运行期 UI 扩展"。phase = unavailable，设置页据此不报警。
     setPanelUiStatus({
@@ -97,32 +191,65 @@ export async function loadPanelExtensions(
       sdk,
       loaded: [...loaded],
       failed: [],
-      reason: error instanceof Error ? error.message : String(error),
+      reason: unavailableReason.value,
     });
     return 0;
   }
-  const remoteSdk = (data?.sdk_version ?? '').trim();
-  if (remoteSdk && remoteSdk !== sdk) {
-    // 整批拒绝：版本不符时继续加载只会得到 N 个互不相干的崩溃，而每个崩溃的
-    // 位置都与真实原因（版本）无关。
-    const reason =
-      `面板 UI SDK 版本不匹配：面板 ${sdk}，Core ${remoteSdk}。` +
-      '通常是面板与本机模块产物不同步，重新构建面板与模块即可。';
-    console.error('[panel-ui]', reason);
-    setPanelUiStatus({ phase: 'version-mismatch', sdk, loaded: [...loaded], failed: [], reason });
-    return 0;
-  }
-  const contributions = data?.extensions ?? [];
   let count = 0;
-  const failed: PanelUiStatus['failed'] = [];
-  for (const contribution of contributions) {
-    if (loaded.has(contribution.id)) continue;
-    const error = await loadOne(contribution, sdk, load);
-    if (error) failed.push({ id: contribution.id, reason: error });
-    else {
-      loaded.add(contribution.id);
-      count += 1;
+  const failed: PanelUiStatus['failed'] = [...manifestFailures];
+  /** 有多少台 Core 的 SDK 与面板匹配（0 且一条都没加载 = 整批版本不符）。 */
+  let matchedCores = 0;
+  // id → 已登记这份产物的来源 core（多上游下同一个模块可能两边都装了）。
+  const seen = new Map<string, string>();
+  let versionMismatch = '';
+  for (const manifest of manifests) {
+    // 版本握手**逐 core** 做：两台上游可能版本不同，一台不符不该让另一台的
+    // 界面跟着消失（整批拒绝的代价是"全都看不到"，而实际情况是"其中一台旧"）。
+    const remoteSdk = (manifest.data?.sdk_version ?? '').trim();
+    if (remoteSdk && remoteSdk !== sdk) {
+      const reason =
+        `该 Core 的 UI SDK 是 ${remoteSdk}，面板是 ${sdk}——` +
+        '通常是面板与这台机器的模块产物不同步，重新构建面板与模块即可';
+      console.error(`[panel-ui] ${label(manifest.core)} ${reason}`);
+      versionMismatch ||= `${label(manifest.core)} ${reason}`;
+      for (const contribution of manifest.data?.extensions ?? []) {
+        failed.push({ id: tag(manifest.core, contribution.id), reason });
+      }
+      continue;
     }
+    matchedCores += 1;
+    for (const contribution of manifest.data?.extensions ?? []) {
+      if (loaded.has(contribution.id)) continue;
+      const previous = seen.get(contribution.id);
+      if (previous) {
+        // 同一个模块在两台上游各登记了一份：bundle 路径相同（编译期常量）就
+        // 是同名的同一份产物，加载一次即可；不同则说明两边版本不一致，说出来
+        // 比静默用先到的那份有用。
+        if (previous !== contribution.bundle) {
+          failed.push({
+            id: tag(manifest.core, contribution.id),
+            reason:
+              `同一模块在本面板的另一台上游（${previous}）登记了不同产物：` +
+              `${previous} vs ${contribution.bundle}——请让两台机器的模块版本一致`,
+          });
+        }
+        continue;
+      }
+      seen.set(contribution.id, manifest.core ?? '');
+      const error = await loadOne(contribution, sdk, load, probe);
+      if (error) failed.push({ id: tag(manifest.core, contribution.id), reason: error });
+      else {
+        loaded.add(contribution.id);
+        count += 1;
+      }
+    }
+  }
+  // 整批版本不符（**每台** Core 都对不上）：归成 `version-mismatch` 一条总原因，
+  // 比在界面上逐条重复同一句话有用。只要有一台对得上，就按部分失败处理——
+  // 那台的扩展照常可用。
+  if (!loaded.size && versionMismatch && matchedCores === 0) {
+    setPanelUiStatus({ phase: 'version-mismatch', sdk, loaded: [], failed: [], reason: versionMismatch });
+    return 0;
   }
   setPanelUiStatus({
     // 用 `loaded.size` 而不是本次的 `count` 判 partial：增量加载时（上一次
@@ -148,6 +275,7 @@ async function loadOne(
   contribution: PanelUiContribution,
   sdk: string,
   load: BundleLoader,
+  probe: BundleProbe,
 ): Promise<string | null> {
   const own = (contribution.sdk_version ?? '').trim();
   if (own !== sdk) {
@@ -161,10 +289,43 @@ async function loadOne(
     await load(url);
     return null;
   } catch (error) {
-    const reason = error instanceof Error ? error.message : String(error);
+    const raw = error instanceof Error ? error.message : String(error);
     console.error(`[panel-ui] 加载 ${contribution.id} 失败（${url}）`, error);
-    return `${reason}（${url}）`;
+    return `${await explainFailure(url, raw, probe)}（${url}）`;
   }
+}
+
+/**
+ * 把一次 `import()` 失败翻译成「用户能照着做」的一句话。
+ *
+ * 此前这里原样回传 `Failed to fetch dynamically imported module`：字面上完全
+ * 正确，却没有告诉任何人该做什么，而这恰好是本类故障唯一的难点——磁盘上少了
+ * 文件这件事，Core 不知道、服务端日志不看、浏览器只说"fetch 失败"。
+ *
+ * 判据只看状态码（见 [`BundleProbe`]），拿不到状态码时如实承认不确定。
+ */
+async function explainFailure(url: string, raw: string, probe: BundleProbe): Promise<string> {
+  const probed = await probe(url);
+  if (!probed) {
+    return `加载失败，且探测请求也没成功（连接可能已断）：${raw}`;
+  }
+  if (probed.status === 404) {
+    return (
+      '文件缺失（HTTP 404）：服务器上没找到这个扩展产物。' +
+      '它由**模块自己**构建并部署到面板的扩展目录（设置·面板 →「部署方式」里有该路径）——' +
+      '在服务器上跑 scripts/deploy-extensions.sh 即可补部署'
+    );
+  }
+  if (probed.status === 401 || probed.status === 403) {
+    return `请求被拒绝（HTTP ${probed.status}）：面板开了访问令牌，扩展请求也要带上它——重新登录面板后再试`;
+  }
+  if (probed.status >= 400) {
+    return `服务器返回 HTTP ${probed.status}：${raw}`;
+  }
+  return (
+    '文件能下载，但无法作为模块执行——通常是它引用的共享模块（import 表里的 ' +
+    `@echo-agent/panel / ui-frame）在本地不存在，或产物是用别的 SDK 构建的：${raw}`
+  );
 }
 
 /**
@@ -261,7 +422,7 @@ const RETRY_DELAYS_MS = [400, 1200, 3000] as const;
  * 两条都只是重新调一次幂等的 `loadPanelExtensions`，不会重复注册扩展
  * （已加载 id 记在 `panelUiStatus.loaded` 里）。
  */
-export function startPanelUiLoading(): void {
+export function startPanelUiLoading(): () => void {
   /** 收工标志：拿到清单后置位，此后不再打服务端。 */
   let done = false;
   /** watcher 的停止函数；先占位再替换，避开 `immediate` 首轮回调的 TDZ。 */
@@ -271,6 +432,9 @@ export function startPanelUiLoading(): void {
 
   /** 标签页重新可见时的监听解绑（收工 / 卸载时释放）。 */
   let stopVisibility: () => void = () => {};
+
+  /** 运行区域变化的监听（**不**在收工时解绑：换区域要能再拉一次）。 */
+  let stopRegionWatch: () => void = () => {};
 
   function finish() {
     done = true;
@@ -313,6 +477,35 @@ export function startPanelUiLoading(): void {
     { immediate: true },
   );
 
+  // 选中 Agent / 切运行区域时重来一轮（2026-12）。
+  //
+  // 修的是"扩展时有时无"的另一半：多上游下清单要按 core 逐台问，而**哪台能问**
+  // 取决于当前区域。用户点了一个 Agent 就等于给出了明确目标，此时不重试只能等
+  // 下次断线重连——那可能是几小时后。`loadPanelExtensions` 幂等（按已加载 id
+  // 去重），已完成也重来一轮是安全的；这里**不**收工，只有断开才停。
+  stopRegionWatch = watch(
+    () => state.activeRegion,
+    () => {
+      if (!state.connected) return;
+      done = false;
+      attempts = 0;
+      if (timer !== null) {
+        clearTimeout(timer);
+        timer = null;
+      }
+      stopWatch();
+      // 重新装一遍连接监听：finish() 之后它已经被解绑，而下面还要用它。
+      stopWatch = watch(
+        () => state.connected,
+        (connected) => {
+          if (!connected || done) return;
+          attempt();
+        },
+      );
+      attempt();
+    },
+  );
+
   // 标签页回到前台：定时器在后台会被浏览器节流到几十秒一次，"用尽三次"很可能
   // 全部发生在用户切走的那段时间里——回来时看到的还是空的界面。
   if (typeof document !== 'undefined') {
@@ -327,6 +520,14 @@ export function startPanelUiLoading(): void {
   }
   // 首轮就命中（页面加载时已连上）：watcher 的回调已经跑过，这里不必再停——
   // `finish()` 会在拿到清单时停。
+  //
+  // 返回值是**卸载清理**：连接 / 区域两个 watcher 与 visibility 监听都要摘掉。
+  // 它们本来会随页面生命周期一起消失，但组件重建（测试里 mount/unmount、
+  // HMR）会叠加出多份监听，表现为"一次切区域打好几轮清单请求"。
+  return () => {
+    finish();
+    stopRegionWatch();
+  };
 }
 
 /**

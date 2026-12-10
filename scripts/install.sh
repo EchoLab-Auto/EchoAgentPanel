@@ -580,6 +580,15 @@ mv -f "$binary_temporary" "$LIBEXEC_DIR/echo-agent-panel-bin"
 updater_temporary=$(mktemp "$LIBEXEC_DIR/update.sh.new.XXXXXX")
 install -m 755 "$PROJECT_ROOT/scripts/update.sh" "$updater_temporary"
 mv -f "$updater_temporary" "$LIBEXEC_DIR/update.sh"
+# 发布工具与 update.sh 并列安装：更新时源码树可能不可用，`update.sh` 会退回
+# 调用同级副本（见 `resolve_extensions_tool` / deploy-web 的调用点）。
+for helper in deploy-web.sh deploy-extensions.sh; do
+    if [[ -f "$PROJECT_ROOT/scripts/$helper" ]]; then
+        helper_temporary=$(mktemp "$LIBEXEC_DIR/$helper.new.XXXXXX")
+        install -m 755 "$PROJECT_ROOT/scripts/$helper" "$helper_temporary"
+        mv -f "$helper_temporary" "$LIBEXEC_DIR/$helper"
+    fi
+done
 
 if [[ ! -f "$PANEL_CONFIG" ]]; then
     install -m 600 "$PROJECT_ROOT/config/echo-agent-panel.toml" "$PANEL_CONFIG"
@@ -597,20 +606,27 @@ EOF
 chmod 755 "$launcher_temporary"
 mv -f "$launcher_temporary" "$BIN_DIR/echo-agent-panel"
 
-# `panel-extensions/` 里是**模块自己的 UI 产物**，不属于 Panel 构建输出：整个
-# 替换静态目录会把它一起删掉，表现是"重装一次面板，所有模块界面消失"（而 Core
-# 里模块还好好的，日志无异常）。先搬走、装完再搬回。
-extensions_stash=""
-if [[ -d "$STATIC_DIR/panel-extensions" ]]; then
-    extensions_stash="$(mktemp -d "$(dirname -- "$STATIC_DIR")/web.extensions.XXXXXX")"
-    cp -a "$STATIC_DIR/panel-extensions/." "$extensions_stash/"
-fi
-rm -rf "$STATIC_DIR"
-cp -a "$SOURCE_DIR/web/dist" "$STATIC_DIR"
-if [[ -n "$extensions_stash" ]]; then
-    rm -rf "$STATIC_DIR/panel-extensions"
-    cp -a "$extensions_stash" "$STATIC_DIR/panel-extensions"
-    rm -rf "$extensions_stash"
+# 面板前端 → 原子替换。扩展产物从 2026-12 起住在**兄弟目录**
+# `panel-extensions`（`[server] extensions_dir`），不在 `static_dir` 里，所以
+# 这一步不会再删掉模块界面；旧布局由 deploy-web.sh 顺手迁走。
+#
+# 走 `deploy-web.sh` 而不是内联 cp/rm：静态目录只有**一个**写入口，散在各脚本
+# 里各写一份，就是"某条路少做一步"的来源（2026-12 两次丢扩展均为整目录替换）。
+if [[ -x "$PROJECT_ROOT/scripts/deploy-web.sh" ]]; then
+    "$PROJECT_ROOT/scripts/deploy-web.sh" --source "$SOURCE_DIR" --static-dir "$STATIC_DIR"
+else
+    if [[ -d "$STATIC_DIR/panel-extensions" ]]; then
+        extensions_stash="$(mktemp -d "$(dirname -- "$STATIC_DIR")/web.extensions.XXXXXX")"
+        cp -a "$STATIC_DIR/panel-extensions/." "$extensions_stash/"
+        rm -rf "$STATIC_DIR"
+        cp -a "$SOURCE_DIR/web/dist" "$STATIC_DIR"
+        mkdir -p "$STATIC_DIR/panel-extensions"
+        cp -a "$extensions_stash/." "$STATIC_DIR/panel-extensions/"
+        rm -rf "$extensions_stash"
+    else
+        rm -rf "$STATIC_DIR"
+        cp -a "$SOURCE_DIR/web/dist" "$STATIC_DIR"
+    fi
 fi
 
 SERVICE_PATH=$(printf '%s\n' \

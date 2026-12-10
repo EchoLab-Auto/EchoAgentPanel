@@ -23,8 +23,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
  */
 const h = vi.hoisted(() => {
   return {
-    /** 可控连接状态（`extension-loader` 只读 `state.connected`）。 */
-    state: { connected: false },
+    /**
+     * 可控连接状态。`extension-loader` 读三样：`connected`（何时拉清单）、
+     * `upstreams`（多上游要逐台问）、`activeRegion`（换 Agent 后重试）。
+     */
+    state: { connected: false, upstreams: [] as Array<{ name: string }>, activeRegion: null as string | null },
     serviceCalls: 0,
     serviceError: null as Error | null,
     serviceResult: null as unknown,

@@ -21,6 +21,12 @@ pub struct PanelRuntimeConfig {
     pub config_file: Option<PathBuf>,
     pub bind: String,
     pub static_dir: PathBuf,
+    /// 模块 UI 扩展 bundle 的根目录（`[server] extensions_dir`）。
+    ///
+    /// 空 = 由 `static_dir` 推导兄弟目录 `panel-extensions`（见
+    /// `config::sibling_extensions_dir`）。与 `static_dir` 分开是因为发布面板
+    /// 会整目录替换它，而扩展由各模块产出（2026-12 事故）。
+    pub extensions_dir: PathBuf,
     pub core: String,
     pub core_access_token: String,
     pub access_token: String,
@@ -57,10 +63,13 @@ impl PanelRuntimeConfig {
         // 基址在移动 `cfg.server.access_token` 之前取（String 不是 Copy）。
         let base_path = cfg.server.effective_base_path();
         let serve_root = cfg.server.serve_root;
+        let static_dir = PathBuf::from(&cfg.server.static_dir);
+        let extensions_dir = cfg.server.effective_extensions_dir(&static_dir);
         Self {
             config_file: None,
             bind: cfg.server.bind_address,
-            static_dir: PathBuf::from(cfg.server.static_dir),
+            static_dir,
+            extensions_dir,
             core: cfg.core.connect_url,
             core_access_token: cfg.core.access_token,
             access_token: cfg.server.access_token,
@@ -383,6 +392,7 @@ impl PanelRuntime {
             tunnels,
         )
         .with_auth(auth, config.bind.clone())
+        .with_extensions_dir(&config.extensions_dir)
         .with_embedded(config.embedded)
         .with_base_path(config.base_path.clone())
         .with_serve_root(config.serve_root);
@@ -402,7 +412,13 @@ impl PanelRuntime {
             .await
             .map_err(|e| anyhow::anyhow!("cannot bind {}: {e}", config.bind))?;
         let local_addr = listener.local_addr()?;
-        info!(bind = %local_addr, upstreams = %upstream_desc, static_dir = %config.static_dir.display(), "Panel runtime listening");
+        info!(
+            bind = %local_addr,
+            upstreams = %upstream_desc,
+            static_dir = %config.static_dir.display(),
+            extensions_dir = %config.extensions_dir.display(),
+            "Panel runtime listening"
+        );
         let (shutdown, mut shutdown_rx) = tokio::sync::oneshot::channel();
         let task = tokio::spawn(async move {
             let result = axum::serve(
@@ -436,6 +452,7 @@ mod tests {
             config_file: None,
             bind: "127.0.0.1:0".into(),
             static_dir: PathBuf::from("web/dist"),
+            extensions_dir: PathBuf::from("web/panel-extensions"),
             core: "ws://127.0.0.1:9".into(),
             core_access_token: String::new(),
             access_token: String::new(),

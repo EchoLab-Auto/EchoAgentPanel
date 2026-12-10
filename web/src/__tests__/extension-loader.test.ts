@@ -12,13 +12,25 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 /** `invokeService` 的替身：由每个用例设置返回值 / 抛错。 */
 let serviceResult: unknown = null;
+/** 多上游：按 core 名给不同清单（单上游用例不设）。 */
+let serviceResultByCore: Record<string, unknown> | null = null;
 let serviceError: Error | null = null;
-const calls: Array<{ service: string; method: string }> = [];
+const calls: Array<{ service: string; method: string; core: string | null }> = [];
 
 vi.mock('../panel-services', () => ({
-  invokeService: (service: string, method: string) => {
-    calls.push({ service, method });
+  invokeService: (
+    service: string,
+    method: string,
+    _payload?: unknown,
+    _team?: unknown,
+    core?: string | null,
+  ) => {
+    calls.push({ service, method, core: core ?? null });
     if (serviceError) return Promise.reject(serviceError);
+    // 多上游：按目标 core 给不同清单（`serviceResultByCore` 未设时回落同一份）。
+    if (core && serviceResultByCore && core in serviceResultByCore) {
+      return Promise.resolve(serviceResultByCore[core]);
+    }
     return Promise.resolve(serviceResult);
   },
 }));
@@ -41,6 +53,7 @@ import {
   loadPanelExtensions,
 } from '../extension-loader';
 import { panelUiStatus, panelUiSummary, setPanelUiStatus } from '../panel-ui-status';
+import { state } from '../store';
 
 /** 把本地 SDK 版本注入成期望值（`loadPanelExtensions` 从 meta 标签读）。 */
 function setLocalSdk(version: string): void {
@@ -74,7 +87,8 @@ describe('extension-loader：清单与版本', () => {
   it('走面板服务 echo-agent.panel-ui.list 拉清单', async () => {
     serviceResult = { sdk_version: '1', extensions: [] };
     await loadPanelExtensions({ load: loader });
-    expect(calls).toEqual([{ service: PANEL_UI_SERVICE, method: 'list' }]);
+    // 单上游不带目标 core（无壳直发，行为与多上游之前一致）。
+    expect(calls).toEqual([{ service: PANEL_UI_SERVICE, method: 'list', core: null }]);
     expect(PANEL_UI_SERVICE).toBe('echo-agent.panel-ui');
   });
 
@@ -101,9 +115,37 @@ describe('extension-loader：清单与版本', () => {
     const count = await loadPanelExtensions({ load: loader });
     expect(count).toBe(0);
     expect(panelUiStatus.value.phase).toBe('version-mismatch');
-    expect(panelUiStatus.value.reason).toContain('面板 1');
-    expect(panelUiStatus.value.reason).toContain('Core 2');
+    // 文案要说清"谁和谁不匹配"：面板是哪个版本、Core 是哪个版本。
+    expect(panelUiStatus.value.reason).toContain('面板是 1');
+    expect(panelUiStatus.value.reason).toContain('SDK 是 2');
     expect(importedUrls).toEqual([]);
+  });
+
+  /**
+   * 多上游下**逐台**握手：一台版本旧，只废那台；另一台照常加载。
+   *
+   * 此前是整批拒绝（顶层 `sdk_version` 一票否决全部清单）。多上游把两台机器
+   * 的模块摆进同一个面板之后，这个策略的代价变成"一台旧 = 两台都用不了"，
+   * 而实际情况只需要重装那一台。
+   */
+  it('多台上游时版本不符只废那一台', async () => {
+    state.upstreams = [
+      { name: 'old-box' } as never,
+      { name: 'new-box' } as never,
+    ];
+    serviceResultByCore = {
+      'old-box': { sdk_version: '2', extensions: [contribution('legacy')] },
+      'new-box': { sdk_version: '1', extensions: [contribution('fresh')] },
+    };
+    const count = await loadPanelExtensions({ load: loader });
+    state.upstreams = [];
+    serviceResultByCore = null;
+    // 新机器的扩展照常加载；旧机器的那条记成失败并带上来源。
+    expect(count).toBe(1);
+    expect(panelUiStatus.value.loaded).toContain('fresh');
+    expect(panelUiStatus.value.loaded).not.toContain('legacy');
+    expect(panelUiStatus.value.failed.map((f) => f.id)).toContain('old-box / legacy');
+    expect(panelUiStatus.value.phase).toBe('partial');
   });
 
   /**
@@ -166,6 +208,37 @@ describe('extension-loader：清单与版本', () => {
    * 幂等：服务回包可能因重连重复到达，同一 id 不该 import 第二次
    * （第二次会让扩展的 `registerPanelExtension` 抛 duplicate）。
    */
+  /**
+   * 失败要说**为什么**：`import()` 的报错不带状态码，而三种原因的动作完全不同。
+   *
+   * 这条钉的是 2026-12 的现场：磁盘上少了 index.js，界面上只有一句
+   * `Failed to fetch dynamically imported module`——正确、但没有任何一个动作
+   * 指向"去服务器上补部署模块产物"。
+   */
+  it('404 的失败说清是文件缺失，并给出可执行的修法', async () => {
+    serviceResult = { sdk_version: '1', extensions: [contribution('gone')] };
+    const count = await loadPanelExtensions({
+      // 与浏览器一致：文件不存在时 `import()` 只抛这一句，没有状态码。
+      load: () => Promise.reject(new Error('Failed to fetch dynamically imported module')),
+      probe: async (url) => ({ status: url.includes('gone') ? 404 : 200 }),
+    });
+    expect(count).toBe(0);
+    const reason = panelUiStatus.value.failed[0].reason;
+    expect(reason).toContain('文件缺失（HTTP 404）');
+    expect(reason).toContain('deploy-extensions.sh');
+  });
+
+  it('能下载但执行失败的产物，文案指向"产物/依赖"而不是网络', async () => {
+    serviceResult = { sdk_version: '1', extensions: [contribution('bad')] };
+    await loadPanelExtensions({
+      load: () => Promise.reject(new Error('Unexpected token')),
+      probe: async () => ({ status: 200 }),
+    });
+    const reason = panelUiStatus.value.failed[0].reason;
+    expect(reason).toContain('无法作为模块执行');
+    expect(reason).not.toContain('文件缺失');
+  });
+
   it('重复调用不会重复加载已成功的扩展', async () => {
     serviceResult = { sdk_version: '1', extensions: [contribution('a')] };
     const first = await loadPanelExtensions({ load: loader });

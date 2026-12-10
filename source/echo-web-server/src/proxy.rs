@@ -96,6 +96,15 @@ pub struct AppState {
     health: Arc<std::sync::RwLock<std::collections::HashMap<String, UpstreamHealth>>>,
     /// Static frontend directory (built `web/dist`).
     pub static_dir: Arc<str>,
+    /// 模块 UI 扩展 bundle 的根目录（2026-12；`[server] extensions_dir`）。
+    ///
+    /// **与 `static_dir` 分开的理由**：替换 `static_dir` 是发布面板的常规动作
+    /// （整目录替换），而扩展产物由各模块产出。同一目录下，每次发布都会把
+    /// 全部模块界面删掉，表现成「全部 N 个扩展加载失败」。拆开后两者互不牵连。
+    ///
+    /// 缺省值在 [`AppState::new`] 里由 `static_dir` 推导（兄弟目录
+    /// `panel-extensions`），所以任何既有构造点都不必改。
+    pub extensions_dir: Arc<str>,
     /// Media library directory: Core 落盘的入站图片（`/media/<id>` 从这里读）。
     pub media_dir: Arc<str>,
     /// SSH 隧道管理器（SSH 接入的上游；媒体拉取/远端日志也经它）。
@@ -134,10 +143,15 @@ impl AppState {
         access_token: Arc<str>,
         tunnels: Arc<crate::ssh::SshTunnels>,
     ) -> Self {
+        // 扩展根目录先按 `static_dir` 的兄弟目录推导（与配置层的缺省一致），
+        // 需要时由 [`Self::with_extensions_dir`] 覆盖。
+        let default_extensions =
+            crate::config::sibling_extensions_dir(std::path::Path::new(static_dir.as_ref()));
         Self {
             registry,
             health: Arc::new(std::sync::RwLock::new(std::collections::HashMap::new())),
             static_dir,
+            extensions_dir: Arc::from(default_extensions.to_string_lossy().into_owned().as_str()),
             media_dir,
             tunnels,
             auth: crate::security::PanelAuth::new(access_token.to_string(), true),
@@ -161,6 +175,18 @@ impl AppState {
         } else {
             Arc::from(crate::config::normalize_base_path(trimmed).as_str())
         };
+        self
+    }
+
+    /// 指定模块 UI 扩展的根目录（`[server] extensions_dir` 非空时）。
+    ///
+    /// 空值忽略：`AppState::new` 已经按 `static_dir` 推导过一个合理缺省，
+    /// 把空串写回去只会得到"扩展全部读不到"，没有任何场景需要它。
+    pub fn with_extensions_dir(mut self, dir: impl AsRef<std::path::Path>) -> Self {
+        let dir = dir.as_ref();
+        if !dir.as_os_str().is_empty() {
+            self.extensions_dir = Arc::from(dir.to_string_lossy().into_owned().as_str());
+        }
         self
     }
 
@@ -354,7 +380,8 @@ pub async fn ws_handler(
     // 下行帧压缩（2026-11）：只在浏览器显式声明支持时开启（`frame_gzip=1`，
     // 见 web/src/ws-codec.ts 的能力探测）。不声明 = 明文透传，旧前端与
     // 命令行调试完全不受影响。
-    let frame_gzip = crate::ws_compress::client_accepts(params.get("frame_gzip").map(String::as_str));
+    let frame_gzip =
+        crate::ws_compress::client_accepts(params.get("frame_gzip").map(String::as_str));
     ws.max_message_size(WS_MAX_BYTES)
         .max_frame_size(WS_MAX_BYTES)
         .on_upgrade(move |socket| bridge(socket, state, peer.0, auth_epoch, gate, frame_gzip))

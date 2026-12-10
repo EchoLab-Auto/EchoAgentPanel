@@ -47,6 +47,35 @@ BINARY=""
 STATUS_FILE=""
 STATIC_DIR=""
 UPDATE_MODE=local
+
+# 模块 UI 扩展工具的解析（`deploy-extensions.sh`）。
+#
+# 三个候选，按"这份脚本离真相有多近"排序：源码仓里的（随部署更新）、与本脚本
+# 同级的（安装目录里复制过来的）、`redeploy-extensions.sh`（2026-12 之前手工
+# 放在安装目录里的老脚本，仍兼容）。都没有时**什么都不做**并返回 0——这让
+# "没装带界面的模块"的部署不受影响。
+EXTENSIONS_TOOL=""
+resolve_extensions_tool() {
+    local candidate
+    for candidate in \
+        "$SOURCE_DIR/scripts/deploy-extensions.sh" \
+        "$(dirname -- "${BASH_SOURCE[0]}")/deploy-extensions.sh" \
+        "$(dirname -- "${BASH_SOURCE[0]}")/redeploy-extensions.sh"; do
+        if [[ -f "$candidate" && -x "$candidate" ]]; then
+            EXTENSIONS_TOOL="$candidate"
+            return 0
+        fi
+    done
+    EXTENSIONS_TOOL=""
+    return 1
+}
+
+# 调用扩展工具；工具不存在时按"无事可做"成功返回。
+run_extension_tool() {
+    resolve_extensions_tool || return 0
+    EXTENSIONS_DIR=$(dirname -- "$STATIC_DIR")/panel-extensions \
+        "$EXTENSIONS_TOOL" "$@"
+}
 # 安装目录里保留多少个历史备份（`<binary>.bak-*` / `<binary>.rollback*` /
 # `<static-dir>*.bak-*` 目录）。每次安装/更新都会留下一版旧的二进制与静态
 # 目录，无人修剪时会持续堆积（实测 Core 侧一天内堆到 12 个 / 308 MiB）。
@@ -383,9 +412,17 @@ else
     if [[ "$installed" == "$TARGET" && -x "$BINARY" ]]; then
         missing_installed=""
         [[ -f "$STATIC_DIR/index.html" ]] || missing_installed="static"
-        # 刻意**不**用 "panel-extensions/ 缺失" 判坏：没装任何带界面的模块的
-        # 部署本来就没有这个目录，那样会让每次更新都白跑一遍完整构建。
-        # 目录被误删的情形由替换逻辑兜住（见下方的搬走/搬回）。
+        # 模块 UI 扩展：**只**在「有清单、却缺产物」时判坏。
+        #
+        # 没装任何带界面的模块的部署本来就没有扩展目录（清单也不存在），
+        # 那种情况 `--check` 直接返回 0，不会让每次更新都白跑一遍完整构建。
+        # 而"有清单、产物却没就位"正是 2026-12 那两次事故的形状：面板说
+        # 已是最新、界面上扩展全红。
+        if [[ -z "$missing_installed" ]]; then
+            if ! run_extension_tool --check >/dev/null 2>&1; then
+                missing_installed="module-ui extensions"
+            fi
+        fi
         if [[ -z "$missing_installed" ]]; then
             write_status current "already up to date" "$TARGET"
             FINALIZED=1
@@ -430,41 +467,44 @@ if [[ -d "$STATIC_DIR" ]]; then
     cp -a "$STATIC_DIR/." "$static_rollback/"
     ROLLBACK_STATIC="$static_rollback"
 fi
-# `panel-extensions/` 里是**模块自己的 UI 产物**，不属于 Panel 构建输出：
-# 整个替换静态目录会把它一起删掉，表现是"更新一次面板，所有模块界面消失"
-# （而 Core 里模块还好好的，日志无异常）。先搬走、换完再搬回。
-extensions_stash=""
-extensions_before=0
-if [[ -d "$STATIC_DIR/panel-extensions" ]]; then
-    extensions_before=$(find "$STATIC_DIR/panel-extensions" -mindepth 1 -maxdepth 1 -type d | wc -l)
-    extensions_stash="$(mktemp -d "$(dirname -- "$STATIC_DIR")/web.extensions.XXXXXX")"
-    cp -a "$STATIC_DIR/panel-extensions/." "$extensions_stash/"
-fi
-rm -rf "$STATIC_DIR"
-cp -a "$SOURCE_DIR/web/dist" "$STATIC_DIR"
-if [[ -n "$extensions_stash" ]]; then
-    rm -rf "$STATIC_DIR/panel-extensions"
-    cp -a "$extensions_stash" "$STATIC_DIR/panel-extensions"
-    rm -rf "$extensions_stash"
-    # 搬回后逐个核对：搬走 N 个、搬回必须还是 N 个，且每个目录都得有
-    # 入口 bundle。这一层是给"搬回静默失败"兜底的——那种部署在界面上只表现
-    # 为「面板 UI 扩展 0 个已加载、N 个失败」，而 Core 侧清单照发、日志无异常，
-    # 排查方向会被引到版本握手/import map 上（实测踩过），真正原因只是磁盘上
-    # 那几个 index.js 不见了。不改退出码：更新本身是成功的，扩展是模块的产物。
-    extensions_after=$(find "$STATIC_DIR/panel-extensions" -mindepth 1 -maxdepth 1 -type d | wc -l)
-    extension_missing=()
-    while IFS= read -r dir; do
-        [[ -f "$dir/index.js" ]] || extension_missing+=("$(basename -- "$dir")")
-    done < <(find "$STATIC_DIR/panel-extensions" -mindepth 1 -maxdepth 1 -type d)
-    if [[ "$extensions_after" -lt "$extensions_before" ]]; then
-        echo "⚠ 面板 UI 扩展搬回后数量减少（$extensions_before → $extensions_after）：$STATIC_DIR/panel-extensions" >&2
-    fi
-    if ((${#extension_missing[@]})); then
-        echo "⚠ 以下扩展目录缺少 index.js（设置页会显示为加载失败）：${extension_missing[*]}" >&2
-        echo "   重新部署：bash $(dirname -- "$BINARY")/redeploy-extensions.sh" >&2
+# 面板前端 → 原子替换。扩展产物**不在**这个目录里（2026-12 起是兄弟目录
+# `panel-extensions`，见 `echo-web-server` 的 `[server] extensions_dir`），
+# 所以这一步永远碰不到模块界面。
+#
+# 这里调 `deploy-web.sh` 而不是内联一遍 cp/rm：替换静态目录是**发布面板的唯一
+# 写入口**，散落在 update.sh / install.sh / 手工命令里各写一份，就是"某一条路
+# 少做了一步"的来源（2026-12 两次丢扩展都是手工整目录替换）。
+if [[ -x "$SOURCE_DIR/scripts/deploy-web.sh" ]]; then
+    ECHO_PANEL_STATIC_DIR="$STATIC_DIR" \
+        "$SOURCE_DIR/scripts/deploy-web.sh" --source "$SOURCE_DIR" --static-dir "$STATIC_DIR"
+elif [[ -x "$(dirname -- "${BASH_SOURCE[0]}")/deploy-web.sh" ]]; then
+    "$(dirname -- "${BASH_SOURCE[0]}")/deploy-web.sh" --source "$SOURCE_DIR" --static-dir "$STATIC_DIR"
+else
+    # 兜底：老部署（安装目录里还没有 deploy-web.sh）。搬走扩展再替换，行为与
+    # 2026-12 之前一致；下一次更新会把脚本补齐。
+    if [[ -d "$STATIC_DIR/panel-extensions" ]]; then
+        legacy_extensions="$(mktemp -d "$(dirname -- "$STATIC_DIR")/web.extensions.XXXXXX")"
+        cp -a "$STATIC_DIR/panel-extensions/." "$legacy_extensions/"
+        rm -rf "$STATIC_DIR"
+        cp -a "$SOURCE_DIR/web/dist" "$STATIC_DIR"
+        mkdir -p "$STATIC_DIR/panel-extensions"
+        cp -a "$legacy_extensions/." "$STATIC_DIR/panel-extensions/"
+        rm -rf "$legacy_extensions"
+    else
+        rm -rf "$STATIC_DIR"
+        cp -a "$SOURCE_DIR/web/dist" "$STATIC_DIR"
     fi
 fi
 STATIC_REPLACED=1
+
+# 模块 UI 扩展就位（幂等；没有清单时是无操作）。这一步是**自愈**：即使扩展
+# 产物被别的东西删了，一次更新也能补回来——判据与快路径里那个 `--check` 同源。
+if run_extension_tool; then
+    :
+else
+    echo "⚠ 模块 UI 扩展部署失败（界面可能显示「全部 N 个扩展加载失败」）" >&2
+    echo "   手工修：bash $(dirname -- "${BASH_SOURCE[0]}")/deploy-extensions.sh" >&2
+fi
 # 替换完成后立即修剪历史备份（保留最近 N 个，见 prune_backups）。
 prune_backups || true
 
@@ -506,6 +546,16 @@ if [[ -f "$SOURCE_DIR/scripts/update.sh" ]]; then
     install -m 755 "$SOURCE_DIR/scripts/update.sh" "$updater_temporary"
     mv -f "$updater_temporary" "$updater"
     UPDATER_REPLACED=1
+    # 发布工具一起刷到安装目录：`update.sh` 会在源码树不可用时退回调用同级副本
+    # （见 `resolve_extensions_tool`）。漏了这一步，装完第一件事就是调用失败。
+    for helper in deploy-web.sh deploy-extensions.sh; do
+        if [[ -f "$SOURCE_DIR/scripts/$helper" ]]; then
+            helper_target="$(dirname -- "$BINARY")/$helper"
+            helper_temporary=$(mktemp "${helper_target}.new.XXXXXX")
+            install -m 755 "$SOURCE_DIR/scripts/$helper" "$helper_temporary"
+            mv -f "$helper_temporary" "$helper_target"
+        fi
+    done
 fi
 
 PHASE=committing

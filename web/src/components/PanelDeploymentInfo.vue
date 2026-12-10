@@ -16,7 +16,7 @@
 //! 前端产物在安装前缀（`installed`）、在 git checkout 里（`source`）、或者
 //! 都不是（`unknown`）。
 
-import { onMounted, ref } from 'vue';
+import { computed, onMounted, ref } from 'vue';
 import NeumorphismButton from '@echolab-auto/ui-frame/components/NeumorphismButton';
 import NeumorphismCard from '@echolab-auto/ui-frame/components/NeumorphismCard';
 import NeumorphismTag from '@echolab-auto/ui-frame/components/NeumorphismTag';
@@ -24,6 +24,9 @@ import { panelIdentity, resetPanelIdentityCache, type PanelIdentityView } from '
 
 const loading = ref(true);
 const view = ref<PanelIdentityView | null>(null);
+
+/** 磁盘上缺 `index.js` 的扩展（后端扫盘得到的事实，不是推断）。 */
+const brokenExtensions = computed(() => view.value?.extensions_broken ?? []);
 
 /** 形态：内嵌模块（随 Core 进程）还是独立外壳。旧后端缺字段时按独立处理
  *  ——独立是历史形态，内嵌才是 2026-11 之后新增的。 */
@@ -116,6 +119,21 @@ onMounted(() => {
         <span class="dep-mono dep-path">{{ text(view?.static_dir, '（未知目录）') }}</span>
       </div>
       <div class="dep-note">{{ layoutInfo().note }}</div>
+
+      <div class="dep-row">
+        <span class="dep-row__label">模块 UI 扩展</span>
+        <NeumorphismTag :variant="brokenExtensions.length ? 'error' : 'default'">
+          {{ (view?.extensions_ready ?? []).length }} 个就位<template v-if="brokenExtensions.length"
+            >，{{ brokenExtensions.length }} 个缺入口</template
+          >
+        </NeumorphismTag>
+        <span class="dep-mono dep-path">{{ text(view?.extensions_dir, '（旧布局：在前端产物目录里）') }}</span>
+      </div>
+      <div class="dep-note">
+        模块界面由**各模块自己**构建并部署到这个目录——它和面板产物分开，
+        所以更新面板不会删掉它。缺入口文件时界面会显示「扩展加载失败」，在服务器上跑
+        <code>scripts/deploy-extensions.sh</code> 即可补部署。
+      </div>
 
       <div class="dep-row">
         <span class="dep-row__label">Panel 版本</span>

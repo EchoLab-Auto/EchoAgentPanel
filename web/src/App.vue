@@ -2,7 +2,7 @@
 //! 应用壳：NeumorphismLayout（`show-header` + `height="100%"`；**不使用库的 sider 槽位**——
 //! 原左侧边栏已移除，卡片改由会话视图内的 chat-rail 双列承载）+ 主视图 + 弹窗 + toast 桥。
 
-import { computed, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { lazy } from './lazy';
 import NeumorphismButton from '@echolab-auto/ui-frame/components/NeumorphismButton';
 import NeumorphismLayout from '@echolab-auto/ui-frame/components/NeumorphismLayout';
@@ -301,7 +301,8 @@ setupPanelExtensions({
 // Core 登记 URL；这里在首次连上后拉清单并 import()。必须在
 // `setupPanelExtensions` **之后**——扩展在 import 时就会 `registerPanelExtension`，
 // 那时 app context 必须已经就位（否则 `hooks.setup` 要等下一次注册才跑）。
-startPanelUiLoading();
+const stopPanelUiLoading = startPanelUiLoading();
+onBeforeUnmount(stopPanelUiLoading);
 // 自定义背景图（2026-11）：**异步**（图存 IndexedDB，读出来要 await）。
 // 放在 setup 顶层而不是 onMounted：越早开始，图越快就位。`initPanelBackground`
 // 自己保证"图没就绪就不设属性"，所以不会出现"透明但没图"的怪帧。

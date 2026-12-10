@@ -95,6 +95,25 @@ pub struct ServerSection {
     /// 关掉后前缀之外的请求一律 404，不会落进 SPA 兜底变成「什么都返回 200」。
     #[serde(default = "default_true")]
     pub serve_root: bool,
+    /// 模块 UI 扩展 bundle 的根目录（2026-12）。
+    ///
+    /// 为什么单独一个根：`static_dir` 是**面板自己的构建产物**，发布面板的方式
+    /// 是整目录替换（`rm -rf web && cp -a dist web`）。扩展产物却由**各模块**
+    /// 产出、落地在 `<static_dir>/panel-extensions/` —— 于是每发布一次面板就
+    /// 顺手删掉全部模块界面，界面上只表现成「全部 N 个扩展加载失败」，而 Core
+    /// 里模块一切正常（清单照发、日志无异常）。这类事故已发生过两次
+    /// （2026-12-07、2026-12-10）。
+    ///
+    /// 拆成**兄弟目录**之后，替换 `static_dir` 再也碰不到扩展。
+    ///
+    /// 留空 = 自动取 `static_dir` 的兄弟目录 `panel-extensions`
+    /// （`web/dist` → `web/panel-extensions`，安装布局下则是
+    /// `<prefix>/libexec/echo-agent-panel/panel-extensions`）。
+    ///
+    /// 兼容：请求 `panel-extensions/*` 在新根找不到时会回退读
+    /// `<static_dir>/panel-extensions`，所以升级**不需要**迁移磁盘上的旧布局
+    /// （`scripts/deploy-web.sh` 会顺手搬过去）。
+    pub extensions_dir: String,
 }
 
 fn default_base_path() -> String {
@@ -116,6 +135,7 @@ impl Default for ServerSection {
             require_token: true,
             base_path: default_base_path(),
             serve_root: true,
+            extensions_dir: String::new(),
         }
     }
 }
@@ -164,6 +184,33 @@ impl ServerSection {
     /// 语义上是两个地址，浏览器对前者做相对解析会退到 `/`。
     pub fn effective_base_path(&self) -> String {
         normalize_base_path(&self.base_path)
+    }
+
+    /// 模块 UI 扩展的根目录。
+    ///
+    /// 配置为空时取 `static_dir` 的**兄弟**目录 `panel-extensions`：面板产物与
+    /// 模块产物从此不在同一棵子树下，整目录替换面板不会再删掉扩展（见字段文档）。
+    pub fn effective_extensions_dir(&self, static_dir: &std::path::Path) -> std::path::PathBuf {
+        let configured = self.extensions_dir.trim();
+        if !configured.is_empty() {
+            return std::path::PathBuf::from(configured);
+        }
+        sibling_extensions_dir(static_dir)
+    }
+}
+
+/// `static_dir` 的兄弟目录 `panel-extensions`。
+///
+/// `web/dist` → `web/panel-extensions`；`/x/libexec/echo-agent-panel/web` →
+/// `/x/libexec/echo-agent-panel/panel-extensions`。
+///
+/// 没有父目录的极端输入（`static_dir = ""` 或 `/`）退化为
+/// `<static_dir>/panel-extensions`——函数不返回错误，因为调用方是静态文件
+/// 服务路径，那里唯一的后果就是"扩展读不到"，不该升级成启动失败。
+pub fn sibling_extensions_dir(static_dir: &std::path::Path) -> std::path::PathBuf {
+    match static_dir.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => parent.join("panel-extensions"),
+        _ => static_dir.join("panel-extensions"),
     }
 }
 
@@ -402,6 +449,41 @@ mod tests {
         assert_eq!(normalize_base_path("/agent-panel/"), "/agent-panel/");
         assert_eq!(normalize_base_path("//agent-panel//"), "/agent-panel/");
         assert_eq!(normalize_base_path("a/b"), "/a/b/");
+    }
+
+    /// 扩展产物目录默认落在 `static_dir` 的**兄弟**目录。
+    ///
+    /// 这条钉的是 2026-12 两次「全部扩展加载失败」的结构性修复：面板产物整目录
+    /// 替换（`rm -rf web && cp -a dist web`）不该碰到模块产物，所以两者不能是
+    /// 父子关系。
+    #[test]
+    fn extensions_dir_defaults_to_sibling_of_static_dir() {
+        let server = ServerSection::default();
+        assert!(server.extensions_dir.is_empty(), "缺省不写 = 自动推导");
+        assert_eq!(
+            server.effective_extensions_dir(std::path::Path::new("web/dist")),
+            std::path::PathBuf::from("web/panel-extensions")
+        );
+        assert_eq!(
+            server
+                .effective_extensions_dir(std::path::Path::new("/x/libexec/echo-agent-panel/web")),
+            std::path::PathBuf::from("/x/libexec/echo-agent-panel/panel-extensions")
+        );
+        // 极端的无父目录输入不 panic，退化为子目录（读不到扩展而已）。
+        assert_eq!(
+            server.effective_extensions_dir(std::path::Path::new("/")),
+            std::path::PathBuf::from("/panel-extensions")
+        );
+
+        // 显式配置优先（自定义布局 / NFS 挂载 / 反代另一台机器的静态站）。
+        let explicit = ServerSection {
+            extensions_dir: " /srv/module-ui ".to_string(),
+            ..ServerSection::default()
+        };
+        assert_eq!(
+            explicit.effective_extensions_dir(std::path::Path::new("web/dist")),
+            std::path::PathBuf::from("/srv/module-ui")
+        );
     }
 
     /// 缺省是根：不写 `base_path` 的部署必须与历史行为一致。

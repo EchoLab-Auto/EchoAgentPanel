@@ -51,6 +51,13 @@ export interface PanelIdentityView {
   bind?: string;
   /** 子路径部署时是否同时接受根路径入口。 */
   serve_root?: boolean;
+  /** 模块 UI 扩展的根目录（绝对路径；2026-12）。缺字段 = 旧后端（扩展那时在
+   *  `static_dir/panel-extensions` 里）。 */
+  extensions_dir?: string;
+  /** 磁盘上只有目录、缺 `index.js` 的扩展 id（这些一定会加载失败）。 */
+  extensions_broken?: string[];
+  /** 磁盘上真正有入口文件的扩展 id。 */
+  extensions_ready?: string[];
 }
 
 /** 发现节流：两轮发现之间的最短间隔（目录事件可能很密）。 */
