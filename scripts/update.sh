@@ -434,7 +434,9 @@ fi
 # 整个替换静态目录会把它一起删掉，表现是"更新一次面板，所有模块界面消失"
 # （而 Core 里模块还好好的，日志无异常）。先搬走、换完再搬回。
 extensions_stash=""
+extensions_before=0
 if [[ -d "$STATIC_DIR/panel-extensions" ]]; then
+    extensions_before=$(find "$STATIC_DIR/panel-extensions" -mindepth 1 -maxdepth 1 -type d | wc -l)
     extensions_stash="$(mktemp -d "$(dirname -- "$STATIC_DIR")/web.extensions.XXXXXX")"
     cp -a "$STATIC_DIR/panel-extensions/." "$extensions_stash/"
 fi
@@ -444,6 +446,23 @@ if [[ -n "$extensions_stash" ]]; then
     rm -rf "$STATIC_DIR/panel-extensions"
     cp -a "$extensions_stash" "$STATIC_DIR/panel-extensions"
     rm -rf "$extensions_stash"
+    # 搬回后逐个核对：搬走 N 个、搬回必须还是 N 个，且每个目录都得有
+    # 入口 bundle。这一层是给"搬回静默失败"兜底的——那种部署在界面上只表现
+    # 为「面板 UI 扩展 0 个已加载、N 个失败」，而 Core 侧清单照发、日志无异常，
+    # 排查方向会被引到版本握手/import map 上（实测踩过），真正原因只是磁盘上
+    # 那几个 index.js 不见了。不改退出码：更新本身是成功的，扩展是模块的产物。
+    extensions_after=$(find "$STATIC_DIR/panel-extensions" -mindepth 1 -maxdepth 1 -type d | wc -l)
+    extension_missing=()
+    while IFS= read -r dir; do
+        [[ -f "$dir/index.js" ]] || extension_missing+=("$(basename -- "$dir")")
+    done < <(find "$STATIC_DIR/panel-extensions" -mindepth 1 -maxdepth 1 -type d)
+    if [[ "$extensions_after" -lt "$extensions_before" ]]; then
+        echo "⚠ 面板 UI 扩展搬回后数量减少（$extensions_before → $extensions_after）：$STATIC_DIR/panel-extensions" >&2
+    fi
+    if ((${#extension_missing[@]})); then
+        echo "⚠ 以下扩展目录缺少 index.js（设置页会显示为加载失败）：${extension_missing[*]}" >&2
+        echo "   重新部署：bash $(dirname -- "$BINARY")/redeploy-extensions.sh" >&2
+    fi
 fi
 STATIC_REPLACED=1
 # 替换完成后立即修剪历史备份（保留最近 N 个，见 prune_backups）。

@@ -191,6 +191,27 @@ cp -a dist/. <static_dir>/panel-extensions/echo-agent.workspace/
 `install.sh` / `update.sh` 在替换静态目录时会原样保留 `panel-extensions/`
 （否则一次面板更新就会把所有模块界面删掉，而 Core 日志里毫无异常）。
 
+### 这个目录丢了会怎样（以及怎么确认）
+
+**症状**：设置 → 概览 →「面板 UI 扩展」显示「0 个已加载，N 个失败」，
+展开后每条都是 `Failed to fetch dynamically imported module: …/panel-extensions/<id>/index.js`。
+
+**看不到的症状**：Core 侧一切正常——扩展清单照发（`echo-agent.panel-ui/list` 回
+N 条、`sdk_version` 对得上）、模块日志无异常。所以排查很容易被引到「版本握手」
+或 import map 上，而真正的原因只是磁盘上那几个 `index.js` 不见了。
+
+**一句话确认**：
+
+```bash
+curl -s -o /dev/null -w '%{http_code}\n' \
+  http://127.0.0.1:8080/panel-extensions/echo-agent.workspace/index.js
+# 404 = 目录丢了 / 拷错位置；200 = 服务端正常，问题在浏览器缓存或版本握手
+```
+
+**怎么丢的**：`update.sh` 有「先搬走、换完搬回」的保护，但**手工整目录替换**
+（`rm -rf web && cp -a dist web`）会把它一起删掉。`update.sh` 现在会在搬回后
+核对目录数与每个入口文件，缺了就打 warn 并指向修复脚本。
+
 注册与加载的完整链路见 Core 仓 `document/modules/panel-service.md`。
 
 ## 本地验证
