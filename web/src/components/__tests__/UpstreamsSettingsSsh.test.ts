@@ -82,10 +82,11 @@ describe('上游表单 · SSH 接入', () => {
     const wrapper = mount(UpstreamsSettings);
     await flushPromises();
     const item = wrapper.find('.up-item');
-    expect(item.text()).toContain('ssh://root@203.0.113.7:22 → 127.0.0.1:3132');
+    // 地址不再带 `ssh://` 前缀（同行已有 SSH 徽标表达接入方式，前缀只会挤掉真正的信息）
+    expect(item.text()).toContain('root@203.0.113.7:22 → 127.0.0.1:3132');
     expect(item.text()).toContain('SSH');
+    // SSH 接入只报隧道阶段，不再「已连接·隧道已连接」说两遍
     expect(item.text()).toContain('隧道已连接');
-    wrapper.unmount();
   });
 
   it('SSH 模式提交：载荷含 ssh 段、url 置空', async () => {

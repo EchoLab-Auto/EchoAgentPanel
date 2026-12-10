@@ -10,6 +10,9 @@
 //! 2. **紧凑**（用户报「一个 core 卡片占一行太多了」）：列表是自适应网格
 //!    （宽屏 2-3 列），每张卡片两行（名称行 + 元信息行），不再有独占一行、
 //!    内含 32px 固定健康占位的三段式大卡。
+//! 3. **两层信息**（2026-12 卡片重排）：身份行（状态点 · 名称 · 标签 …… 操作）
+//!    与运行态行（地址 …… 连通性 · 认证 · 探活时间）各自两端对齐；操作钮降为
+//!    ghost 第二层动作；离线卡片带 `up-item--offline` 底色，一眼分出不通的那台。
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { flushPromises, mount } from '@vue/test-utils';
@@ -171,14 +174,46 @@ describe('上游列表 · 紧凑网格布局', () => {
     expect(head.text()).toContain('core');
     expect(head.text()).toContain('自动');
     expect(head.findAll('button').map((b) => b.text())).toEqual(['编辑', '删除']);
-    // 第二行：地址 + 连通性 + 认证
+    // 第二行：地址 + 连通性（认证通过是正常态，不占位；失败才出血）
     expect(meta.text()).toContain('ws://10.0.0.2:3132');
     expect(meta.text()).toContain('已连接');
-    expect(meta.text()).toContain('认证通过');
+    expect(meta.text()).not.toContain('认证通过');
     // 地址恒带全量 title（窄了就省略，悬停可读）
     expect(meta.find('.up-item__url').attributes('title')).toBe('ws://10.0.0.2:3132');
     // 旧的固定高度健康块已移除
     expect(item.find('.up-item-health').exists()).toBe(false);
+    wrapper.unmount();
+  });
+
+  it('认证徽标只在异常时出现（通过 = 正常态，不占运行态行的宽度）', async () => {
+    payload.list = [
+      directUpstream('core'),
+      directUpstream('bad-token', { auth: 'failed' }),
+      directUpstream('fresh-token', { auth: 'pending', token_set: false }),
+    ];
+    const wrapper = mount(UpstreamsSettings);
+    await flushPromises();
+    const [, failed, fresh] = wrapper.findAll('.up-item');
+    expect(failed.text()).toContain('认证失败');
+    expect(fresh.text()).toContain('无令牌');
+    wrapper.unmount();
+  });
+
+  it('卡片按连通性带状态类；探活时间只在有过探活时占位（HH:MM）', async () => {
+    payload.list = [
+      directUpstream('core'),
+      directUpstream('gpu', { online: false, connectivity: 'offline' }),
+      directUpstream('fresh', { last_checked: 0 }),
+    ];
+    const wrapper = mount(UpstreamsSettings);
+    await flushPromises();
+    const items = wrapper.findAll('.up-item');
+    expect(items[0].classes()).toContain('up-item--online');
+    expect(items[1].classes()).toContain('up-item--offline');
+    // 时间只到分钟、24 小时制（秒与 AM/PM 会把同一行的地址挤成省略号）
+    expect(items[0].find('.up-item__time').text()).toMatch(/^\d{2}:\d{2}$/);
+    // 从未探活过的不渲染空时间片（否则是占位幽灵）
+    expect(items[2].find('.up-item__time').exists()).toBe(false);
     wrapper.unmount();
   });
 

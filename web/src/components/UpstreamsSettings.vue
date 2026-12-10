@@ -68,11 +68,22 @@ function sshPhaseMeta(u: UpstreamStatus): { status: 'online' | 'offline' | 'busy
   }
 }
 
-/** 认证文案与徽标变体。 */
-function authMeta(u: UpstreamStatus): { variant: 'success' | 'error' | 'default'; label: string } {
+/** 运行态行展示的连通性（SSH 接入读隧道阶段，直连读 WS 连通性）。 */
+function healthMeta(u: UpstreamStatus): { status: 'online' | 'offline' | 'busy'; label: string } {
+  return u.access === 'ssh' ? sshPhaseMeta(u) : connectivityMeta(u);
+}
+
+/**
+ * 认证徽标——**只在需要被看见时**返回（通过 = 正常态，返回 null 不占位）。
+ *
+ * 卡片上「已连接 + 认证通过」是同一件事的两句话：认证过了链路才通。每张卡都
+ * 挂一枚「认证通过」标签，等于把唯一该被注意的「认证失败」淹没在一片绿色里，
+ * 同时白吃掉运行态行约 68px 的宽度（实测那点宽度正是长地址变省略号的原因）。
+ */
+function authBadge(u: UpstreamStatus): { variant: 'error' | 'default'; label: string } | null {
   switch (u.auth) {
     case 'ok':
-      return { variant: 'success', label: '认证通过' };
+      return null;
     case 'failed':
       return { variant: 'error', label: '认证失败' };
     default:
@@ -80,16 +91,35 @@ function authMeta(u: UpstreamStatus): { variant: 'success' | 'error' | 'default'
   }
 }
 
+/** 完整探活时间（悬停提示用；含日期精度由浏览器决定）。 */
 function formatChecked(unix: number): string {
   if (!unix) return '';
   const d = new Date(unix * 1000);
   return d.toLocaleTimeString();
 }
 
-/** 列表行地址展示：直连 = WS 地址；SSH = ssh://… → 远端 management 端口。 */
+/**
+ * 卡片上显示的探活时间：只到分钟、24 小时制。
+ *
+ * 卡片里这一格是「这条链路多久没动过」的粗粒度参照，秒与 AM/PM 既挤又无用
+ * （实测 `3:03:26 AM` 要占 11 个字符，把地址挤成省略号）。
+ */
+function formatCheckedShort(unix: number): string {
+  if (!unix) return '';
+  const d = new Date(unix * 1000);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+/**
+ * 列表行地址展示：直连 = WS 地址；SSH = user@host:port → 远端 management 端口。
+ *
+ * SSH 前缀 `ssh://` 已由同一行的 SSH 标签表达，留着只是白占宽度
+ * （卡宽 430 时那一行本来就要靠省略号让位）。
+ */
 function addressOf(u: UpstreamStatus): string {
   if (u.access === 'ssh' && u.ssh) {
-    return `ssh://${u.ssh.user}@${u.ssh.host}:${u.ssh.port} → 127.0.0.1:${u.ssh.remote_port}`;
+    return `${u.ssh.user}@${u.ssh.host}:${u.ssh.port} → 127.0.0.1:${u.ssh.remote_port}`;
   }
   return u.url || '（未配置地址）';
 }
@@ -384,8 +414,16 @@ onMounted(() => {
     </div>
     <div v-else-if="!list.length" class="up-loading-hint">正在读取 Core 连接…</div>
     <div v-else class="up-grid">
-      <NeumorphismCard v-for="u in list" :key="u.name" no-padding class="up-item">
-        <!-- 第一行：状态点 · 名称 · 来源标签 …… 操作 -->
+      <NeumorphismCard
+        v-for="u in list"
+        :key="u.name"
+        no-padding
+        :radius="12"
+        hoverable
+        class="up-item"
+        :class="`up-item--${connectivityMeta(u).status}`"
+      >
+        <!-- 第一行（身份层）：状态点 · 名称 · 来源标签 …… 操作 -->
         <div class="up-item__head">
           <NeumorphismStatusDot :status="connectivityMeta(u).status" :size="8" />
           <span class="up-item__name" :title="u.name">{{ u.name }}</span>
@@ -401,18 +439,28 @@ onMounted(() => {
           >自动</NeumorphismTag>
           <span class="up-item__grow" />
           <div class="up-item__actions">
-            <NeumorphismButton :size="26" @click="openEdit(u)">编辑</NeumorphismButton>
-            <NeumorphismButton :size="26" @click="remove(u.name)">删除</NeumorphismButton>
+            <NeumorphismButton :size="24" variant="ghost" @click="openEdit(u)">编辑</NeumorphismButton>
+            <NeumorphismButton
+              :size="24"
+              variant="ghost"
+              class="up-item__act--danger"
+              @click="remove(u.name)"
+            >删除</NeumorphismButton>
           </div>
         </div>
-        <!-- 第二行：地址 · 连通性 · 认证 · 探活时间（单行，地址让位） -->
+        <!-- 第二行（运行态层）：地址 · 连通性 · 认证 · 探活时间（单行，地址让位） -->
         <div class="up-item__meta">
           <span class="up-item__url" :title="addressOf(u)">{{ addressOf(u) }}</span>
-          <span class="up-item__health" :title="`探活时间 ${formatChecked(u.last_checked) || '—'}`">
-            <NeumorphismSpinner v-if="u.connectivity === 'connecting'" :size="14" />
-            {{ connectivityMeta(u).label }}<template v-if="u.access === 'ssh'">·{{ sshPhaseMeta(u).label }}</template>
+          <span
+            class="up-item__health"
+            :class="`up-item__health--${healthMeta(u).status}`"
+            :title="`探活时间 ${formatChecked(u.last_checked) || '—'}`"
+          >
+            <NeumorphismSpinner v-if="u.connectivity === 'connecting'" :size="12" />
+            {{ healthMeta(u).label }}
           </span>
-          <NeumorphismTag :variant="authMeta(u).variant" :size="11">{{ authMeta(u).label }}</NeumorphismTag>
+          <NeumorphismTag v-if="authBadge(u)" :variant="authBadge(u)!.variant" :size="11">{{ authBadge(u)!.label }}</NeumorphismTag>
+          <span v-if="formatCheckedShort(u.last_checked)" class="up-item__time">{{ formatCheckedShort(u.last_checked) }}</span>
         </div>
         <!-- 错误只在真有的时候占一行（占位式隐藏会让卡片高度在有无错误间跳） -->
         <div v-if="u.last_error" class="up-item__err" :title="u.last_error">{{ u.last_error }}</div>
@@ -441,11 +489,12 @@ onMounted(() => {
 .up-error { color: var(--nm-color-error); font-size: 12px; }
 .up-form-actions { display: flex; justify-content: flex-end; gap: 8px; }
 /* 紧凑网格（2026-10 布局改）：宽屏一列放 2-3 个上游。
-   `minmax(min(100%, 340px), 1fr)` 让窄屏自动退化为单列，不需要媒体查询。 */
+   `minmax(min(100%, 340px), 1fr)` 让窄屏自动退化为单列，不需要媒体查询。
+   间距 10px：卡片自身已有 12px 圆角与凸起阴影，8px 时相邻两卡的投影会粘连。 */
 .up-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr));
-  gap: 8px;
+  gap: 10px;
   align-items: start;
 }
 .up-empty { display: flex; justify-content: center; }
@@ -455,41 +504,71 @@ onMounted(() => {
   padding: 10px 2px;
 }
 
-/* 单个上游：两行（名称行 + 元信息行），错误只在有时加一行。
-   高度 ≈ 26（名称行，按钮 26px 撑开）+ 18（元信息行）+ padding 16 ≈ 60px，
-   旧的固定 32px 健康占位与 68px min-height 都已去掉。 */
+/* 单个上游：两层信息（身份行 + 运行态行），错误只在有时加一行。
+   身份行 = 状态点 · 名称 · 标签 …… 操作（右侧贴边）；
+   运行态行 = 地址 …… 连通性 · 认证 · 探活时间（同样右对齐）。
+   两行的**左边缘对齐**（运行态行让出状态点宽度），右边缘由两端对齐收齐，
+   整张卡片因此有两条可扫读的竖直基线，而不是两行各自漂移。 */
 .up-item {
+  position: relative;
   display: flex;
   flex-direction: column;
-  gap: 3px;
-  padding: 7px 10px;
+  gap: 6px;
+  padding: 10px 12px;
   min-width: 0;
+}
+/* 离线卡片：极淡的错误底色（3% 混白/混黑都跟随主题），一眼分出「这台不通」。
+   特异性 `.up-item.up-item--offline` 高于组件自身的 `.nm-card`。 */
+.up-item.up-item--offline {
+  background-color: color-mix(in srgb, var(--nm-color-error) 4%, var(--nm-surface-color));
 }
 .up-item__head {
   display: flex;
   align-items: center;
   gap: 6px;
   min-width: 0;
+  min-height: 24px;
 }
+/* 名称是这一行的主语：不再有 46% 上限，靠 flex 收缩 + 省略号让步，
+   空间先给名称，标签与按钮（flex-shrink: 0）不会被挤没。 */
 .up-item__name {
-  font-size: 13px;
+  flex: 0 1 auto;
+  min-width: 0;
+  font-size: 13.5px;
   font-weight: 600;
+  line-height: 1.25;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  max-width: 46%;
 }
-.up-item__grow { flex: 1 1 auto; min-width: 4px; }
-.up-item__actions { display: flex; gap: 4px; flex-shrink: 0; }
+.up-item__grow { flex: 1 1 auto; min-width: 8px; }
+.up-item__actions { display: flex; gap: 2px; flex-shrink: 0; }
+/* 操作是卡片里的**第二层**动作：ghost 无阴影，默认不抢名称与状态。
+   24px 高（默认 raised 26 档实测 34px，占去卡片近一半高度）。
+   只在精确指针（鼠标）上压缩尺寸；触屏保持组件的 44px 可点区。 */
+@media (hover: hover) and (pointer: fine) {
+  .up-item__actions :deep(.nm-button) {
+    min-height: 24px;
+    height: 24px;
+    padding: 0 8px;
+    font-size: 12px;
+    box-shadow: none;
+  }
+}
+.up-item__act--danger:hover {
+  color: var(--nm-color-error, #d64545);
+}
 
+/* 运行态行：11.5px，比身份行低一档；与名称左对齐。 */
 .up-item__meta {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   min-width: 0;
+  padding-left: 14px; /* = 状态点 8px + 间距 6px：与名称左边缘对齐 */
   font-size: 12px;
   color: var(--nm-text-secondary, #888);
-  /* 标签（20px）比这一行文字高：固定行高免得随标签有无而抖 */
+  /* 标签比这一行文字高：固定行高免得随标签有无而抖 */
   min-height: 20px;
 }
 /* 地址是第一让位者：窄了就省略，悬停有全量 */
@@ -500,16 +579,27 @@ onMounted(() => {
   text-overflow: ellipsis;
   white-space: nowrap;
   font-family: var(--nm-font-mono, monospace);
-  opacity: 0.85;
+  font-size: 12px;
+  opacity: 0.75;
 }
 .up-item__health {
   display: inline-flex;
   align-items: center;
-  gap: 3px;
+  gap: 4px;
   flex: 0 0 auto;
   white-space: nowrap;
 }
+/* 连通性用色区分（状态点之外的第二重信号）：通了绿、断了红、连接中保持次要色 */
+.up-item__health--online { color: var(--nm-color-success, #27ae60); }
+.up-item__health--offline { color: var(--nm-color-error, #d64545); }
+.up-item__time {
+  flex: 0 0 auto;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.6;
+}
 .up-item__err {
+  padding-left: 14px; /* 与名称 / 地址同一条左基线 */
   font-size: 12px;
   color: var(--nm-color-error, #d64545);
   overflow: hidden;
@@ -517,9 +607,9 @@ onMounted(() => {
   white-space: nowrap;
 }
 
-/* 窄屏（手机/窄侧栏）：单列，且两行里的次要信息允许换行不挤成一坨 */
+/* 窄屏（手机/窄侧栏）：单列，且运行态行允许换行不挤成一坨 */
 @media (max-width: 520px) {
   .up-item__meta { flex-wrap: wrap; row-gap: 2px; }
-  .up-item__name { max-width: 40%; }
+  .up-item__url { flex: 1 1 100%; }
 }
 </style>
