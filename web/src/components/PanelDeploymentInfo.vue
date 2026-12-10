@@ -122,16 +122,24 @@ onMounted(() => {
 
       <div class="dep-row">
         <span class="dep-row__label">模块 UI 扩展</span>
-        <NeumorphismTag :variant="brokenExtensions.length ? 'error' : 'default'">
+        <!-- 旧后端不报这几个字段：那时说"0 个就位"是**假话**（扩展其实好着，
+             只是住在 static_dir 里）。缺字段就只给路径，不报计数。 -->
+        <NeumorphismTag
+          v-if="view?.extensions_dir"
+          :variant="brokenExtensions.length ? 'error' : 'default'"
+        >
           {{ (view?.extensions_ready ?? []).length }} 个就位<template v-if="brokenExtensions.length"
             >，{{ brokenExtensions.length }} 个缺入口</template
           >
         </NeumorphismTag>
-        <span class="dep-mono dep-path">{{ text(view?.extensions_dir, '（旧布局：在前端产物目录里）') }}</span>
+        <NeumorphismTag v-else variant="default">旧布局</NeumorphismTag>
+        <span class="dep-mono dep-path">{{
+          text(view?.extensions_dir, '（在前端产物目录里：static_dir/panel-extensions）')
+        }}</span>
       </div>
       <div class="dep-note">
-        模块界面由**各模块自己**构建并部署到这个目录——它和面板产物分开，
-        所以更新面板不会删掉它。缺入口文件时界面会显示「扩展加载失败」，在服务器上跑
+        模块界面由各模块自己构建、部署到这个目录；它和面板产物分开，所以更新面板不会删掉它。
+        缺入口文件时界面会显示「扩展加载失败」，在服务器上跑
         <code>scripts/deploy-extensions.sh</code> 即可补部署。
       </div>
 

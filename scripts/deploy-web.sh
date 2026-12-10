@@ -97,11 +97,16 @@ fi
 echo "==> 面板前端 → $STATIC_DIR"
 echo "==> 模块扩展根 → $EXTENSIONS_DIR（本脚本不写它）"
 
-# ── ① 旧布局迁移（一次性） ───────────────────────────────────────────────
+# ── ① 旧布局迁移（一次性，且**不删**旧副本） ───────────────────────────
 #
 # 旧部署把扩展放在 `<static_dir>/panel-extensions/`。搬去兄弟目录之后，替换
-# static_dir 就再也碰不到它。已有新根时**合并**而不是覆盖：新根里的同名目录
+# `static_dir` 就再也碰不到它。已有新根时**合并**而不是覆盖：新根里的同名目录
 # 优先保留（它更新），旧根里多出来的补进去。
+#
+# 旧副本在替换后**会补一份回去**（见步骤 ③）：正在运行的那个二进制可能还是
+# 老版本（只认旧布局），而"发布静态产物"与"换二进制"往往不是同一动作——不补的
+# 话，老进程的界面会立刻全红而新进程根本没启动（实测踩过一次：只跑本脚本，
+# 当前面板的 4 个扩展一起 404）。
 LEGACY="$STATIC_DIR/panel-extensions"
 if [[ -d "$LEGACY" ]]; then
     echo "==> 迁移旧布局扩展：$LEGACY → $EXTENSIONS_DIR"
@@ -111,7 +116,6 @@ if [[ -d "$LEGACY" ]]; then
         mkdir -p "$EXTENSIONS_DIR"
         # `cp -an`：不覆盖已存在（新）的同名文件；`-p` 保时间戳（ETag 用得到）。
         cp -a -n "$LEGACY/." "$EXTENSIONS_DIR/" 2>/dev/null || cp -a "$LEGACY/." "$EXTENSIONS_DIR/"
-        rm -rf "$LEGACY"
     fi
 fi
 
@@ -167,7 +171,20 @@ if ((${#old_backups[@]} > KEEP_BACKUPS)); then
     done
 fi
 
-# ── ③ 落地自检：面板壳在，扩展根没被动过 ────────────────────────────────
+# ── ③ 旧布局兜底副本（给尚未重启的老进程） ─────────────────────────────
+#
+# 新二进制读 `extensions_dir`；老二进制（升级前那个进程）只读
+# `static_dir/panel-extensions`。刚替换完 static_dir，那份副本已经没了——把它
+# 从新根补回去，两个版本就都能服务，发布静态产物不再打断正在跑的面板。
+#
+# 代价是磁盘上多一份（几 MB）。确认升级完成（重启过 Core）之后删掉即可，本脚本
+# 下次发布还会再补一份——直到你不再需要它。
+if [[ -d "$EXTENSIONS_DIR" ]]; then
+    mkdir -p "$STATIC_DIR/panel-extensions"
+    cp -a -n "$EXTENSIONS_DIR/." "$STATIC_DIR/panel-extensions/" 2>/dev/null || true
+fi
+
+# ── ④ 落地自检：面板壳在，扩展根没被动过 ────────────────────────────────
 if [[ ! -f "$STATIC_DIR/index.html" ]]; then
     echo "✗ 替换后 $STATIC_DIR/index.html 不存在" >&2
     exit 1
