@@ -269,12 +269,28 @@ function payloadCore(event: unknown): string | null {
 }
 
 /**
- * 管理面事件是否属于当前选中 core（多上游）。单上游 / 未指定 activeRegion 时
- * 放行；这样"设置页看到的配置"始终是 activeRegion 那一份，不会被广播响应里
- * 其他 core 的配置覆盖。
+ * 管理面事件是否属于当前选中 core（多上游）。这样"设置页看到的配置"始终是
+ * activeRegion 那一份，不会被广播响应里其他 core 的配置覆盖。
+ *
+ * ## 多上游 + 区域未定：**一条都不落**（2026-12）
+ *
+ * 旧实现在 `activeRegion == null` 时无条件放行——本意是让单上游（无信封、
+ * `core == null`）正常工作，但多上游时这个放行是错的：`RequestState` 是**广播**
+ * 给全部上游的，每台各回一份 `ApiConfigUpdated`，而"谁后到谁生效"。实测
+ * `docker-bin`（只配了一个 `deepseek`）稳定比 `core` 晚约 45ms，于是每次刷新
+ * 首屏都落在 `docker-bin` 那份上：设置页「当前」显示 `deepseek / deepseek-flash`，
+ * 供应商下拉里连用户刚选的 profile 都没有——用户读到的结论是"刷新就自动切回
+ * 默认 deepseek 了"。
+ *
+ * 区域未定只发生在首屏一小段时间：`TeamsList` 到达后 `App.vue` 会解析出
+ * `activeRegion` 并 `resetManagementState` + 定向重拉（见 `App.vue` 那个
+ * watcher），届时才落单值视图。**池不在这里拦**：`apiPoolByCore` 按来源分桶，
+ * 会话级 API 的解析要用各台自己的池。
  */
 function managementCoreCurrent(state: AppState, core: string | null): boolean {
-  return core == null || state.activeRegion == null || core === state.activeRegion;
+  if (core == null) return true; // 单上游：没有归属可判
+  if (state.activeRegion == null) return state.knownCores.size <= 1;
+  return core === state.activeRegion;
 }
 
 /** ToolResult 先于 ToolCall 到达时，完成态工具会暂时追加到末尾。 */

@@ -55,6 +55,39 @@ describe('Phase 1：管理面绑定 activeRegion', () => {
     expect(state.api?.model).toBe('local');
   });
 
+  // 2026-12 用户报障守护：刷新后设置页"当前"变成另一台 Core 的默认配置。
+  //
+  // 现场：面板连两台上游（`core` 有用户选的 openai、`docker-bin` 只有一个
+  // deepseek）。`RequestState` 广播给两台，各回一份 `ApiConfigUpdated`；旧实现
+  // 在 activeRegion 未定时对两者都放行，于是**后到的 docker-bin 覆盖了先到的
+  // core**（实测稳定晚约 45ms）。用户看到的：刷新 → 当前变成 deepseek /
+  // deepseek-flash，且供应商下拉里连 openai 都没有了。
+  it('多上游 + 区域未定：不落单值视图（避免后到的上游覆盖先到的）', () => {
+    state.activeRegion = null;
+    state.knownCores = new Set(['core', 'docker-bin']);
+
+    dispatch(apiEvent('from-core'), 'core');
+    expect(state.api).toBeNull();
+    dispatch(apiEvent('from-docker'), 'docker-bin');
+    expect(state.api).toBeNull();
+
+    // 区域确定后（App.vue 解析 teams → reset + 定向重拉）才落值。
+    state.activeRegion = 'core';
+    dispatch(apiEvent('from-core'), 'core');
+    expect(state.api?.model).toBe('from-core');
+  });
+
+  // 池**不**受上面那条限制：会话级 API 的解析要用会话所属那台的池
+  // （`session-api.ts::poolForCore`），拦掉会让另一台的 profile 名解析不到、
+  // 静默回落成错台的 provider/model。
+  it('多上游 + 区域未定：供应商池仍按来源 core 分桶收下', () => {
+    state.activeRegion = null;
+    state.knownCores = new Set(['core', 'docker-bin']);
+    dispatch(apiEvent('pool-of-docker'), 'docker-bin');
+    expect(state.apiPoolByCore['docker-bin']?.profiles).toEqual([]);
+    expect(state.api).toBeNull();
+  });
+
   it('实例状态文档按 (core, instance) 存放，同名实例不互相覆盖', () => {
     dispatch(
       { InstanceState: { instance: 'qq', state: { owner: 111 } } } as unknown as BackendEvent,
