@@ -64,7 +64,10 @@ impl PanelRuntimeConfig {
         let base_path = cfg.server.effective_base_path();
         let serve_root = cfg.server.serve_root;
         let static_dir = PathBuf::from(&cfg.server.static_dir);
-        let extensions_dir = cfg.server.effective_extensions_dir(&static_dir);
+        // 只带**显式配置**；没写就留空，由最终生效的 `static_dir` 推导（见
+        // `start_async`）。在这里用配置里的 static_dir 推导，一旦命令行
+        // `--static-dir` 覆盖就错位。
+        let extensions_dir = cfg.server.configured_extensions_dir().unwrap_or_default();
         Self {
             config_file: None,
             bind: cfg.server.bind_address,
@@ -304,9 +307,15 @@ impl PanelRuntime {
         Self::start_async(config).await
     }
 
-    pub async fn start_async(config: PanelRuntimeConfig) -> Result<RunningPanel> {
+    pub async fn start_async(mut config: PanelRuntimeConfig) -> Result<RunningPanel> {
         if config.static_dir.as_os_str().is_empty() {
             anyhow::bail!("Panel static_dir is required");
+        }
+        // 扩展根的推导必须发生在这里：`static_dir` 到这一行才算最终确定
+        // （独立外壳可由 `--static-dir` 覆盖，内嵌形态由 `discover_static_dir`
+        // 发现）。早一步推导就会算在配置文件里那个旧值上。
+        if config.extensions_dir.as_os_str().is_empty() {
+            config.extensions_dir = crate::config::sibling_extensions_dir(&config.static_dir);
         }
         let (upstream_list, persist_path, panel_key, discover) =
             if let Some(path) = &config.config_file {

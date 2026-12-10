@@ -265,17 +265,18 @@ fn runtime_config(
     // 扩展根：模块配置 > Panel TOML > `static_dir` 的兄弟目录。**推导而不是
     // 写死** `static_dir/panel-extensions`：后者正是"发布面板删光模块界面"的
     // 那个布局（2026-12 两次事故）。
+    // 空 = 交给运行库按**最终** static_dir 推导（本函数看到的 static_dir 可能
+    // 还会被 `--static-dir` 覆盖；上游 TOML 里的那份更不一定是生效值）。
     let extensions_dir = cfg
         .extensions_dir
         .clone()
         .map(|path| expand_home(&path))
         .or_else(|| {
-            panel.as_ref().map(|p| {
-                p.server
-                    .effective_extensions_dir(Path::new(&p.server.static_dir))
-            })
+            panel
+                .as_ref()
+                .and_then(|p| p.server.configured_extensions_dir())
         })
-        .unwrap_or_else(|| echo_web_server::config::sibling_extensions_dir(&static_dir));
+        .unwrap_or_default();
     let core = cfg
         .core
         .clone()

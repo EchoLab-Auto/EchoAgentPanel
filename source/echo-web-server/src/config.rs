@@ -186,16 +186,25 @@ impl ServerSection {
         normalize_base_path(&self.base_path)
     }
 
-    /// 模块 UI 扩展的根目录。
+    /// **显式配置**的扩展根（`None` = 没写，应由最终的 `static_dir` 推导）。
     ///
-    /// 配置为空时取 `static_dir` 的**兄弟**目录 `panel-extensions`：面板产物与
-    /// 模块产物从此不在同一棵子树下，整目录替换面板不会再删掉扩展（见字段文档）。
-    pub fn effective_extensions_dir(&self, static_dir: &std::path::Path) -> std::path::PathBuf {
+    /// 为什么把"推导"留给调用方：`static_dir` 会在命令行（`--static-dir`）或
+    /// 内嵌发现之后才最终确定，而本方法只能看到 TOML 里那份。提前在这里推导，
+    /// 一旦命令行覆盖了 `static_dir`，扩展根就会留在旧值上——实测
+    /// `--static-dir /x/web` 之后 `extensions_dir` 仍是 `web/panel-extensions`
+    /// （相对路径），于是扩展全部读不到。
+    pub fn configured_extensions_dir(&self) -> Option<std::path::PathBuf> {
         let configured = self.extensions_dir.trim();
-        if !configured.is_empty() {
-            return std::path::PathBuf::from(configured);
-        }
-        sibling_extensions_dir(static_dir)
+        (!configured.is_empty()).then(|| std::path::PathBuf::from(configured))
+    }
+
+    /// 扩展根：显式配置优先，否则取 `static_dir` 的**兄弟**目录。
+    ///
+    /// 便利方法（给"手里已经有最终 static_dir"的调用方用）；运行库走
+    /// [`Self::configured_extensions_dir`] + `static_dir` 推导，理由见上。
+    pub fn effective_extensions_dir(&self, static_dir: &std::path::Path) -> std::path::PathBuf {
+        self.configured_extensions_dir()
+            .unwrap_or_else(|| sibling_extensions_dir(static_dir))
     }
 }
 
@@ -449,6 +458,22 @@ mod tests {
         assert_eq!(normalize_base_path("/agent-panel/"), "/agent-panel/");
         assert_eq!(normalize_base_path("//agent-panel//"), "/agent-panel/");
         assert_eq!(normalize_base_path("a/b"), "/a/b/");
+    }
+
+    /// 显式配置的扩展根只在写了的时候生效；没写则返回 `None`，由调用方按
+    /// **最终** static_dir 推导（命令行 `--static-dir` 会覆盖配置值）。
+    #[test]
+    fn extensions_dir_is_only_configured_when_written() {
+        let server = ServerSection::default();
+        assert_eq!(server.configured_extensions_dir(), None);
+        let explicit = ServerSection {
+            extensions_dir: " /srv/module-ui ".to_string(),
+            ..ServerSection::default()
+        };
+        assert_eq!(
+            explicit.configured_extensions_dir(),
+            Some(std::path::PathBuf::from("/srv/module-ui"))
+        );
     }
 
     /// 扩展产物目录默认落在 `static_dir` 的**兄弟**目录。
