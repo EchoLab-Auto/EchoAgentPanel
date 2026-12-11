@@ -110,6 +110,8 @@ registerPanelExtension(definePanelExtension({
     // 壳的"通用问句"：答案由扩展给，壳因此不必持有模块状态
     sessionBusy(core, sessionId, kind) { return false; },
     toolPresentation({ name, input }) { return null; },
+    // 消息正文里的链接被点了：返回 true = 我接了
+    linkAction(href, context) { return false; },
     // 生命周期：取消 / 上游回收
     cancelSessionWork(core, sessionId) {},
     onCoreRemoved(core) {},
@@ -151,6 +153,25 @@ acceptEvent(event) {
 **注意**：模块对普通命令返回的 `Ok(value)` 会被 Core 丢弃（`apply_command` 只把
 `Err` 转成错误事件）。要送达界面的内容必须走 `Emit`（`ModuleEvent`）或
 `InvokeModuleOp` 的返回值，别指望"处理命令时 return 数据"。
+
+### 消息正文里的链接归扩展
+
+壳不认识消息里那些链接的含义（"点这里看文档图那一篇"是模块的词汇）。所以这里也只提供
+一个**通用问句**：`linkAction(href, context)`，第一个返回 `true` 的扩展赢。
+
+| 约束 | 为什么 |
+|---|---|
+| **同步返回** | 壳在 `click` 里调用它。异步处理时 `preventDefault` 的时机已经没意义（浏览器开始导航了）——要异步做的事放在"先决定接不接"之后 |
+| 异常算**不认领** | 一个扩展在 click 里抛错不该把用户的这次点击吞掉 |
+| 没人认领 = 保持现状 | `MarkdownRenderer` 只拦截「`/` 开头 / `.` 开头 / `.md` 结尾」的链接并 `preventDefault`，那时事件已经发生过拦截，壳这边放行也回不去 |
+
+**能过净化又会被拦截的链接只有一种**：`#` 开头（DOMPurify 的默认 URI 白名单只放行
+`http(s)` / `mailto` / 相对路径 / `#`，自定义协议会被整条删掉 href）且 `.md` 结尾。模块要
+造这类链接，照这个形状生成。
+
+链路四段（缺任何一段的表现都是"点了没反应"）：`MarkdownLazy` 转发 `docLink` →
+`MessageItem` 上抛 `doc-link` → `ChatView` 调 `panelLinkAction(href, {teamId, sessionId, core})`
+→ 扩展的 `hooks.linkAction`。`web/src/__tests__/extension-link-action.test.ts` 逐段钉住。
 
 ### 门控三问
 

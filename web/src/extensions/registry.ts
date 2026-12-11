@@ -161,6 +161,23 @@ export interface PanelExtensionHooks {
      */
     icon?: string;
   } | null;
+  /**
+   * 接管消息正文里的一次链接点击（返回 `true` = 已处理，壳不再做别的）。
+   *
+   * ## 为什么这个钩子要做成"通用问句"
+   *
+   * 消息正文的 Markdown 里可能带**指向某个视图某处**的链接（例如"这篇文档
+   * 在文档图里长这样"）。壳不认识那些链接的含义——按模块名或 URL 前缀写
+   * 分支，就等于把模块的业务词汇钉回壳里（`ui-extensions` 的边界原则）。
+   *
+   * 所以壳只问一句"这个 href 你要接吗"，谁认领谁处理；都不认领时链接保持
+   * 现状（普通外链照常走浏览器默认行为，相对链接则维持历史上"不跳"的观感）。
+   *
+   * 约束：**同步返回**。壳在 click 事件里调用它，异步处理会让
+   * `preventDefault` 的时机失去意义（浏览器已经开始导航了）。扩展若需要做
+   * 异步的事（切视图 → 请求数据），先在这里同步决定"我接了"再开始做。
+   */
+  linkAction?(href: string, context: PanelSlotContext): boolean;
 }
 
 export interface PanelExtension {
@@ -391,6 +408,24 @@ export function panelToolPresentation(
     }
   }
   return null;
+}
+
+/**
+ * 问扩展"这条链接你要接管吗"（第一个认领的赢）。
+ *
+ * `false` = 没人认领，调用方应保持链接的默认行为。异常算"不认领"：一个扩展
+ * 在 click 里抛错不该把用户的这次点击吞掉。
+ */
+export function panelLinkAction(href: string, context: PanelSlotContext): boolean {
+  if (!href) return false;
+  for (const extension of extensions.value) {
+    try {
+      if (extension.hooks?.linkAction?.(href, context)) return true;
+    } catch (error) {
+      console.error(`[panel-extension:${extension.id}] linkAction failed`, error);
+    }
+  }
+  return false;
 }
 
 export function panelCanConfigureSessionApi(session: SessionInfo): boolean {

@@ -60,6 +60,13 @@ const props = defineProps<{
 const emit = defineEmits<{
   (event: 'expand-archive'): void;
   (event: 'collapse-archive'): void;
+  /**
+   * 正文里的链接被点了（`MarkdownLazy` 转发自 `MarkdownRenderer` 的 `docLink`）。
+   *
+   * 冒泡到 ChatView：那里才有 `teamId` / `sessionId` / `core`——扩展要按
+   * 人格与上游干活。本组件只负责"哪条链接"，不持有身份上下文。
+   */
+  (event: 'doc-link', href: string): void;
 }>();
 
 /** 该行指向的压缩前归档（无 → 不渲染入口）。 */
@@ -198,7 +205,11 @@ const timeLabel = computed(() => {
       <!-- 流式中走纯文本（2026-10 P0）：Markdown 渲染器对每条 delta 全量
            重解析（O(deltas × 长度)），终值时一次成型（O(长度)）。 -->
         <span v-if="streamingPlain" class="msg-item__stream">{{ message.content }}</span>
-        <MarkdownLazy v-else-if="!isUser" :content="message.content" />
+        <MarkdownLazy
+          v-else-if="!isUser"
+          :content="message.content"
+          @doc-link="(href: string) => emit('doc-link', href)"
+        />
         <template v-else>{{ message.content }}</template>
       </div>
     </NeumorphismCard>

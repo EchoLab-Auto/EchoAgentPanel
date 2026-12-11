@@ -26,6 +26,21 @@ const props = defineProps<{
   content: string;
 }>();
 
+/**
+ * 正文里的链接被点了（`docLink` 从 `MarkdownRenderer` 转出来）。
+ *
+ * 为什么要在这里转一道：`MarkdownRenderer` 会拦下"相对链接 / `.md` 结尾"的
+ * 点击并 emit `docLink`，而 `MarkdownLazy` 此前只透传了 `content`——事件在
+ * 这儿断掉，于是那些链接点了什么都不会发生（`preventDefault` 已经执行，
+ * 连浏览器默认行为都没了）。转发出去，宿主才有机会接。
+ *
+ * 注意**只有被拦截的那类链接**会走这里：普通外链（`https://…`）不经过
+ * `docLink`，仍由浏览器默认处理。
+ */
+const emit = defineEmits<{
+  (event: 'docLink', href: string): void;
+}>();
+
 /** 加载期回退：纯文本渲染（行内组件，无额外依赖）。
  *  `defineComponent` 包装以获得正确的组件类型（async 的
  *  loadingComponent 槽位要求 Component 类型）。 */
@@ -60,7 +75,11 @@ const LazyMarkdown = defineAsyncComponent({
 </script>
 
 <template>
-  <LazyMarkdown :content="props.content" :show-toc="false" />
+  <LazyMarkdown
+    :content="props.content"
+    :show-toc="false"
+    @doc-link="(href: string) => emit('docLink', href)"
+  />
 </template>
 
 <style scoped>

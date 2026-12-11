@@ -32,7 +32,7 @@ import { formatTime, toChatMessage, type ChatMessageWithImages } from '../chat-a
 import AgentSwitcher from './AgentSwitcher.vue';
 import { sessionScopedKey, teamKey } from '../keys';
 import { isInstanceModuleKind, teamModuleEnabled, teamToolAvailable } from '../capabilities';
-import { panelToolPresentation } from '../extensions/registry';
+import { panelLinkAction, panelToolPresentation } from '../extensions/registry';
 import MessageItem from './MessageItem.vue';
 import { composerCornerSpan, composerOutline, toClipPath } from '../utils/squircle';
 import WorkRunGroup, { type WorkRunItem } from './WorkRunGroup.vue';
@@ -226,6 +226,23 @@ function archiveBoundaryIndexes(): number[] {
  * 刚点了展开 / 刚切到已展开的会话"这一次才该移动视线。
  */
 const pendingArchiveFocus = ref<null | 'first' | 'last'>(null);
+
+/**
+ * 正文里的一条链接被点了。
+ *
+ * 壳不知道这些链接的含义（那是模块的业务词汇），所以只问扩展一句"你要接吗"，
+ * 谁认领谁处理。都不认领时保持现状——链接的默认行为在 `MarkdownRenderer`
+ * 里已被拦下，这里再放行也回不去（详见 `MarkdownLazy` 的说明）。
+ *
+ * 身份上下文从这里给：`MessageItem` 只负责"哪条链接"，它不持有 team/core。
+ */
+function handleDocLink(href: string): void {
+  panelLinkAction(href, {
+    teamId: props.activeTeamId ?? null,
+    sessionId: props.sessionId,
+    core: state.activeRegion ?? null,
+  });
+}
 
 function expandArchive(): void {
   const next = Math.min(archiveDepth.value + 1, MAX_ARCHIVE_DEPTH);
@@ -2342,6 +2359,7 @@ function mediaSrc(img: string): string {
               :archive-unavailable="historyState?.olderUnavailable === true"
               @expand-archive="expandArchive"
               @collapse-archive="collapseArchive"
+              @doc-link="handleDocLink"
             />
           </div>
         </template>

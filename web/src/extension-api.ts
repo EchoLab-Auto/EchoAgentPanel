@@ -31,6 +31,7 @@ export {
   panelMainViews,
   findMainView,
   panelEntryActions,
+  panelLinkAction,
   panelSessionBusy,
   panelToolIcon,
   panelToolPresentation,
