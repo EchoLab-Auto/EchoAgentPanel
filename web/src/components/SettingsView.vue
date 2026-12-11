@@ -2892,7 +2892,11 @@ watch(
             <LoadHint :phase="skillPhase" label="技能清单" @retry="refreshSkills" />
             <div v-for="g in skillWorkbenchGroups" :key="g.key" class="caps-list-group">
               <div class="caps-list-group__head" @click="toggleGroup('skill:' + g.key)">
-                <span class="caret">{{ isCollapsed('skill:' + g.key) ? '▸' : '▾' }}</span>
+                <PanelIcon
+                  class="caret"
+                  :name="isCollapsed('skill:' + g.key) ? 'chevron-right' : 'chevron-down'"
+                  :size="12"
+                />
                 <span class="caps-list-group__name">{{ g.title }}</span>
                 <span class="caps-count caps-count--soft">{{ g.items.length }}</span>
               </div>
@@ -2970,7 +2974,11 @@ watch(
             <LoadHint :phase="toolPhase" label="工具清单" @retry="refreshTools" />
             <div v-for="g in toolWorkbenchGroups" :key="g.key" class="caps-list-group">
               <div class="caps-list-group__head" @click="toggleGroup('tool:' + g.key)">
-                <span class="caret">{{ isCollapsed('tool:' + g.key) ? '▸' : '▾' }}</span>
+                <PanelIcon
+                  class="caret"
+                  :name="isCollapsed('tool:' + g.key) ? 'chevron-right' : 'chevron-down'"
+                  :size="12"
+                />
                 <span class="caps-list-group__name">{{ g.title }}</span>
                 <span class="caps-count caps-count--soft">{{ g.items.length }}</span>
               </div>
@@ -3036,7 +3044,11 @@ watch(
             </div>
             <div v-for="g in moduleWorkbenchGroups" :key="g.key" class="caps-list-group">
               <div class="caps-list-group__head" @click="toggleGroup('module:' + g.key)">
-                <span class="caret">{{ isCollapsed('module:' + g.key) ? '▸' : '▾' }}</span>
+                <PanelIcon
+                  class="caret"
+                  :name="isCollapsed('module:' + g.key) ? 'chevron-right' : 'chevron-down'"
+                  :size="12"
+                />
                 <span class="caps-list-group__name">{{ g.title }}</span>
                 <span class="caps-count caps-count--soft">{{ g.items.length }}</span>
               </div>
@@ -4065,7 +4077,11 @@ watch(
                 @click="moduleInfoOpen = !moduleInfoOpen"
               >
                 <span>技术信息</span>
-                <span class="muted">{{ moduleInfoOpen ? '▾' : '▸' }}</span>
+                <PanelIcon
+                  class="muted"
+                  :name="moduleInfoOpen ? 'chevron-down' : 'chevron-right'"
+                  :size="12"
+                />
               </div>
               <div v-if="moduleInfoOpen" class="skill-source">
                 <div class="skill-source__row">
@@ -4482,10 +4498,10 @@ watch(
   user-select: none;
 }
 .caps-list-group__head .caret {
-  /* 唯一的 10px：折叠三角是装饰符号（▸/▾），不是可读文字，跟着 12px 走会
-     撑宽分组头。字号守卫（__tests__/settings-typography.test.ts）为它留了口子。 */
-  font-size: 10px;
-  width: 10px;
+  /* 折叠指示现在是 PanelIcon（12 档），只负责不收缩——原来那套
+     `font-size: 10px` + `width: 10px` 是给 ▸/▾ 两个符号字符用的，
+     字号守卫为它单独留过口子，现在那个口子可以关了。 */
+  flex: 0 0 auto;
 }
 .caps-list-item {
   display: flex;

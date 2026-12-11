@@ -94,8 +94,19 @@ const ICON_SIZE_ALLOWED = new Set([12, 14, 16, 18, 20, 24, 32]);
 /** ui-frame §8 描边线宽六档（2 标准 / 2.5 ≤12px 补偿 / 3 勾选 / 1.5 ≥24px / 1 / 0.5 图表）。 */
 const STROKE_ALLOWED = new Set([0.5, 1, 1.5, 2, 2.5, 3]);
 /** 允许的 emoji（内容表达 / 文案里的箭头说明不在此列，仅拦"当图标用"的）。 */
+/**
+ * 判据：emoji 与**符号字符**都算（它们同样不属于任何一套图标几何）。
+ *
+ * 2026-12 补了三段——原来只覆盖 emoji 与杂项符号，于是 `▸` `▾` `⇤` `⇥`
+ * `⠿` `⇧` 这些"用符号当折叠箭头"的写法一路过关，规范里那条「禁用符号字符
+ * 充当控件图标」实际上**没有执行者**（文档自己记录了这件事：5 处残留存在
+ * 时 lint 仍 exit 0）。现在补齐：
+ * - `2190-21FF` 箭头（`⇤` `⇥` `⇧`）
+ * - `25A0-25FF` 几何图形（`▸` `▾` `◀` `▶`）
+ * - `2800-28FF` 盲文点（`⠿` 拖拽柄）
+ */
 const EMOJI_ICON_RE =
-  /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u{2B00}-\u{2BFF}\u{2700}-\u{27BF}]/u;
+  /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u{2B00}-\u{2BFF}\u{2700}-\u{27BF}\u{2190}-\u{21FF}\u{25A0}-\u{25FF}\u{2800}-\u{28FF}]/u;
 
 function walk(dir, out = [], pattern = /\.(vue|css)$/) {
   for (const entry of readdirSync(dir)) {
@@ -195,13 +206,25 @@ for (const file of files) {
       }
     }
 
-    // emoji 当图标（去注释行后判断）
+    // emoji / 符号当图标（去注释行后判断）
     if (stripped.startsWith('//') || stripped.startsWith('*') || stripped.startsWith('<!--')) continue;
-    if (/<[^>]*class="[^"]*(icon|ico|mark|caret|grip|badge|dot)[^"]*"[^>]*>\s*[^<\s]{1,3}\s*</.test(raw)) {
-      const inner = raw.replace(/<[^>]+>/g, '');
-      if (EMOJI_ICON_RE.test(inner)) {
-        violations.push(`${where}  emoji/符号充当控件图标（改用 PanelIcon）：${inner.trim()}`);
-      }
+    //
+    // 判据分两步，缺一步都会漏：
+    // ① 元素带 icon 语义 class（icon / caret / grip …）——限定"这处是图标位"；
+    // ② 它的**内联内容**里出现 emoji 或符号字符。
+    //
+    // 内容长度上限原来写的是 1-3 个字符，本意是"别把整段文案算进来"。但真实
+    // 写法是 `{{ open ? '▾' : '▸' }}`——一个 Vue 表达式，二十多个字符，于是
+    // 规范里那条「禁用符号字符充当控件图标」从来抓不到任何东西（文档自己记过
+    // 这件事：5 处残留存在时 lint 仍 exit 0）。改成"取到闭合标签之前、且不跨
+    // 标签"，Vue 表达式自然被包含进来。
+    const iconTag = raw.match(
+      /<[^>]*class="[^"]*(icon|ico|mark|caret|grip|badge|dot)[^"]*"[^>]*>([^<]*)/,
+    );
+    if (iconTag && EMOJI_ICON_RE.test(iconTag[2])) {
+      violations.push(
+        `${where}  emoji/符号充当控件图标（改用 PanelIcon）：${iconTag[2].trim()}`,
+      );
     }
   }
 }

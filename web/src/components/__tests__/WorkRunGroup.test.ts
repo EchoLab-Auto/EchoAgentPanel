@@ -373,9 +373,10 @@ describe('WorkRunGroup', () => {
     // 1) 详情图标必须有显式尺寸约束。2026-10 事故：尺寸声明被误删，SVG 失去
     //    14px 约束、回退默认替换元素尺寸——展开详情浮现巨图标。
     //
-    //    2026-12 起尺寸的**唯一来源**是 `:size`（NeumorphismIcon 按它出
-    //    width/height 属性），CSS 不再重复写一份。约束照样存在，只是换了
-    //    落点：断言改成"模板上给了 14 档"，仍然拦得住那次事故的形态。
+    //    这个类同时挂在**两种**图标上，尺寸来源不同，两处都要守住：
+    //    - `PanelIcon`（思考 / 子代理）：模板上的 `:size="14"`；
+    //    - `ToolIcon`（工具行）：它没有 size prop，只能靠这个类的 CSS。
+    //    少任何一处，右半边那些行就会重新变成巨图标。
     const detailIcons = raw.match(/<PanelIcon[\s\S]*?\/>/g) ?? [];
     const detailIconTags = detailIcons.filter((tag) => tag.includes('work-run-group__detail-icon'));
     expect(detailIconTags.length, '详情图标应有 2 处（思考 / 子代理）').toBe(2);
@@ -384,8 +385,9 @@ describe('WorkRunGroup', () => {
     }
     const iconRule = style.match(/\.work-run-group__detail-icon\s*\{([\s\S]*?)\}/)?.[1] ?? '';
     expect(iconRule).toMatch(/flex:\s*0 0 auto/);
-    // 尺寸不许再有一份 CSS 副本（两个写者 = 迟早不一致）。
-    expect(iconRule).not.toMatch(/width:/);
+    // ToolIcon 那一半靠这里（14 也是 §8 的枚举档）。
+    expect(iconRule, 'ToolIcon 没有 size prop，这个类必须给尺寸').toMatch(/width:\s*14px/);
+    expect(iconRule).toMatch(/height:\s*14px/);
 
     // 2) 配色走 `tone`（PanelIcon 把 reasoning / subagent 两个产品语义映射到
     //    --panel-* 令牌），不再是两个 CSS 修饰符。

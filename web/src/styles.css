@@ -287,7 +287,9 @@ html[data-panel-bg='on'] .chat-view__list {
   align-items: center;
   gap: 6px;
 }
-.sidebar-card-caret { color: var(--nm-text-secondary); font-size: 11px; }
+/* 尺寸由 PanelIcon 的 `:size` 决定（12 档），这里只管颜色与不收缩——
+   原来写的是 font-size: 11px（管 ▾/▸ 这个字符的，换成图标后没有意义）。 */
+.sidebar-card-caret { color: var(--nm-text-secondary); flex: 0 0 auto; }
 .sidebar-card-body { padding: 4px 12px 12px; }
 
 .main {

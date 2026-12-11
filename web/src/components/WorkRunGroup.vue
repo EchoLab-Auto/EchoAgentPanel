@@ -598,9 +598,13 @@ function ariaOf(item: WorkRunItem): string {
 .work-run-group__chip--failed {
   color: var(--panel-err);
 }
+/* 尺寸不再由这里规定：`PanelIcon` 的 `:size` 会出 width/height 属性，而 ToolIcon
+   的尺寸由它自己的 CSS 给（见 ToolIcon.vue）。
+   原来这里写的是固定 15px —— 既不在 §8 的枚举档（12/14/16/18/20/24/32）里，又会
+   **覆盖** PanelIcon 的 `:size`（CSS 的 width/height 优先于 SVG 的属性），于是模板
+   上写 `:size="14"` 实际渲染 15px。 */
 .work-run-group__chip svg {
-  width: 15px;
-  height: 15px;
+  flex: 0 0 auto;
 }
 
 /* 折叠占位（「…N」与「收起」）：虚线框 + 等宽数字，一眼看出"这不是一个工具"。
@@ -765,11 +769,14 @@ function ariaOf(item: WorkRunItem): string {
   gap: 8px;
   margin-bottom: 6px;
 }
-/* 尺寸由 `:size="14"` 给（NeumorphismIcon 出 width/height 属性）；颜色由
-   `tone` 给（reasoning / subagent 两个产品语义在 PanelIcon 里映射到
-   --panel-* 令牌）。这里只留排版。 */
+/* 同一个类挂在两种图标上，尺寸来源不同，所以这里必须给：
+   - PanelIcon 自己有 `:size="14"`（出 width/height 属性）；
+   - ToolIcon 没有 size prop，靠 `.tool-icon` 的 CSS 决定。
+   两条都要落在 14px 这一档，否则详情头里的图标会与文字基线错位。 */
 .work-run-group__detail-icon {
   flex: 0 0 auto;
+  width: 14px;
+  height: 14px;
 }
 .work-run-group__detail-name {
   font-family: var(--nm-font-mono, monospace);

@@ -78,7 +78,13 @@ const animClass = computed(() => (props.loading ? `tool-icon--anim-${kind.value}
 </script>
 
 <template>
+  <!-- width/height 是**兜底**：不给的话 SVG 会塌成默认替换元素尺寸（300×150），
+       而"14px 基准"此前只写在注释里，靠每个调用方各自用 CSS 约束。父级仍然可以
+       用 CSS 覆盖（CSS 的 width/height 优先于属性），但不再是"必须记得"。
+       14 在 §8 枚举档内，`lint:icons` 也认这个写法。 -->
   <svg
+    width="14"
+    height="14"
     viewBox="0 0 24 24"
     fill="none"
     stroke="currentColor"
