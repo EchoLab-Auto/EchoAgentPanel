@@ -306,10 +306,25 @@ describe('ChatView 布局契约', () => {
       'utf-8',
     );
     const styleBlock = raw.match(/<style[^>]*>([\s\S]*?)<\/style>/)?.[1] ?? '';
-    // 图标规格（2026-10 图标统一）：尺寸取 --nm-icon-size-md（16px 档），
-    // 不再自造 17px / 15px 档位（UI Frame §8 尺寸须为枚举档）。
-    expect(styleBlock).toMatch(/chat-view__icon\s*\{[^}]*width:\s*var\(--nm-icon-size-md\)/s);
-    expect(styleBlock).not.toMatch(/chat-view__icon[^{]*\{[^}]*width:\s*1[57]px/s);
+    // 图标规格：尺寸只能来自 `:size`（枚举档，UI Frame §8），不许自造
+    // 15px / 17px。
+    //
+    // 2026-12 之前这条断言盯的是 CSS 里的 `--nm-icon-size-md`——尺寸有两份
+    // 声明（CSS + 内联 svg 的 width/height）。图标统一改用 `PanelIcon` 后，
+    // 尺寸的**唯一来源**是 `:size` 属性，于是断言也换成盯模板：
+    // 出现 15/17 这类自造档位仍然会红。
+    const iconTags = raw.match(/<PanelIcon[\s\S]*?\/>/g) ?? [];
+    expect(iconTags.length, '输入区图标应走 PanelIcon').toBeGreaterThan(0);
+    for (const tag of iconTags) {
+      // 两种合法写法：档位名（`size="sm"`）或枚举数字（`:size="16"`）。
+      const tier =
+        tag.match(/\ssize="(xs|sm|md|lg|xl|2xl)"/)?.[1] ??
+        tag.match(/:size="(12|14|16|18|20|24|32)"/)?.[1];
+      expect(tier, `图标必须显式给枚举档（档位名或 12/14/16/18/20/24/32）：${tag}`).toBeTruthy();
+      expect(tag, `不许自造 15/17px 档：${tag}`).not.toMatch(/:size="1[57]"/);
+    }
+    // CSS 里不再有第二份尺寸声明（两个写者 = 迟早不一致）。
+    expect(styleBlock).not.toMatch(/chat-view__icon[^{]*\{[^}]*width:/s);
     // actions 行底对齐
     expect(styleBlock).toMatch(/nm-chat-composer__row[^}]*align-items:\s*flex-end/s);
     // 源文件不得出现 emoji 图标

@@ -2135,19 +2135,7 @@ function mediaSrc(img: string): string {
         data-overlay="config"
         @click="toggleOverlay('config')"
       >
-        <svg
-          class="ctx-entry__icon"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="2"
-          stroke-linecap="round"
-          stroke-linejoin="round"
-          aria-hidden="true"
-        >
-          <circle cx="12" cy="12" r="3" />
-          <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
-        </svg>
+        <PanelIcon class="ctx-entry__icon" name="gear" :size="14" />
         配置
       </NeumorphismButton>
       <NeumorphismButton
@@ -2160,10 +2148,7 @@ function mediaSrc(img: string): string {
         data-overlay="context"
         @click="toggleOverlay('context')"
       >
-        <svg class="ctx-entry__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <path d="M12 2a10 10 0 1 0 10 10" />
-          <path d="M12 2v10h10" />
-        </svg>
+        <PanelIcon class="ctx-entry__icon" name="pie-chart" :size="14" />
         上下文
       </NeumorphismButton>
       <NeumorphismButton
@@ -2178,9 +2163,7 @@ function mediaSrc(img: string): string {
         @pointerenter="requestSessions(null)"
         @focusin="requestSessions(null)"
       >
-        <svg class="ctx-entry__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
-        </svg>
+        <PanelIcon class="ctx-entry__icon" name="message" :size="14" />
         会话
       </NeumorphismButton>
       <PanelExtensionEntries
@@ -2203,11 +2186,7 @@ function mediaSrc(img: string): string {
         data-overlay="instance"
         @click="toggleOverlay('instance')"
       >
-        <svg class="ctx-entry__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z" />
-          <path d="M3.27 6.96 12 12.01l8.73-5.05" />
-          <path d="M12 22.08V12" />
-        </svg>
+        <PanelIcon class="ctx-entry__icon" name="cube" :size="14" />
         实例
       </NeumorphismButton>
       <!-- 「还有更多」提示（2026-10 v2）：仅在入口行可横滚且未滚到底时出现。
@@ -2375,19 +2354,7 @@ function mediaSrc(img: string): string {
         title="跳转到最新消息"
         @click="scrollToBottom()"
       >
-        <svg
-          width="16"
-          height="16"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="2"
-          stroke-linecap="round"
-          stroke-linejoin="round"
-          aria-hidden="true"
-        >
-          <path d="M12 5v14M19 12l-7 7-7-7" />
-        </svg>
+        <PanelIcon name="arrow-down" :size="16" />
       </button>
     </div>
 
@@ -2452,10 +2419,12 @@ function mediaSrc(img: string): string {
       data-rail-toggle="left"
       @click="toggleRailCollapsed('left')"
     >
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"
-        stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-        <path :d="isRailCollapsed('left') ? 'M9 6l6 6-6 6' : 'M15 6l-6 6 6 6'" />
-      </svg>
+      <!-- 12px 微图标：线宽取 2.5（§8 的微图标补偿档），与原来内联的 2.5 一致。 -->
+      <PanelIcon
+        :name="isRailCollapsed('left') ? 'chevron-right' : 'chevron-left'"
+        :size="12"
+        :stroke-width="2.5"
+      />
     </button>
     <button
       v-if="rightRailToggle"
@@ -2468,10 +2437,11 @@ function mediaSrc(img: string): string {
       data-rail-toggle="right"
       @click="toggleRailCollapsed('right')"
     >
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"
-        stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-        <path :d="isRailCollapsed('right') ? 'M15 6l-6 6 6 6' : 'M9 6l6 6-6 6'" />
-      </svg>
+      <PanelIcon
+        :name="isRailCollapsed('right') ? 'chevron-left' : 'chevron-right'"
+        :size="12"
+        :stroke-width="2.5"
+      />
     </button>
 
     <!-- 拖动拖影：跟随指针的卡片缩影（Teleport 到 body，fixed 定位） -->
@@ -2626,20 +2596,7 @@ function mediaSrc(img: string): string {
                 aria-label="添加附件"
                 @click="fileInput?.click()"
               >
-                <svg
-                  class="chat-view__icon"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  stroke-width="2"
-                  stroke-linecap="round"
-                  stroke-linejoin="round"
-                  aria-hidden="true"
-                >
-                  <path
-                    d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"
-                  />
-                </svg>
+                <PanelIcon class="chat-view__icon" name="paperclip" :size="16" />
               </NeumorphismButton>
               <input
                 ref="fileInput"
@@ -2661,19 +2618,7 @@ function mediaSrc(img: string): string {
                 :disabled="!canSubmit"
                 @click="submit"
               >
-                <svg
-                  class="chat-view__icon chat-view__icon--btn"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  stroke-width="2"
-                  stroke-linecap="round"
-                  stroke-linejoin="round"
-                  aria-hidden="true"
-                >
-                  <path d="m22 2-7 20-4-9-9-4Z" />
-                  <path d="M22 2 11 13" />
-                </svg>
+                <PanelIcon class="chat-view__icon chat-view__icon--btn" name="send" :size="16" />
                 <span>发送</span>
               </NeumorphismButton>
             </template>
@@ -2823,10 +2768,6 @@ function mediaSrc(img: string): string {
     opacity 0.18s ease,
     background-color 0.18s ease,
     border-color 0.18s ease;
-}
-.rail-toggle svg {
-  width: 12px;
-  height: 12px;
 }
 /* 左列：展开贴在列的内侧边缘，收起贴左边缘。圆角朝正文一侧。 */
 .rail-toggle--left {
@@ -3206,9 +3147,8 @@ function mediaSrc(img: string): string {
 /* 图标基准：取 --nm-icon-size-md（16px）——此前 17px/15px 两个自造档位，
   同一输入行内发送钮与附件钮图标大小不一致（UI Frame §8：尺寸须取
   12/14/16/18/20/24/32 枚举档）。 */
+/* 尺寸由 `:size` 给（NeumorphismIcon 出 width/height 属性）；这里只管排版。 */
 .chat-view__icon {
-  width: var(--nm-icon-size-md);
-  height: var(--nm-icon-size-md);
   flex: 0 0 auto;
 }
 .chat-view__cancel {
@@ -3247,11 +3187,7 @@ function mediaSrc(img: string): string {
   /* 与外框右下角同心：圆心重合 ⟺ 内半径 = 外半径 − padding − border */
   border-radius: var(--composer-inner-radius) !important;
 }
-.chat-view__icon--btn {
-  /* 与 .chat-view__icon 同档（16px）：发送钮与附件钮并排，尺寸必须一致 */
-  width: var(--nm-icon-size-md);
-  height: var(--nm-icon-size-md);
-}
+
 
 /* 消息内图片 */
 .chat-view__image-elided {
@@ -3515,6 +3451,9 @@ function mediaSrc(img: string): string {
    variant=glass shape=pill size=small 提供。
    更透：作用域内下调玻璃底色不透明度（45% vs 库默认 65%），
    并把模糊提到 24px 保持可读性。 */
+/* 入口按钮的玻璃令牌下调 + 图标排版。
+   这段曾经被复制了 5 份（内容逐字相同）——CSS 里后写的就是后写，多出来的
+   四份除了让 grep 命中 5 次以外没有任何作用。保留一份。 */
 .entry-row {
   --nm-glass-bg: color-mix(in srgb, var(--nm-surface-color) 45%, transparent);
   --nm-glass-blur: 24px;
@@ -3522,9 +3461,8 @@ function mediaSrc(img: string): string {
 .ctx-entry {
   flex: 0 0 auto;
 }
+/* 尺寸由 `:size="14"` 给（NeumorphismIcon 出 width/height 属性）。 */
 .ctx-entry__icon {
-  width: 14px;
-  height: 14px;
   flex: 0 0 auto;
 }
 
@@ -3566,57 +3504,13 @@ function mediaSrc(img: string): string {
   padding: 12px 18px;
 }
 
-.entry-row {
-  --nm-glass-bg: color-mix(in srgb, var(--nm-surface-color) 45%, transparent);
-  --nm-glass-blur: 24px;
-}
-.ctx-entry {
-  flex: 0 0 auto;
-}
-.ctx-entry__icon {
-  width: 14px;
-  height: 14px;
-  flex: 0 0 auto;
-}
 
-.entry-row {
-  --nm-glass-bg: color-mix(in srgb, var(--nm-surface-color) 45%, transparent);
-  --nm-glass-blur: 24px;
-}
-.ctx-entry {
-  flex: 0 0 auto;
-}
-.ctx-entry__icon {
-  width: 14px;
-  height: 14px;
-  flex: 0 0 auto;
-}
 
-.entry-row {
-  --nm-glass-bg: color-mix(in srgb, var(--nm-surface-color) 45%, transparent);
-  --nm-glass-blur: 24px;
-}
-.ctx-entry {
-  flex: 0 0 auto;
-}
-.ctx-entry__icon {
-  width: 14px;
-  height: 14px;
-  flex: 0 0 auto;
-}
 
-.entry-row {
-  --nm-glass-bg: color-mix(in srgb, var(--nm-surface-color) 45%, transparent);
-  --nm-glass-blur: 24px;
-}
-.ctx-entry {
-  flex: 0 0 auto;
-}
-.ctx-entry__icon {
-  width: 14px;
-  height: 14px;
-  flex: 0 0 auto;
-}
+
+
+
+
 
 .entry-row {
   position: absolute;

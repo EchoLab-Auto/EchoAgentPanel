@@ -1,6 +1,21 @@
 <script setup lang="ts">
 //! 工具图标：折叠卡与任务行共用的按工具分派 SVG（stroke 风格，14px 基准）。
 //! loading 时播放该工具专属的图标动画（复用图标本体路径，无额外轨道元素）。
+//!
+//! ## 为什么这里不换成 `PanelIcon` / ui-frame 注册表（唯一的豁免）
+//!
+//! 12 种工具图标**每一种**都靠"给 SVG 里的单个子元素挂 class"来做动画：
+//! `ti-bash__cursor` 闪烁光标、`ti-calc__dot--1..6` 依次落点、
+//! `ti-orch__q--1..4` 方块轮闪、`ti-todo__check` 描边生长、`ti-search__lens`
+//! 扫视……注册表里的 `IconDefinition` 只描述**整条 path 的 d**，没有"哪个子
+//! 元素叫什么"这一层，`NeumorphismIcon` 渲染出来也拿不到可挂动画的句柄。
+//!
+//! 所以这不是"重复画了一遍同样的几何"，而是一套**带动画的图标系统**：
+//! 换过去的结果是 12 个动画全静默失效（不报错、不空白，只是不动了）。
+//! 想收归，得先让注册表支持具名子元素，那是一次协议级改动。
+//!
+//! 这条豁免由 `scripts/lint-icons.mjs` 的白名单守着——除本文件外，壳里出现
+//! 内联 `<path>` 就红。
 
 import { computed } from 'vue';
 import { panelToolIcon } from '../extensions/registry';

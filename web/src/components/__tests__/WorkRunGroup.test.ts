@@ -370,18 +370,30 @@ describe('WorkRunGroup', () => {
     const raw = readFileSync(join(here, '..', 'WorkRunGroup.vue'), 'utf-8');
     const style = raw.match(/<style[^>]*>([\s\S]*?)<\/style>/)?.[1] ?? '';
 
-    // 1) 详情图标必须有显式尺寸约束。2026-10 事故：`.work-run-group__detail-icon`
-    //    的声明与收口被误删（块内直接跟上修饰符选择器），SVG 失去 14px 约束、
-    //    回退默认替换元素尺寸——展开详情浮现巨图标（思考/工具/子代理同挂）。
+    // 1) 详情图标必须有显式尺寸约束。2026-10 事故：尺寸声明被误删，SVG 失去
+    //    14px 约束、回退默认替换元素尺寸——展开详情浮现巨图标。
+    //
+    //    2026-12 起尺寸的**唯一来源**是 `:size`（NeumorphismIcon 按它出
+    //    width/height 属性），CSS 不再重复写一份。约束照样存在，只是换了
+    //    落点：断言改成"模板上给了 14 档"，仍然拦得住那次事故的形态。
+    const detailIcons = raw.match(/<PanelIcon[\s\S]*?\/>/g) ?? [];
+    const detailIconTags = detailIcons.filter((tag) => tag.includes('work-run-group__detail-icon'));
+    expect(detailIconTags.length, '详情图标应有 2 处（思考 / 子代理）').toBe(2);
+    for (const tag of detailIconTags) {
+      expect(tag, '详情图标必须显式给 :size="14"').toContain(':size="14"');
+    }
     const iconRule = style.match(/\.work-run-group__detail-icon\s*\{([\s\S]*?)\}/)?.[1] ?? '';
-    expect(iconRule, 'icon rule must carry explicit sizing').toMatch(/width:\s*14px/);
-    expect(iconRule).toMatch(/height:\s*14px/);
     expect(iconRule).toMatch(/flex:\s*0 0 auto/);
+    // 尺寸不许再有一份 CSS 副本（两个写者 = 迟早不一致）。
+    expect(iconRule).not.toMatch(/width:/);
 
-    // 2) 修饰符必须是顶层规则。丢失收口时嵌套会被编译成"后代选择器"
-    //    （`.detail-icon .detail-icon--reasoning`）——永不匹配，配色/字体全失效。
-    expect(style).toMatch(/^\.work-run-group__detail-icon--reasoning\s*\{/m);
-    expect(style).toMatch(/^\.work-run-group__detail-icon--subagent\s*\{/m);
+    // 2) 配色走 `tone`（PanelIcon 把 reasoning / subagent 两个产品语义映射到
+    //    --panel-* 令牌），不再是两个 CSS 修饰符。
+    for (const tag of detailIconTags) {
+      expect(tag, '详情图标必须显式给 tone').toMatch(/tone="(reasoning|subagent)"/);
+    }
+    expect(style).not.toMatch(/^\.work-run-group__detail-icon--reasoning\s*\{/m);
+    expect(style).not.toMatch(/^\.work-run-group__detail-icon--subagent\s*\{/m);
 
     // 3) 同类坏块的结构特征：`}` 后直接跟声明行（孤儿声明）、规则重复。
     expect(style).not.toMatch(/\}\s*\n\s*(color|font-family|font-size|width|height|flex):/);

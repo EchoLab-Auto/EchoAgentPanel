@@ -165,21 +165,15 @@ function select(id: string, core: string | null) {
       <span v-if="currentModel" class="agent-card__model" :title="currentModelTitle">
         {{ currentModel }}
       </span>
-      <svg
+      <!-- 默认朝上（提示菜单向上弹出），打开时旋转 180° 朝下。
+           线宽 2（§8：14px 显示档的标准线宽；2.5 仅用于 ≤12px 微图标补偿）；
+           几何来自注册表 `chevron-up`。 -->
+      <PanelIcon
         class="agent-card__caret"
         :class="{ 'agent-card__caret--rot': open }"
-        viewBox="0 0 24 24"
-        fill="none"
-        stroke="currentColor"
-        stroke-width="2"
-        stroke-linecap="round"
-        stroke-linejoin="round"
-        aria-hidden="true"
-      >
-        <!-- 默认朝上（提示菜单向上弹出），打开时旋转 180° 朝下。
-             线宽 2（§8：14px 显示档的标准线宽；2.5 仅用于 ≤12px 微图标补偿）。 -->
-        <path d="m6 15 6-6 6 6" />
-      </svg>
+        name="chevron-up"
+        :size="14"
+      />
     </button>
 
     <!-- Agent 列表：交给 PanelPopover（Teleport 到 body + 固定定位）。
@@ -302,9 +296,8 @@ function select(id: string, core: string | null) {
   color: var(--nm-text-secondary);
 }
 
+/* 尺寸由 `:size="14"` 给，这里只管排版与旋转。 */
 .agent-card__caret {
-  width: 14px;
-  height: 14px;
   flex: 0 0 auto;
   opacity: 0.7;
   transition: transform 0.15s ease;

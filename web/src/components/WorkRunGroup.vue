@@ -13,6 +13,7 @@
 
 import { computed, ref, watch } from 'vue';
 import ToolIcon from './ToolIcon.vue';
+import PanelIcon from './PanelIcon.vue';
 import ReasoningText from './ReasoningText.vue';
 import ElapsedText from './ElapsedText.vue';
 
@@ -394,37 +395,20 @@ function ariaOf(item: WorkRunItem): string {
               :name="item.name"
               :loading="item.status === 'running'"
             />
-            <!-- 思考：双闪星（与工具图标的 stroke 风格一致） -->
-            <svg
+            <!-- 思考：双闪星（几何来自 ui-frame 注册表 `sparkle`） -->
+            <PanelIcon
               v-else-if="item.kind === 'reasoning'"
               class="work-run-group__think"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="2"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-              aria-hidden="true"
-            >
-              <path d="M10.5 5 12.1 9.9 17 11.5 12.1 13.1 10.5 18 8.9 13.1 4 11.5 8.9 9.9 Z" />
-              <path d="M17.5 4 18.3 6.2 20.5 7 18.3 7.8 17.5 10 16.7 7.8 14.5 7 16.7 6.2 Z" />
-            </svg>
-            <!-- 子代理：分叉流程（一任务派出一子代理） -->
-            <svg
+              name="sparkle"
+              :size="14"
+            />
+            <!-- 子代理：分叉流程（一任务派出一子代理；注册表 `network`） -->
+            <PanelIcon
               v-else
               class="work-run-group__agent"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="2"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-              aria-hidden="true"
-            >
-              <circle cx="6" cy="6" r="2.5" />
-              <circle cx="18" cy="18" r="2.5" />
-              <path d="M8.5 6h5.5a4 4 0 0 1 4 4v5.5" />
-            </svg>
+              name="network"
+              :size="14"
+            />
             <span v-if="chipFailed(item)" class="work-run-group__dot work-run-group__dot--failed" />
             <span
               v-if="item.kind === 'subagent' && item.running"
@@ -492,19 +476,12 @@ function ariaOf(item: WorkRunItem): string {
       <!-- 思考：标题 / 时间 / 播放状态 + 正文（ReasoningText） -->
       <template v-else-if="openReasoningItem">
         <div class="work-run-group__detail-head">
-          <svg
-            class="work-run-group__detail-icon work-run-group__detail-icon--reasoning"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="2"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-            aria-hidden="true"
-          >
-            <path d="M10.5 5 12.1 9.9 17 11.5 12.1 13.1 10.5 18 8.9 13.1 4 11.5 8.9 9.9 Z" />
-            <path d="M17.5 4 18.3 6.2 20.5 7 18.3 7.8 17.5 10 16.7 7.8 14.5 7 16.7 6.2 Z" />
-          </svg>
+          <PanelIcon
+            class="work-run-group__detail-icon"
+            name="sparkle"
+            :size="14"
+            tone="reasoning"
+          />
           <span class="work-run-group__detail-name work-run-group__detail-name--reasoning">思考</span>
           <span v-if="openReasoningItem.time" class="work-run-group__detail-time">{{ openReasoningItem.time }}</span>
           <span
@@ -527,20 +504,12 @@ function ariaOf(item: WorkRunItem): string {
       <!-- 子代理：任务 / 时间 / 运行配置 / 状态 + 结论正文 -->
       <template v-else-if="openSubagentItem">
         <div class="work-run-group__detail-head">
-          <svg
-            class="work-run-group__detail-icon work-run-group__detail-icon--subagent"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="2"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-            aria-hidden="true"
-          >
-            <circle cx="6" cy="6" r="2.5" />
-            <circle cx="18" cy="18" r="2.5" />
-            <path d="M8.5 6h5.5a4 4 0 0 1 4 4v5.5" />
-          </svg>
+          <PanelIcon
+            class="work-run-group__detail-icon"
+            name="network"
+            :size="14"
+            tone="subagent"
+          />
           <details class="work-run-group__detail-task">
             <summary class="work-run-group__detail-name work-run-group__detail-name--agent">
               {{ subagentTaskLine(openSubagentItem) || subagentLabel(openSubagentItem) }}
@@ -796,21 +765,11 @@ function ariaOf(item: WorkRunItem): string {
   gap: 8px;
   margin-bottom: 6px;
 }
+/* 尺寸由 `:size="14"` 给（NeumorphismIcon 出 width/height 属性）；颜色由
+   `tone` 给（reasoning / subagent 两个产品语义在 PanelIcon 里映射到
+   --panel-* 令牌）。这里只留排版。 */
 .work-run-group__detail-icon {
-  width: 14px;
-  height: 14px;
-  color: var(--panel-accent);
   flex: 0 0 auto;
-}
-.work-run-group__detail-icon--reasoning {
-  /* 主题令牌（styles.css）：亮色档 #7c3aed / 暗色档 #a78bfa——两档对背景
-     均 ≥4:1（WCAG 1.4.11 非文本图形 ≥3:1）。此前硬编码 #a78bfa 在亮色
-     背景上仅 2.06:1，图标发虚难以辨识。 */
-  color: var(--panel-reasoning);
-}
-.work-run-group__detail-icon--subagent {
-  /* 同上：亮色档 #0f766e（4.15:1）/ 暗色档 #14b8a6（6.85:1）。 */
-  color: var(--panel-subagent);
 }
 .work-run-group__detail-name {
   font-family: var(--nm-font-mono, monospace);

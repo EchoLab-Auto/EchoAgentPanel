@@ -10,11 +10,12 @@
   },
   "scripts": {
     "dev": "vite",
-    "build": "node scripts/sync-protocol.mjs --check && vue-tsc -b && vite build",
+    "build": "node scripts/sync-protocol.mjs --check && node scripts/lint-icons.mjs && vue-tsc -b && vite build",
     "preview": "vite preview",
     "test": "vitest run",
     "test:watch": "vitest",
     "lint:styles": "node scripts/lint-styles.mjs",
+    "lint:icons": "node scripts/lint-icons.mjs",
     "layout:mobile": "node scripts/mobile-layout-check.mjs",
     "sync-protocol": "node scripts/sync-protocol.mjs",
     "check-protocol": "node scripts/sync-protocol.mjs --check",
@@ -22,20 +23,17 @@
     "test:protocol-sync": "node --test scripts/sync-protocol.test.mjs"
   },
   "dependencies": {
-    "@echolab-auto/ui-frame": "git+https://github.com/EchoLab-Auto/ui-frame.git#66ce8e9704a7501b3ac57314fc636b7e4fa35a49",
+    "@echolab-auto/ui-frame": "git+https://github.com/EchoLab-Auto/ui-frame.git#d41da5a10d73546df058369ec417f9a4dee26224",
     "dompurify": "^3.2.4",
     "katex": "^0.19.1",
     "marked": "^18.0.5",
     "vue": "^3.5.13"
   },
   "devDependencies": {
-    "@types/three": "^0.186.0",
     "@types/webxr": "^0.5.24",
     "@vitejs/plugin-vue": "^6.0.1",
     "@vue/test-utils": "^2.4.11",
     "happy-dom": "^20.11.6",
-    "iwer": "^2.5.0",
-    "three": "^0.186.1",
     "typescript": "~5.6.3",
     "vite": "^6.4.3",
     "vitest": "^4.1.11",

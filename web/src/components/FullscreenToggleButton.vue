@@ -16,6 +16,7 @@
 
 import { computed, onMounted, onUnmounted, ref } from 'vue';
 import NeumorphismButton from '@echolab-auto/ui-frame/components/NeumorphismButton';
+import PanelIcon from './PanelIcon.vue';
 import { state } from '../store';
 import { pushToast } from '../state';
 
@@ -90,38 +91,22 @@ onUnmounted(() => document.removeEventListener('fullscreenchange', sync));
     :title="hint"
     @click="toggle"
   >
-    <svg
+    <!-- 16px / 线宽 2（§8 常规档）。几何来自 ui-frame 注册表：`maximize` /
+         `minimize` 与原来内联的那两组 path 逐点相同。 -->
+    <PanelIcon
       v-if="props.compact"
       class="fullscreen-toggle__icon"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      stroke-width="2"
-      stroke-linecap="round"
-      stroke-linejoin="round"
-      aria-hidden="true"
-    >
-      <template v-if="isFullscreen">
-        <path d="M3 8h3a2 2 0 0 0 2-2V3" />
-        <path d="M21 8h-3a2 2 0 0 1-2-2V3" />
-        <path d="M3 16h3a2 2 0 0 1 2 2v3" />
-        <path d="M21 16h-3a2 2 0 0 0-2 2v3" />
-      </template>
-      <template v-else>
-        <path d="M8 3H5a2 2 0 0 0-2 2v3" />
-        <path d="M16 3h3a2 2 0 0 1 2 2v3" />
-        <path d="M8 21H5a2 2 0 0 1-2-2v-3" />
-        <path d="M16 21h3a2 2 0 0 0 2-2v-3" />
-      </template>
-    </svg>
+      :name="isFullscreen ? 'minimize' : 'maximize'"
+      :size="16"
+    />
     <span v-else>{{ label }}</span>
   </NeumorphismButton>
 </template>
 
 <style scoped>
+/* 几何尺寸由 `:size="16"` 决定（NeumorphismIcon 按它出 width/height 属性），
+   这里只管块级排版——不再重复写一份 16px，免得将来改尺寸要改两处。 */
 .fullscreen-toggle__icon {
-  width: 16px;
-  height: 16px;
   display: block;
 }
 </style>

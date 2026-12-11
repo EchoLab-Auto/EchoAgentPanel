@@ -39,8 +39,16 @@ const props = withDefaults(
     tone?: PanelIconTone;
     /** 无障碍名（装饰性图标留空 → aria-hidden） */
     ariaLabel?: string;
+    /**
+     * 覆盖线宽（缺省按尺寸自动，见 ui-frame §8）。
+     *
+     * 只在"几何本身就是细线"的地方用：侧栏折叠钮是 12px 微图标，自动档给
+     * 2.5 才对得上原设计；一旦换成常规尺寸又不传它，线会突然变细。
+     * 合法值 0.5 / 1 / 1.5 / 2 / 2.5 / 3（由 ui-frame 校验）。
+     */
+    strokeWidth?: number;
   }>(),
-  { size: 'sm', tone: 'inherit', ariaLabel: '' },
+  { size: 'sm', tone: 'inherit', ariaLabel: '', strokeWidth: undefined },
 );
 </script>
 
@@ -49,6 +57,7 @@ const props = withDefaults(
     :name="props.name"
     :size="props.size"
     :label="props.ariaLabel"
+    :stroke-width="props.strokeWidth"
     :class="['panel-icon', `panel-icon--${props.tone}`]"
   />
 </template>
