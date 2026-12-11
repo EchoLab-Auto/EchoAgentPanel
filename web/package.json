@@ -23,7 +23,7 @@
     "test:protocol-sync": "node --test scripts/sync-protocol.test.mjs"
   },
   "dependencies": {
-    "@echolab-auto/ui-frame": "git+https://github.com/EchoLab-Auto/ui-frame.git#d41da5a10d73546df058369ec417f9a4dee26224",
+    "@echolab-auto/ui-frame": "git+https://github.com/EchoLab-Auto/ui-frame.git#2a7d2b3e07c6e1bc11dbe00b176df14aa8e461bf",
     "dompurify": "^3.2.4",
     "katex": "^0.19.1",
     "marked": "^18.0.5",

@@ -40,10 +40,8 @@ const srcDir = resolve(root, 'src');
  * 往注册表加一个语义。
  */
 const ALLOWED = new Map([
-  [
-    'components/ToolIcon.vue',
-    '12 种工具图标各自靠子元素 class 做 loading 动画（ti-bash__cursor / ti-calc__dot--N …），注册表没有具名子元素这一层；换过去动画会全静默失效',
-  ],
+  // 空的——2026-12 起壳里没有任何自绘图标：最后一批（12 种工具图标）也进了
+  // 注册表，它们的动画靠 `IconPath.part` 渲染出的 `data-part` 定位。
 ]);
 
 /** 只在 SVG 内出现的图元标签。 */
