@@ -104,7 +104,7 @@ onMounted(() => {
       </NeumorphismButton>
     </div>
 
-    <NeumorphismCard class="dep-card" :elevation="2">
+    <NeumorphismCard no-padding class="dep-card" :elevation="2">
       <div class="dep-row">
         <span class="dep-row__label">运行形态</span>
         <NeumorphismTag :variant="embedded() ? 'success' : 'default'">
@@ -182,7 +182,7 @@ onMounted(() => {
 }
 
 .dep-title {
-  font-size: 16px;
+  font-size: var(--nm-font-lg);
   font-weight: 600;
 }
 
@@ -193,6 +193,8 @@ onMounted(() => {
   color: var(--nm-text-secondary, #888);
 }
 
+/* 同 .sec-card：no-padding 既去掉 body 的 24px 叠加（否则实际 38/40px），
+   也让这里的 gap 真正作用于内容（根上只有一个孩子时 gap 等于没有）。 */
 .dep-card {
   padding: 14px 16px;
   display: flex;

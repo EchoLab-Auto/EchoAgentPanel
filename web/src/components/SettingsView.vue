@@ -591,23 +591,47 @@ watch(
 
 // ── 列表宽度拖拽（技能工作台：列表 ↔ 详情分栏可调）──
 const CAPS_LIST_WIDTH_KEY = 'echo-panel-caps-list-width';
+const CAPS_LIST_MIN = 220;
+const CAPS_LIST_MAX = 560;
+/** 详情栏至少留这么宽，否则正文被压成竖排单字、或直接归零。 */
+const CAPS_DETAIL_MIN = 320;
+/** 列表左侧被固定吃掉的部分：`.caps` 两侧 padding 32 + 一级菜单 176 + gap 16 + 分隔条 5。 */
+const CAPS_LIST_CHROME = 32 + 176 + 16 + 5;
+
+/**
+ * 列表宽上限 = min(560, 视口 − 固定开销 − 详情栏最小宽)。
+ *
+ * 为什么不能只按 560 硬钳制：宽度会写进 localStorage 跨会话保留。把分隔条拖到
+ * 560 之后再把窗口缩到 768，`32+176+16+560+5 = 789 > 768`，详情栏算出**负数**
+ * （渲染成 0px）——正文整块消失，而 768 以上没有任何断点兜底。
+ */
+function maxCapsListWidth(): number {
+  const vw = typeof window === 'undefined' ? 1280 : window.innerWidth;
+  return Math.max(
+    CAPS_LIST_MIN,
+    Math.min(CAPS_LIST_MAX, vw - CAPS_LIST_CHROME - CAPS_DETAIL_MIN),
+  );
+}
+function clampCapsListWidth(px: number): number {
+  return Math.max(CAPS_LIST_MIN, Math.min(maxCapsListWidth(), px));
+}
 const capsListWidth = ref(loadCapsListWidth());
 function loadCapsListWidth(): number {
   try {
     const raw = Number(localStorage.getItem(CAPS_LIST_WIDTH_KEY));
-    if (Number.isFinite(raw) && raw >= 220 && raw <= 560) return raw;
+    // 读回时同样要过视口钳制：存入时的窗口比现在宽是常态
+    if (Number.isFinite(raw) && raw >= CAPS_LIST_MIN) return clampCapsListWidth(raw);
   } catch {
     // ignore storage errors
   }
-  return 320;
+  return clampCapsListWidth(320);
 }
 function startCapsListResize(event: MouseEvent) {
   event.preventDefault();
   const startX = event.clientX;
   const startWidth = capsListWidth.value;
   const onMove = (e: MouseEvent) => {
-    const next = Math.min(560, Math.max(220, startWidth + (e.clientX - startX)));
-    capsListWidth.value = next;
+    capsListWidth.value = clampCapsListWidth(startWidth + (e.clientX - startX));
   };
   const onUp = () => {
     window.removeEventListener('mousemove', onMove);
@@ -620,6 +644,11 @@ function startCapsListResize(event: MouseEvent) {
   };
   window.addEventListener('mousemove', onMove);
   window.addEventListener('mouseup', onUp);
+}
+/** 窗口变窄时把已存/已拖的宽度收回来，否则上一次会话的值会把详情栏挤没。 */
+function syncCapsListWidthToViewport(): void {
+  const next = clampCapsListWidth(capsListWidth.value);
+  if (next !== capsListWidth.value) capsListWidth.value = next;
 }
 
 // ── 技能编辑脏状态：切换条目前确认，页脚常显未保存提示 ──
@@ -2518,6 +2547,15 @@ function refresh() {
 
 onMounted(refresh);
 
+// 列表宽度是 viewport-relative 的：窗口一变窄就要收回来（详见 maxCapsListWidth）
+onMounted(() => {
+  window.addEventListener('resize', syncCapsListWidthToViewport);
+  syncCapsListWidthToViewport();
+});
+onUnmounted(() => {
+  window.removeEventListener('resize', syncCapsListWidthToViewport);
+});
+
 // 一级菜单的可滚性要等首次布局（含字体）完成才准，`onMounted` 后再量一次。
 onMounted(async () => {
   await nextTick();
@@ -3316,7 +3354,7 @@ watch(
                     @keydown.enter.prevent="addSkillKeyword(selectedSkill, skillKeywordDraft); skillKeywordDraft = ''"
                   />
                   <NeumorphismButton
-                    :size="32"
+                    :size="36"
                     variant="glass"
                     :disabled="!skillKeywordDraft.trim()"
                     @click="addSkillKeyword(selectedSkill, skillKeywordDraft); skillKeywordDraft = ''"
@@ -3457,8 +3495,8 @@ watch(
                 <span class="form-actions__state" :class="{ 'form-actions__state--dirty': skillFormDirty }">
                   {{ skillFormDirty ? '● 有未保存的更改' : '○ 无更改' }}
                 </span>
-                <NeumorphismButton variant="glass" @click="cancelEdit">放弃更改</NeumorphismButton>
-                <NeumorphismButton variant="primary" :disabled="!formName.trim()" @click="saveSkill">
+                <NeumorphismButton :size="32" variant="glass" @click="cancelEdit">放弃更改</NeumorphismButton>
+                <NeumorphismButton :size="32" variant="primary" :disabled="!formName.trim()" @click="saveSkill">
                   保存
                 </NeumorphismButton>
               </div>
@@ -3622,11 +3660,14 @@ watch(
               </div>
             </NeumorphismCard>
 
+            <!-- 不传 label-width：`direction="vertical"` 时库的
+                 `.nm-form-item__label` 恒定 display:block，从不读取宽度 —— 96px
+                 是个假承诺，还会让人以为有标签列（一旦库补上这个能力，
+                 「上下文容量（tokens）」这种 15 字标签会被挤成两行）。 -->
             <NeumorphismForm
               :model="teamFormModel"
               :rules="teamFormRules"
               direction="vertical"
-              label-width="96px"
               @submit="saveTeam"
             >
               <NeumorphismCollapse
@@ -3868,7 +3909,7 @@ watch(
                      生效，不会把当前运行态顺手写进配置——此前它是表单里的
                      一个开关，用户改完别的字段一保存就把"现在跑不跑"固化成了
                      配置，启动失败也被写成"停用"。 -->
-                <NeumorphismButton
+                <NeumorphismButton :size="32"
                   v-if="teamFormIsEdit && selectedTeam"
                   variant="glass"
                   :title="
@@ -3885,7 +3926,7 @@ watch(
                 >
                   {{ selectedTeam.enabled ? '停用' : '启用' }}
                 </NeumorphismButton>
-                <NeumorphismButton
+                <NeumorphismButton :size="32"
                   v-if="teamFormIsEdit && selectedTeam && teamsInCore(selectedTeam.core) > 1"
                   variant="glass"
                   class="caps-delete-btn"
@@ -3893,8 +3934,8 @@ watch(
                 >
                   删除
                 </NeumorphismButton>
-                <NeumorphismButton variant="glass" @click="cancelTeamEdit">放弃更改</NeumorphismButton>
-                <NeumorphismButton variant="primary" @click="saveTeam">保存</NeumorphismButton>
+                <NeumorphismButton :size="32" variant="glass" @click="cancelTeamEdit">放弃更改</NeumorphismButton>
+                <NeumorphismButton :size="32" variant="primary" @click="saveTeam">保存</NeumorphismButton>
               </div>
             </NeumorphismForm>
           </div>
@@ -4080,32 +4121,32 @@ watch(
                 </div>
                 <div v-if="selectedModule.source_path" class="skill-source__row">
                   <span class="muted">定义文件</span>
-                  <code class="module-def-path">{{ selectedModule.source_path }}</code>
+                  <code class="module-def-path" :title="selectedModule.source_path">{{ selectedModule.source_path }}</code>
                 </div>
                 <div v-if="moduleLaunchCommand(selectedModule)" class="skill-source__row">
                   <span class="muted">启动命令</span>
-                  <code class="module-def-path">{{ moduleLaunchCommand(selectedModule) }}</code>
+                  <code class="module-def-path" :title="moduleLaunchCommand(selectedModule)">{{ moduleLaunchCommand(selectedModule) }}</code>
                 </div>
                 <div v-if="(selectedModule.env_keys ?? []).length" class="skill-source__row">
                   <span class="muted">环境变量</span>
-                  <code class="module-def-path">{{ (selectedModule.env_keys ?? []).join('、') }}</code>
+                  <code class="module-def-path" :title="(selectedModule.env_keys ?? []).join('、')">{{ (selectedModule.env_keys ?? []).join('、') }}</code>
                 </div>
                 <div v-if="moduleRequiredServices(selectedModule)" class="skill-source__row">
                   <span class="muted">依赖服务</span>
-                  <code class="module-def-path">{{ moduleRequiredServices(selectedModule) }}</code>
+                  <code class="module-def-path" :title="moduleRequiredServices(selectedModule)">{{ moduleRequiredServices(selectedModule) }}</code>
                 </div>
                 <div v-if="moduleOptionalServices(selectedModule)" class="skill-source__row">
                   <span class="muted">可选依赖</span>
-                  <code class="module-def-path">{{ moduleOptionalServices(selectedModule) }}</code>
+                  <code class="module-def-path" :title="moduleOptionalServices(selectedModule)">{{ moduleOptionalServices(selectedModule) }}</code>
                 </div>
                 <div v-if="modulePendingServices(selectedModule)" class="skill-source__row">
                   <span class="muted">等待依赖</span>
-                  <code class="module-def-path">{{ modulePendingServices(selectedModule) }}</code>
+                  <code class="module-def-path" :title="modulePendingServices(selectedModule)">{{ modulePendingServices(selectedModule) }}</code>
                   <span class="muted">（依赖到位后自动挂载）</span>
                 </div>
                 <div v-if="moduleSubscribedEvents(selectedModule)" class="skill-source__row">
                   <span class="muted">订阅事件</span>
-                  <code class="module-def-path">{{ moduleSubscribedEvents(selectedModule) }}</code>
+                  <code class="module-def-path" :title="moduleSubscribedEvents(selectedModule)">{{ moduleSubscribedEvents(selectedModule) }}</code>
                 </div>
                 <div v-if="moduleRecentEvents(selectedModule).length" class="skill-source__row">
                   <span class="muted">最近事件</span>
@@ -4322,7 +4363,7 @@ watch(
   width: 100%;
   border: none;
   border-left: 3px solid transparent;
-  border-radius: 8px;
+  border-radius: var(--panel-radius-md);
   background: transparent;
   font-family: inherit;
   font-size: 13px;
@@ -4357,7 +4398,7 @@ watch(
   font-size: 12px;
   line-height: 1.4;
   padding: 1px 6px;
-  border-radius: 9px;
+  border-radius: var(--panel-radius-lg);
   background: color-mix(in srgb, var(--nm-text-secondary) 16%, transparent);
   color: var(--nm-text-secondary);
   font-weight: 600;
@@ -4379,7 +4420,7 @@ watch(
   min-width: 0;
   display: flex;
   flex-direction: column;
-  border-radius: 12px;
+  border-radius: var(--panel-radius-xl);
   background: color-mix(in srgb, var(--nm-text-primary) 4%, transparent);
   overflow: hidden;
 }
@@ -4399,9 +4440,10 @@ watch(
 }
 .caps-toolbar-title h3 {
   margin: 0;
-  /* 15px 与正文 13px 只差 2px，层级靠字重硬撑；17px 才读得出「这是本页标题」。
-     副标题 12px 进一步拉开，一眼能分出三级：标题 / 正文 / 辅助。 */
-  font-size: 17px;
+  /* 三级：本页标题 18（--nm-font-2xl）/ 正文 13 / 辅助 12。
+     原先写 17px 不在 ui-frame 字阶（11/12/13/14/15/16/18）上，是"比 16 大一点"
+     的手调值；18 才是字阶里"明显大于正文"的那一档。 */
+  font-size: var(--nm-font-2xl);
 }
 .caps-toolbar-actions {
   display: flex;
@@ -4453,7 +4495,7 @@ watch(
   min-height: 30px;
   padding: 6px 8px 6px 12px;
   margin: 1px 0;
-  border-radius: 6px;
+  border-radius: var(--panel-radius-sm);
   border-left: 3px solid transparent;
   cursor: pointer;
   font-size: 13px;
@@ -4506,21 +4548,41 @@ watch(
 }
 
 /* ── 详情 / 编辑面板 ── */
+/* 内边距抽成变量：两条吸底操作条用 `bottom: calc(-1 * var(--pane-pad-y))` 抵掉它，
+   否则改这一处就要同步改两处 `bottom: -14px` —— 小屏把 padding 收成 10px 12px 时
+   正是漏改了 bottom，导致吸底条与滚动容器底部错位 4px。 */
 .caps-detail-pane {
+  --pane-pad-y: 14px;
+  --pane-pad-x: 16px;
   flex: 1;
   min-width: 0;
   overflow-y: auto;
-  padding: 14px 16px;
+  padding: var(--pane-pad-y) var(--pane-pad-x);
 }
 .caps-detail {
   display: flex;
   flex-direction: column;
   gap: 12px;
 }
+/* 详情头：长名称（智能体如 customer-support-agent-v2）会把 h3 撑到 min-content，
+   而 `.caps-detail-pane` 是 overflow-y:auto —— 溢出方向被算成 auto，整块出现横向
+   滚动条，右侧「编辑/停用/删除」被推出可视区。宽度 768–1100 的断点真空区最常踩。
+   两条一起才成立：允许换行 + 让 h3 可收缩并省略。 */
 .detail-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
+  gap: var(--panel-space-8);
+}
+.detail-head h3 {
+  /* 显式定档：不写字号时落到 UA 默认 1.17em（父级 13 → 约 15.2px），
+     与 `.caps-toolbar-title h3` 的 18px 相差近 3px 却都属"正文加大"级。 */
+  font-size: var(--nm-font-lg);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .detail-head h3 {
   margin: 0;
@@ -4552,7 +4614,7 @@ watch(
 .content-pre {
   margin: 0;
   padding: 10px;
-  border-radius: 8px;
+  border-radius: var(--panel-radius-md);
   background: var(--nm-mask-bg);
   white-space: pre-wrap;
   word-break: break-word;
@@ -4560,19 +4622,30 @@ watch(
   overflow-y: auto;
   font-size: 12px;
 }
+/* 字段组节奏：label 与自己的控件贴 4px（容器的 gap），字段与字段之间再由 label
+   的 margin-top 补 8px —— 于是"控件 → 下一个 label"是 12px，
+   一眼能看出"这几个控件属于上面那个标签"。原先统一 gap:8px，
+   label 与控件同距，8 个字段读成 16 个等距行，没有组的边界。 */
 .caps-form {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: var(--panel-space-4);
+}
+.caps-form > label {
+  margin-top: var(--panel-space-8);
+}
+.caps-form > label:first-child {
+  margin-top: 0;
 }
 .caps-form label {
   font-size: 12px;
   opacity: 0.85;
 }
+/* 保存条要比字段间距更远，原先 4px 反而比字段间距（8）更近，视觉上黏在最后一个字段上 */
 .form-actions {
   display: flex;
-  gap: 8px;
-  margin-top: 4px;
+  gap: var(--panel-space-8);
+  margin-top: var(--panel-space-16);
 }
 .caps-checkbox-grid {
   display: flex;
@@ -4592,7 +4665,7 @@ watch(
 }
 .form-actions--corner {
   position: sticky;
-  bottom: -14px;
+  bottom: calc(-1 * var(--pane-pad-y, 14px));
   margin-top: 8px;
   padding: 10px 0 4px;
   justify-content: flex-end;
@@ -4604,9 +4677,8 @@ watch(
 }
 
 /* ── 智能体编辑器：头部信息卡 + 分区折叠 ── */
-.team-editor {
-  gap: 10px;
-}
+/* 覆盖掉 `.caps-detail` 的 gap:12px 只会让"切分类时同层级区块的呼吸从 12 变 10"，
+   与 `.detail-section` 内部的 8px 只差 2px，区块内/间读不出层级。删掉覆盖。 */
 .team-hero__body {
   display: flex;
   align-items: center;
@@ -4740,9 +4812,12 @@ watch(
   align-items: center;
   gap: 8px;
   padding: 8px 10px;
-  border-radius: 8px;
-  border: 1px solid var(--panel-accent-border, rgba(120, 160, 255, 0.35));
-  background: var(--panel-accent-soft, rgba(120, 160, 255, 0.08));
+  border-radius: var(--panel-radius-md);
+  /* 边框与底色必须同一色相：原先边框引的 `--panel-accent-border` 全库未定义，
+     恒定落到蓝色 fallback rgba(120,160,255,.35)，而底色 `--panel-accent-soft`
+     是**已定义**的 lime 系 —— 同一块进度条蓝边配黄绿底，深浅主题都错。 */
+  border: 1px solid color-mix(in srgb, var(--panel-accent) 35%, transparent);
+  background: var(--panel-accent-soft);
   font-size: 12px;
   color: var(--nm-text-secondary);
 }
@@ -4794,7 +4869,7 @@ watch(
   min-height: 28px;
   padding: 3px 12px;
   border: 1px solid transparent;
-  border-radius: 999px;
+  border-radius: var(--panel-radius-pill);
   background: color-mix(in srgb, var(--nm-text-primary) 6%, transparent);
   color: var(--nm-text-secondary);
   font-size: 12px;
@@ -4816,7 +4891,7 @@ watch(
 .caps-chip__count {
   font-size: 12px;
   padding: 0 4px;
-  border-radius: 7px;
+  border-radius: var(--panel-radius-md);
   background: color-mix(in srgb, var(--nm-text-primary) 10%, transparent);
 }
 .caps-chip--active .caps-chip__count {
@@ -4871,7 +4946,7 @@ watch(
   font-size: 12px;
   line-height: 1.5;
   padding: 0 4px;
-  border-radius: 5px;
+  border-radius: var(--panel-radius-sm);
   color: var(--nm-text-secondary);
   background: color-mix(in srgb, var(--nm-text-primary) 7%, transparent);
 }
@@ -4899,20 +4974,31 @@ watch(
   background: color-mix(in srgb, var(--panel-err) 12%, transparent);
 }
 /* 行内「重启」按钮：hover 才出现（与开关同排，视觉重量低于开关） */
+/* 视觉 18×18，命中区 28×28（伪元素补）。
+   `min-height: 0` 是为了挡住 ui-frame 在 `pointer: coarse` 下给 `:where(button)`
+   的 `min-height: 44px`：本钮只声明了 height 没声明 min-height，
+   触屏上会被撑成"18 宽 × 44 高"的一根竖条，把所在行顶高 44px。 */
 .module-restart-btn {
+  position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   width: 18px;
   height: 18px;
+  min-height: 0;
   margin-right: 6px;
   padding: 0;
   border: none;
-  border-radius: 6px;
+  border-radius: var(--panel-radius-sm);
   background: transparent;
   color: var(--nm-text-secondary);
   cursor: pointer;
   vertical-align: middle;
+}
+.module-restart-btn::after {
+  content: '';
+  position: absolute;
+  inset: -5px;
 }
 .module-restart-btn:hover {
   color: var(--panel-accent);
@@ -4925,7 +5011,7 @@ watch(
   align-items: flex-start;
   margin: 8px 0 4px;
   padding: 10px 12px;
-  border-radius: 10px;
+  border-radius: var(--panel-radius-lg);
   background: color-mix(in srgb, var(--nm-text-primary) 5%, transparent);
   border: 1px solid color-mix(in srgb, var(--nm-text-primary) 12%, transparent);
   font-size: 12px;
@@ -4954,7 +5040,7 @@ watch(
   align-items: flex-start;
   margin: 8px 0 4px;
   padding: 10px 12px;
-  border-radius: 10px;
+  border-radius: var(--panel-radius-lg);
   background: color-mix(in srgb, var(--panel-err) 8%, transparent);
   border: 1px solid color-mix(in srgb, var(--panel-err) 28%, transparent);
 }
@@ -5007,21 +5093,27 @@ watch(
 }
 
 /* 分栏拖拽分隔条 */
+/* 视觉 5px，命中区左右各外扩 4px → 13px。
+   5px 的纯色条在 1440 宽的屏上只有 0.35% 宽，鼠标要"瞄准"才抓得住。 */
 .caps-resizer {
+  position: relative;
   width: 5px;
   flex-shrink: 0;
   cursor: col-resize;
   background: transparent;
   transition: background 0.15s;
 }
+.caps-resizer::after {
+  content: '';
+  position: absolute;
+  inset: 0 -4px;
+}
 .caps-resizer:hover {
   background: var(--panel-accent-soft);
 }
 
 /* 技能详情：分区检查器 */
-.skill-detail {
-  gap: 10px;
-}
+/* 同上：`.caps-detail` 的 gap:12px 是唯一的区块间节奏。 */
 .skill-detail__title {
   display: flex;
   align-items: baseline;
@@ -5032,7 +5124,7 @@ watch(
   font-size: 12px;
   color: var(--nm-text-placeholder, #888);
   padding: 1px 7px;
-  border-radius: 999px;
+  border-radius: var(--panel-radius-pill);
   background: color-mix(in srgb, var(--nm-text-primary) 6%, transparent);
 }
 .skill-detail__desc {
@@ -5043,7 +5135,7 @@ watch(
 }
 .skill-banner {
   padding: 8px 10px;
-  border-radius: 8px;
+  border-radius: var(--panel-radius-md);
   font-size: 12px;
   line-height: 1.5;
   background: color-mix(in srgb, var(--nm-text-primary) 5%, transparent);
@@ -5058,7 +5150,7 @@ watch(
   flex-direction: column;
   gap: 8px;
   padding: 10px 12px;
-  border-radius: 10px;
+  border-radius: var(--panel-radius-lg);
   border: 1px solid var(--nm-border-color, rgba(255, 255, 255, 0.06));
   background: color-mix(in srgb, var(--nm-surface-raised) 45%, transparent);
 }
@@ -5066,12 +5158,14 @@ watch(
   flex: 1;
   min-height: 0;
 }
+/* 分区标题原先用 12px/700 + `--nm-text-placeholder`（全页**最淡**的一档），
+   而分区正文是 13px + `--nm-text-secondary`（更亮）—— 标题比正文还淡，
+   加上 12px 是全页最常用字号（47 处），三级信息几乎同色同号。
+   `text-transform: uppercase` 与 `letter-spacing:.4px` 对中文只是把标题拉散。 */
 .detail-section__title {
-  font-size: 12px;
-  font-weight: 700;
-  letter-spacing: 0.4px;
-  text-transform: uppercase;
-  color: var(--nm-text-placeholder, #888);
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--nm-text-primary);
 }
 .detail-section__title--row {
   display: flex;
@@ -5136,6 +5230,21 @@ watch(
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* 例外：模块的「定义文件 / 启动命令」是 60+ 字符的路径，`.module-def-path` 声明了
+   `word-break: break-all` 并注释"长路径允许折行"—— 但 `white-space: nowrap` 存在时
+   `word-break` **不产生任何折行**，两者打架的结果是路径永远被截成 `…`，
+   而那时又没有 `:title`，用户既看不到也复制不了。这里让它独占一行并断词。 */
+.skill-source__row code.module-def-path {
+  /* 不写 `flex-basis: 100%`：`.skill-source__row` 没有 flex-wrap，basis 100% 只会把
+     左侧的「定义文件」标签挤掉，而不是换行。正确做法是让它可收缩、并在自己的盒子里折词
+     —— 行变高，但标签仍在第一行。 */
+  flex: 1 1 auto;
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-all;
+  text-overflow: clip;
+}
 .skill-source__actions {
   display: flex;
   gap: 8px;
@@ -5152,7 +5261,7 @@ watch(
   max-height: 460px;
   overflow-y: auto;
   padding: 10px 12px;
-  border-radius: 8px;
+  border-radius: var(--panel-radius-md);
   background: rgba(0, 0, 0, 0.18);
   font-size: 12px;
 }
@@ -5179,7 +5288,7 @@ watch(
   display: flex;
   flex-direction: column;
   padding: 4px;
-  border-radius: 10px;
+  border-radius: var(--panel-radius-lg);
   border: 1px solid var(--nm-border-color, rgba(255, 255, 255, 0.12));
   background: var(--nm-surface-raised, #2a2a2a);
   box-shadow: 0 10px 28px rgba(0, 0, 0, 0.4);
@@ -5192,7 +5301,7 @@ watch(
   font-family: inherit;
   text-align: left;
   padding: 6px 10px;
-  border-radius: 6px;
+  border-radius: var(--panel-radius-sm);
   cursor: pointer;
 }
 .skill-menu__item:hover {
@@ -5205,7 +5314,7 @@ watch(
 /* 编辑表单吸底操作条（脏状态可见） */
 .form-actions--sticky {
   position: sticky;
-  bottom: -14px;
+  bottom: calc(-1 * var(--pane-pad-y, 14px));
   align-items: center;
   justify-content: flex-end;
   padding: 8px 0;
@@ -5296,7 +5405,7 @@ watch(
 .caps-list-note {
   margin: 2px 2px 8px;
   padding: 6px 8px;
-  border-radius: 8px;
+  border-radius: var(--panel-radius-md);
   font-size: 12px;
   line-height: 1.45;
   color: var(--nm-text-placeholder, #888);
@@ -5336,7 +5445,7 @@ watch(
   font-size: 12px;
   font-family: inherit;
   padding: 2px 8px;
-  border-radius: 999px;
+  border-radius: var(--panel-radius-pill);
   cursor: pointer;
   transition: background 0.15s, border-color 0.15s;
 }
@@ -5368,7 +5477,7 @@ watch(
 }
 .team-move__select {
   padding: 3px 8px;
-  border-radius: 6px;
+  border-radius: var(--panel-radius-sm);
   border: 1px solid var(--nm-border-color, rgba(255, 255, 255, 0.12));
   background: var(--nm-surface-raised);
   color: var(--nm-text-primary);
@@ -5507,9 +5616,11 @@ watch(
      `.caps-workspace--mobile-detail .caps-filters` 这类后代选择器永远不匹配
      ——第一版就是这么写的，实测 filters 仍 111px 高。所以条件写在模板上
      （`!mobileDetailOpen`），这里只留工具栏自身的收窄。 */
-  .caps-workspace--mobile-detail ~ .caps-toolbar,
-  .caps-mobile-back ~ .caps-toolbar-title h3 {
-    font-size: 12px;
+  /* 详情态工具栏收窄：只收内边距，**不动字号**。
+     原先靠 `font-size: 12px` 继承式收窄，顺手把 17px 的本页标题一起压到 12px
+     —— 比正文（13px）还小，层级直接倒挂。 */
+  .caps-workspace--mobile-detail ~ .caps-toolbar {
+    padding: 6px 12px;
   }
 
   /* 移动端列表全宽（inline 宽度已不绑定）；去掉右分隔线 */
@@ -5520,7 +5631,8 @@ watch(
     padding: 6px;
   }
   .caps-detail-pane {
-    padding: 10px 12px;
+    --pane-pad-y: 10px;
+    --pane-pad-x: 12px;
   }
 
   /* 详情内表格/长内容：横向滚动兜底（外层 min-width:0 已保证可滚） */
@@ -5539,26 +5651,49 @@ watch(
     min-width: 0;
   }
 }
-/* 失效转移开关行（P3）：与上游列表同宽的设置行，不占视觉层级。 */
+/* 失效转移开关行（P3）：与上游列表同宽的设置行，不占视觉层级。
+   配色一律走 --nm-* 语义令牌。原先引的是 `--surface-2` / `--text-1` /
+   `--text-3` 三个**全库从未定义**的名字（tokens.css 415 个令牌里没有它们），
+   于是 fallback 恒定生效：亮色主题恰好正常，暗色主题下这块变成浅灰底
+   (#eceef3) + 深色字，而周围全是 --nm-* 暗色阶 —— 全页最扎眼的一处主题失效。 */
 .caps-toggle-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  padding: 10px 14px;
-  margin-bottom: 12px;
-  border-radius: 10px;
-  background: var(--surface-2, #eceef3);
+  gap: var(--panel-space-12);
+  padding: var(--panel-space-10) var(--panel-space-16);
+  margin-bottom: var(--panel-space-12);
+  border-radius: var(--panel-radius-lg);
+  background: color-mix(in srgb, var(--nm-text-primary) 5%, transparent);
 }
 .caps-toggle-row__label {
   font-size: 13px;
   font-weight: 600;
-  color: var(--text-1, #2f3545);
+  color: var(--nm-text-primary);
 }
 .caps-toggle-row__desc {
-  margin-top: 2px;
+  margin-top: var(--panel-space-2);
   font-size: 12px;
-  color: var(--text-3, #7b8394);
+  color: var(--nm-text-secondary);
+}
+
+/* ── 触控目标（pointer: coarse，与视口宽度解耦）────────────────────────
+   「点击目标 44px」曾经只写在 `max-width: 767.98px` 段里 —— 挂错了维度：
+   iPad 横屏（1024×768，coarse=true / narrow=false）拿到的是桌面尺寸。
+   `.caps-nav-item` 的旧注释还写着"触摸端由文件末的 pointer: coarse 段抬到 44"，
+   而那段并不存在。
+
+   三个元素各有各的原因：
+   · `.caps-nav-item` / `.caps-chip` 是 `<button>`，但自己的 `min-height: 36/28px`
+     （特异性 0,2,0）压过 ui-frame 给 `:where(button)` 的 44px（0,1,0）；
+   · `.caps-list-item` 是 `<div>`（"点进去编辑"的主操作目标），框架规则根本挂不上。
+   命中区大小与"看得见的高度"是两件事：视觉高度仍由桌面档决定，这里只保证可点。 */
+@media (pointer: coarse) {
+  .caps-nav-item,
+  .caps-list-item,
+  .caps-chip {
+    min-height: 44px;
+  }
 }
 
 </style>

@@ -196,7 +196,7 @@ watch(sshCores, () => {
   min-width: 140px;
   padding: 5px 10px;
   border: 1px solid var(--nm-border-subtle);
-  border-radius: 8px;
+  border-radius: var(--panel-radius-md);
   background: var(--nm-bg-color);
   color: inherit;
   font-size: 12px;

@@ -16,7 +16,7 @@ import NeumorphismDivider from '@echolab-auto/ui-frame/components/NeumorphismDiv
 import NeumorphismInput from '@echolab-auto/ui-frame/components/NeumorphismInput';
 import NeumorphismProgress from '@echolab-auto/ui-frame/components/NeumorphismProgress';
 import NeumorphismSwitch from '@echolab-auto/ui-frame/components/NeumorphismSwitch';
-import NeumorphismTag from '@echolab-auto/ui-frame/components/NeumorphismTag';
+import NeumorphismTag, { type TagVariant } from '@echolab-auto/ui-frame/components/NeumorphismTag';
 import { invokeService } from '../panel-services';
 
 const SERVICE = 'echo-agent.proxy';
@@ -153,14 +153,14 @@ const task = computed<ProxyTask | null>(() => status.value?.task ?? null);
 const taskRunning = computed(() => task.value?.running === true);
 const taskTitle = computed(() => TASK_TITLES[task.value?.kind ?? ''] ?? '后台任务');
 
-const taskTagType = computed(() => {
+const taskTagType = computed<TagVariant>(() => {
   switch (task.value?.state) {
     case 'running':
       return 'info';
     case 'done':
       return 'success';
     case 'failed':
-      return 'danger';
+      return 'error';
     default:
       return 'info';
   }
@@ -179,11 +179,11 @@ const taskLabel = computed(() => {
   }
 });
 
-const runningTagType = computed(() => {
+const runningTagType = computed<TagVariant>(() => {
   const unit = status.value?.unit;
   if (!unit) return 'info';
   if (unit.running) return 'success';
-  if (unit.active_state === 'failed') return 'danger';
+  if (unit.active_state === 'failed') return 'error';
   return 'info';
 });
 
@@ -611,7 +611,7 @@ onUnmounted(() => {
     <!-- 使用流程（2026-12）：装 → 配 → 启 → 挑 → 验。
          这一页的按钮顺序有硬约束，平铺的按钮不表达它——所以把顺序画出来，
          只在当前该做的那一步给按钮，其余步骤直接说明"被哪一步卡住"。 -->
-    <NeumorphismCard class="proxy-settings__card proxy-settings__flow">
+    <NeumorphismCard no-padding class="proxy-settings__card proxy-settings__flow">
       <div class="proxy-settings__head">
         <span class="proxy-settings__title">使用流程</span>
         <span class="proxy-settings__muted">{{ doneCount }} / {{ flowSteps.length }} 步完成</span>
@@ -637,7 +637,7 @@ onUnmounted(() => {
             </div>
             <div class="proxy-settings__hint">{{ step.hint }}</div>
           </div>
-          <NeumorphismButton
+          <NeumorphismButton :size="32"
             v-if="step.state === 'current' && step.action"
             :disabled="taskRunning || !!busy"
             @click="step.action.run()"
@@ -652,10 +652,10 @@ onUnmounted(() => {
       </div>
     </NeumorphismCard>
 
-    <NeumorphismCard class="proxy-settings__card">
+    <NeumorphismCard no-padding class="proxy-settings__card">
       <div class="proxy-settings__head">
         <span class="proxy-settings__title">运行状态</span>
-        <NeumorphismTag :type="runningTagType">{{ runningLabel }}</NeumorphismTag>
+        <NeumorphismTag :variant="runningTagType">{{ runningLabel }}</NeumorphismTag>
       </div>
       <div v-if="loading" class="proxy-settings__muted">读取中…</div>
       <dl v-else-if="status" class="proxy-settings__facts">
@@ -679,13 +679,13 @@ onUnmounted(() => {
         <!-- 长操作（下载 / 同步 / 挑节点 / 启动 / 重启）都不占 busy、不等到底：
              它们是分钟级的，占住 busy 会把其余按钮全禁掉并把轮询一起停掉。
              互斥由 Core 的任务槽保证，这里只用 `taskRunning` 挡重复点击。 -->
-        <NeumorphismButton :disabled="!!busy || taskRunning" @click="startTask('download')">下载二进制</NeumorphismButton>
-        <NeumorphismButton :disabled="!!busy || taskRunning || !subscriptionReady" @click="startTask('refresh')">同步订阅</NeumorphismButton>
-        <NeumorphismButton :disabled="!!busy || taskRunning || !running" @click="startTask('pick')">重新挑节点</NeumorphismButton>
-        <NeumorphismButton :disabled="!!busy || !running" @click="run('探测', 'proxy.probe')">测试连通性</NeumorphismButton>
-        <NeumorphismButton :disabled="!!busy || taskRunning || !canStart" @click="startTask('start')">启动</NeumorphismButton>
-        <NeumorphismButton :disabled="!!busy || !running" @click="run('停止', 'proxy.stop')">停止</NeumorphismButton>
-        <NeumorphismButton :disabled="!!busy || taskRunning || !canStart" @click="startTask('restart')">重启代理</NeumorphismButton>
+        <NeumorphismButton :size="32" :disabled="!!busy || taskRunning" @click="startTask('download')">下载二进制</NeumorphismButton>
+        <NeumorphismButton :size="32" :disabled="!!busy || taskRunning || !subscriptionReady" @click="startTask('refresh')">同步订阅</NeumorphismButton>
+        <NeumorphismButton :size="32" :disabled="!!busy || taskRunning || !running" @click="startTask('pick')">重新挑节点</NeumorphismButton>
+        <NeumorphismButton :size="32" :disabled="!!busy || !running" @click="run('探测', 'proxy.probe')">测试连通性</NeumorphismButton>
+        <NeumorphismButton :size="32" :disabled="!!busy || taskRunning || !canStart" @click="startTask('start')">启动</NeumorphismButton>
+        <NeumorphismButton :size="32" :disabled="!!busy || !running" @click="run('停止', 'proxy.stop')">停止</NeumorphismButton>
+        <NeumorphismButton :size="32" :disabled="!!busy || taskRunning || !canStart" @click="startTask('restart')">重启代理</NeumorphismButton>
       </div>
       <!-- 后台任务进度（2026-12）：所有长操作都只负责"开始"，这里回答"到哪了"。
            下载的百分比来自字节流；挑节点来自"已试 N/M"；启动只有阶段没有百分比
@@ -693,7 +693,7 @@ onUnmounted(() => {
       <div v-if="task && task.state !== 'idle'" class="proxy-settings__task">
         <div class="proxy-settings__task-head">
           <span class="proxy-settings__label">{{ taskTitle }}</span>
-          <NeumorphismTag :type="taskTagType">{{ taskLabel }}</NeumorphismTag>
+          <NeumorphismTag :variant="taskTagType">{{ taskLabel }}</NeumorphismTag>
         </div>
         <NeumorphismProgress
           v-if="task.state !== 'failed'"
@@ -725,7 +725,7 @@ onUnmounted(() => {
     <!-- 节点列表（2026-12）：像 Clash 一样直接点选。
          自动挑选解决"给我一个能用的"，但用户经常有更具体的要求——所以要
          能看见全部节点、看见延迟、看见哪个是当前的，并且点一下就切过去。 -->
-    <NeumorphismCard v-if="running" class="proxy-settings__card proxy-settings__nodes">
+    <NeumorphismCard v-if="running" no-padding class="proxy-settings__card proxy-settings__nodes">
       <div class="proxy-settings__head">
         <span class="proxy-settings__title">节点</span>
         <div class="proxy-settings__nodes-head-right">
@@ -765,10 +765,10 @@ onUnmounted(() => {
 
     <NeumorphismDivider />
 
-    <NeumorphismCard class="proxy-settings__card">
+    <NeumorphismCard no-padding class="proxy-settings__card">
       <div class="proxy-settings__head">
         <span class="proxy-settings__title">设置</span>
-        <NeumorphismButton v-if="dirty" :disabled="!!busy" @click="save">保存设置</NeumorphismButton>
+        <NeumorphismButton :size="32" v-if="dirty" :disabled="!!busy" @click="save">保存设置</NeumorphismButton>
       </div>
       <div v-if="!draft" class="proxy-settings__muted">读取中…</div>
       <div v-else class="proxy-settings__form">
@@ -882,18 +882,25 @@ onUnmounted(() => {
   line-height: 1.6;
   color: var(--nm-text-secondary);
 }
+/* 四张卡都带 `no-padding`：NeumorphismCard 的 `.nm-card__body` 自带
+   `padding: var(--nm-spacing-lg)` = 24px，与这里写的 16/18 **叠加**成 40/42px
+   —— 窄屏（375）下卡内可用宽只剩 259px，`dl` 的 92px 标签列再吃掉一大截。 */
 .proxy-settings__card {
   padding: 16px 18px;
 }
+/* 固定最小高度：头部右侧的「保存设置」是 `v-if="dirty"` 的 —— 没有它时头部只有
+   标题那一行（约 20px），有它是 32px，一切换整个表单上下跳 12px，
+   四张卡的头也因此是 20 / 28(Tag) / 32(按钮) 三种高度。 */
 .proxy-settings__head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  margin-bottom: 12px;
+  gap: var(--panel-space-12);
+  min-height: 32px;
+  margin-bottom: var(--panel-space-12);
 }
 .proxy-settings__title {
-  font-size: 14px;
+  font-size: var(--nm-font-base);
   font-weight: 600;
 }
 .proxy-settings__muted {
@@ -921,8 +928,16 @@ onUnmounted(() => {
   font-size: 12px;
   color: var(--nm-text-secondary);
 }
+/* 错误信息是 systemd / curl 原文，常含无空格长串（`Failed to connect to bus: …`）。
+   原先只有 color，没有断行保护 —— 会直接撑破卡片并触发横向滚动；
+   而同一页顶部的 `.proxy-settings__message` 是带底色、带 word-break 的"横幅级"，
+   两者严重度相同却长得完全不一样。统一到这里：同色、同断行、同样的小字号行高。 */
 .proxy-settings__error {
   color: var(--panel-err);
+  font-size: 12px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 .proxy-settings__actions {
   display: flex;
@@ -1010,7 +1025,7 @@ onUnmounted(() => {
   font-size: 12px;
   font-weight: 500;
   padding: 1px 6px;
-  border-radius: 999px;
+  border-radius: var(--panel-radius-pill);
   background: color-mix(in srgb, var(--panel-accent) 16%, transparent);
   color: var(--panel-accent);
 }
@@ -1034,12 +1049,15 @@ onUnmounted(() => {
   max-height: 340px;
   overflow-y: auto;
 }
+/* 整行 `cursor:pointer`，但 12px 字号 + 6px 内距只有约 26px 高 ——
+   手机上逐条点选极易点错。桌面 32、触屏 44（见文末 pointer: coarse 段）。 */
 .proxy-settings__node {
   display: flex;
   align-items: center;
   gap: 10px;
+  min-height: 32px;
   padding: 6px 8px;
-  border-radius: 8px;
+  border-radius: var(--panel-radius-md);
   font-size: 12px;
   cursor: pointer;
   transition: background 120ms ease;
@@ -1152,7 +1170,7 @@ onUnmounted(() => {
 }
 .proxy-settings__message {
   padding: 10px 12px;
-  border-radius: 8px;
+  border-radius: var(--panel-radius-md);
   font-size: 12px;
   line-height: 1.55;
   word-break: break-word;
@@ -1164,5 +1182,25 @@ onUnmounted(() => {
 .proxy-settings__message--error {
   background: color-mix(in srgb, var(--panel-err) 12%, transparent);
   color: var(--panel-err);
+}
+
+/* ── 窄屏（≤767.98，与其它设置页同一个断点）─────────────────────────────
+   本页此前**没有任何媒体查询**：三个端口字段是 `flex:1 1 0`，375px 下每个只有
+   约 78px，number 输入框再扣 spinner 就剩 40px 左右；320px 时数字被截断。 */
+@media (max-width: 767.98px) {
+  .proxy-settings__row {
+    flex-wrap: wrap;
+  }
+  .proxy-settings__field--narrow {
+    flex: 1 1 100%;
+  }
+}
+
+/* 触控目标：节点行是"逐条点选"的主操作，桌面 32 / 触屏 44。
+   与视口宽度解耦 —— 平板横屏同样需要。 */
+@media (pointer: coarse) {
+  .proxy-settings__node {
+    min-height: 44px;
+  }
 }
 </style>

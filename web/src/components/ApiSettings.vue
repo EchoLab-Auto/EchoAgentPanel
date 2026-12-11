@@ -1060,6 +1060,7 @@ watch(
         <label>Profile 名称</label>
         <NeumorphismInput v-model="editName" placeholder="Profile 名称（可修改，保存时原子改名）" />
         <div v-if="editNameError" class="muted field-hint">{{ editNameError }}</div>
+        <div v-else-if="renameError" class="field-hint field-hint--err">{{ renameError }}</div>
         <div v-else-if="pendingRename" class="muted field-hint">
           正在改名「{{ pendingRename.from }}」→「{{ pendingRename.to }}」…
         </div>
@@ -1145,13 +1146,16 @@ watch(
               浏览器显示「无法访问此页面」？把地址栏里的**完整链接**粘到这里：
             </div>
             <div class="chatgpt-login__manual-row">
+              <!-- 同一行必须同高：Input 不传 size 会落到 field 默认 48，与 32 的按钮
+                   上下各差 8px（按钮像浮在行中间）。这一行统一 36。 -->
               <NeumorphismInput
                 v-model="manualCode"
+                :size="36"
                 placeholder="http://localhost:1455/auth/callback?code=…&state=…"
                 @keyup.enter="submitManualCode"
               />
               <NeumorphismButton
-                :size="32"
+                :size="36"
                 variant="raised"
                 :disabled="!manualCode.trim()"
                 @click="submitManualCode"
@@ -1250,7 +1254,7 @@ watch(
            别让用户保存完才发现"这个通道查不了余额"。 -->
       <div class="muted field-hint">{{ balanceHint }}</div>
       <div class="form-actions">
-        <NeumorphismButton
+        <NeumorphismButton :size="32"
           variant="glass"
           :loading="testing === formTarget"
           :disabled="testing !== null && testing !== formTarget"
@@ -1258,22 +1262,18 @@ watch(
         >
           测试连接
         </NeumorphismButton>
-        <NeumorphismButton
+        <NeumorphismButton :size="32"
           variant="primary"
           :disabled="saveDisabled"
           @click="saveForm"
         >
           {{ saveLabel }}
         </NeumorphismButton>
-        <NeumorphismButton variant="glass" @click="closeForm">取消</NeumorphismButton>
+        <NeumorphismButton :size="32" variant="glass" @click="closeForm">取消</NeumorphismButton>
       </div>
-      <div v-if="renameError" class="api-test-result fail">
-        <span class="api-test-badge">
-          <PanelIcon name="close" size="xs" tone="err" />
-          改名失败
-        </span>
-        <span class="api-test-message">{{ renameError }}</span>
-      </div>
+      <!-- 改名失败原先渲染在 form-actions 之后，距触发它的「Profile 名称」字段
+           隔着 10 个字段：用户改完名字点保存，看不到字段红了，只看到底部一条
+           "改名失败"，会当成整个表单保存失败。挪回名称字段下方。 -->
       <div
         v-if="formResultOf()"
         class="api-test-result"
@@ -1292,7 +1292,9 @@ watch(
       </div>
     </div>
 
-    <hr />
+    <!-- 分割线只在表单内出现：它原先在 `formMode` 判断之外，概览态下是页面第一个
+         子元素 —— 顶部先来 14px 空白 + 一条贯穿全宽的线，上面什么也没有。 -->
+    <hr v-if="formMode !== 'none'" />
 
     <!-- 余额与用量总览（近 7 天；多 profile 对比） -->
     <div v-if="formMode === 'none' && (api?.profiles?.length ?? 0) > 0" class="api-metrics">
@@ -1536,16 +1538,17 @@ watch(
           placeholder="选择联邦节点…"
           :size="36"
         />
+        <!-- 与左侧 Select 同高（36）：同一 flex 行里混 36/32 会看出 4px 错位 -->
         <NeumorphismButton
           variant="glass"
-          :size="32"
+          :size="36"
           :disabled="!importPeer || remoteLoading"
           @click="queryRemoteProfiles"
         >
           {{ remoteLoading ? '查询中…' : '查询供应商' }}
         </NeumorphismButton>
       </div>
-      <div v-if="remotePool?.error" class="api-remote-import__error muted">
+      <div v-if="remotePool?.error" class="api-remote-import__error">
         {{ remotePool.error }}
       </div>
       <div
@@ -1574,7 +1577,7 @@ watch(
 
     <!-- 添加 API 服务商（概览态常驻；表单展开时隐藏） -->
     <div v-if="formMode === 'none'" class="profile-add-row">
-      <NeumorphismButton variant="primary" @click="openAdd">+ 添加 API 服务商</NeumorphismButton>
+      <NeumorphismButton :size="32" variant="primary" @click="openAdd">+ 添加 API 服务商</NeumorphismButton>
     </div>
   </div>
 </template>
@@ -1592,7 +1595,7 @@ watch(
 /* 编辑表单（展开态） */
 .api-form-section {
   border: 1px solid color-mix(in srgb, var(--panel-accent) 50%, transparent);
-  border-radius: 10px;
+  border-radius: var(--panel-radius-lg);
   padding: 12px 14px;
   margin-bottom: 12px;
   background: color-mix(in srgb, var(--panel-accent) 4%, transparent);
@@ -1605,7 +1608,7 @@ watch(
 }
 .api-form-title {
   margin: 0;
-  font-size: 14px;
+  font-size: var(--nm-font-base);
   color: var(--nm-text-primary);
 }
 /* 添加入口 */
@@ -1623,7 +1626,7 @@ watch(
   margin: 4px 0 12px;
   padding: 10px 12px;
   border: 1px solid var(--panel-glass-border);
-  border-radius: 14px;
+  border-radius: var(--panel-radius-xl);
   background: color-mix(in srgb, var(--nm-surface-raised) 32%, transparent);
 }
 .api-active-row__text {
@@ -1635,7 +1638,7 @@ watch(
 }
 .api-active-row__hint {
   margin-top: 2px;
-  font-size: 11px;
+  font-size: 12px;
   color: var(--nm-text-secondary);
 }
 .api-active-row__select {
@@ -1657,12 +1660,17 @@ watch(
 /* 等高卡片（2026-10）：grid-auto-rows: 1fr 只保证同行等高，卡内需 flex 撑满，
    否则内容少的卡（无余额查询）下方留白不均。 */
 /* ChatGPT 订阅登录块（2026-11）：出现在 provider 选择正下方 */
+/* 只保留顶部间距：这个块紧跟在 provider 选择器后面，原先无 margin，
+   两个带边框的方块边贴边（0px），比任何相邻字段（8px）都紧，读起来像 Select 的下半部分。
+   同时去掉自身 1px 边框 —— 它已经在 `.api-form-section`（accent 边框 + 4% 底）里，
+   再套一层就是双层边框 + 三层底色。 */
 .chatgpt-login {
   display: flex;
   flex-direction: column;
   gap: 8px;
+  margin-top: var(--panel-space-8);
   padding: 10px 12px;
-  border-radius: 10px;
+  border-radius: var(--panel-radius-lg);
   background: var(--nm-surface-color);
   border: 1px solid var(--nm-border-subtle);
 }
@@ -1716,7 +1724,7 @@ watch(
   max-height: 84px;
   overflow-y: auto;
   padding: 4px 6px;
-  border-radius: 6px;
+  border-radius: var(--panel-radius-sm);
   background: var(--nm-surface-raised);
 }
 /* 手工提交授权码（局域网主通路） */
@@ -1752,7 +1760,7 @@ watch(
   font-size: 12px;
   word-break: break-all;
   padding: 1px 4px;
-  border-radius: 4px;
+  border-radius: var(--panel-radius-xs);
   background: var(--nm-surface-raised);
 }
 
@@ -1876,7 +1884,6 @@ watch(
 .profile-card__balance-sub {
   font-size: 12px;
   color: var(--nm-text-secondary);
-  opacity: 0.75;
   font-variant-numeric: tabular-nums;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1903,7 +1910,6 @@ watch(
 .profile-card__chart-label {
   font-size: 12px;
   color: var(--nm-text-secondary);
-  opacity: 0.85;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1945,7 +1951,7 @@ watch(
 .api-remote-import {
   margin: 8px 0;
   padding: 10px 12px;
-  border-radius: 10px;
+  border-radius: var(--panel-radius-lg);
   background: var(--panel-hover);
   display: flex;
   flex-direction: column;
@@ -1953,14 +1959,35 @@ watch(
 }
 .api-remote-import__row { display: flex; gap: 8px; align-items: center; }
 .api-remote-import__row > *:first-child { flex: 1; }
-.api-remote-import__error { font-size: 12px; }
+/* 查询失败原先走 `.muted`（= --nm-text-secondary），与旁边"余额查不到"这类
+   普通说明完全同款 —— 用户不会注意到查询失败。 */
+.field-hint--err {
+  color: var(--panel-err);
+}
+.api-remote-import__error {
+  font-size: 12px;
+  color: var(--panel-err);
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+/* 远端 profile 名 + provider/model + 警告 + 导入按钮挤一行：容器不换行、
+   名称不可收缩时，名字稍长就整行超宽 —— 外层 `.caps-detail-pane` 是
+   overflow-y:auto，横向溢出会变成滚动条，导入按钮被推出可视区。 */
 .api-remote-entry {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 10px;
   font-size: 13px;
 }
-.api-remote-entry__name { font-weight: 600; }
+.api-remote-entry__name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
 .api-remote-entry__warn {
   display: inline-flex;
   align-items: center;

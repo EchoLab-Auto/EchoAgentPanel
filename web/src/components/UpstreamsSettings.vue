@@ -333,10 +333,10 @@ onMounted(() => {
       </div>
     </div>
 
-    <NeumorphismCard v-if="error" variant="pressed" class="up-error-card">{{ error }}</NeumorphismCard>
+    <NeumorphismCard v-if="error" no-padding variant="pressed" class="up-error-card">{{ error }}</NeumorphismCard>
 
     <!-- 添加/编辑表单 -->
-    <NeumorphismCard v-if="showAdd" class="up-form" :elevation="2">
+    <NeumorphismCard v-if="showAdd" no-padding class="up-form" :elevation="2">
       <div class="up-form-title">{{ editName ? `编辑「${editName}」` : '添加 Core 连接' }}</div>
       <label class="up-field">
         <span>名称（会话列表徽标 / 命令路由键）</span>
@@ -472,13 +472,21 @@ onMounted(() => {
 <style scoped>
 .up-page { padding: 16px; display: flex; flex-direction: column; gap: 14px; font-size: 13px; }
 .up-header { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
-.up-title { font-size: 15px; font-weight: 600; }
+.up-title { font-size: var(--nm-font-lg); font-weight: 600; }
 .up-sub { color: var(--nm-text-secondary, #888); margin-top: 2px; max-width: 520px; }
 /* 运行形态提示（内嵌 / 独立）：说明归属，不隐藏任何操作。 */
 .up-mode { color: var(--nm-text-secondary, #888); margin-top: 6px; max-width: 520px; font-size: 12px; line-height: 1.5; }
 .up-actions { display: flex; gap: 8px; flex-shrink: 0; }
-.up-error-card { padding: 10px 12px; color: var(--nm-color-error); font-size: 12px; }
-.up-form { padding: 14px; display: flex; flex-direction: column; gap: 12px; }
+.up-error-card {
+  padding: var(--panel-space-10) var(--panel-space-12);
+  color: var(--nm-color-error);
+  font-size: 12px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+/* 表单卡带 `no-padding`：否则 .nm-card__body 的 24px 与 14px 叠加成 38px，
+   而且根上的 flex+gap 只对唯一子节点生效（等于没有 gap）。 */
+.up-form { padding: 14px; display: flex; flex-direction: column; gap: var(--panel-space-12); }
 .up-form-title { font-weight: 600; }
 .up-field { display: flex; flex-direction: column; gap: 4px; }
 .up-field span { font-size: 12px; color: var(--nm-text-secondary, #888); }
@@ -511,10 +519,17 @@ onMounted(() => {
    整张卡片因此有两条可扫读的竖直基线，而不是两行各自漂移。 */
 .up-item {
   position: relative;
+  padding: 10px 12px;
+  min-width: 0;
+}
+/* 卡片内的三行（身份 / 运行态 / 错误）是插槽内容，而 NeumorphismCard 固定把
+   默认插槽包进**唯一**子节点 `.nm-card__body`：写在卡片根上的 `display:flex;
+   flex-direction:column; gap:6px` 只对一个孩子生效 —— 等于没有 gap，三行零间距
+   贴合，只靠各自 min-height 撑着。节奏必须挂在 body 上。 */
+.up-item :deep(.nm-card__body) {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  padding: 10px 12px;
   min-width: 0;
 }
 /* 离线卡片：极淡的错误底色（3% 混白/混黑都跟随主题），一眼分出「这台不通」。
@@ -534,7 +549,7 @@ onMounted(() => {
 .up-item__name {
   flex: 0 1 auto;
   min-width: 0;
-  font-size: 13.5px;
+  font-size: 13px;
   font-weight: 600;
   line-height: 1.25;
   overflow: hidden;
@@ -559,7 +574,7 @@ onMounted(() => {
   color: var(--nm-color-error, #d64545);
 }
 
-/* 运行态行：11.5px，比身份行低一档；与名称左对齐。 */
+/* 运行态行：12px（身份行是 13px），比身份行低一档；与名称左对齐。 */
 .up-item__meta {
   display: flex;
   align-items: center;
@@ -568,8 +583,9 @@ onMounted(() => {
   padding-left: 14px; /* = 状态点 8px + 间距 6px：与名称左边缘对齐 */
   font-size: 12px;
   color: var(--nm-text-secondary, #888);
-  /* 标签比这一行文字高：固定行高免得随标签有无而抖 */
-  min-height: 20px;
+  /* 与 Tag 同档：`NeumorphismTag :size="11"` 落在 sm 锚点 = 22px 高，
+     这里写 20px 挡不住 —— 带认证徽标的卡比不带的高 2px，同一 grid 行里底边差 2px。 */
+  min-height: 22px;
 }
 /* 地址是第一让位者：窄了就省略，悬停有全量 */
 .up-item__url {
@@ -580,7 +596,8 @@ onMounted(() => {
   white-space: nowrap;
   font-family: var(--nm-font-mono, monospace);
   font-size: 12px;
-  opacity: 0.75;
+  /* 不再叠 opacity：父级 `.up-item__meta` 已是 --nm-text-secondary，
+     再乘 0.75 会变成"次要色×0.75"的双重压暗，与相邻文字深浅不一 */
 }
 .up-item__health {
   display: inline-flex;
@@ -594,22 +611,30 @@ onMounted(() => {
 .up-item__health--offline { color: var(--nm-color-error, #d64545); }
 .up-item__time {
   flex: 0 0 auto;
-  font-size: 11px;
+  font-size: 12px;
   font-variant-numeric: tabular-nums;
-  opacity: 0.6;
+  /* 原先 opacity:0.6 叠在 secondary 上 → 亮色主题实际约 1.9:1，几乎读不出 */
 }
 .up-item__err {
   padding-left: 14px; /* 与名称 / 地址同一条左基线 */
   font-size: 12px;
+  line-height: 1.55;
   color: var(--nm-color-error, #d64545);
+  /* 允许两行：原先 nowrap + 省略号，只有鼠标悬停的 `:title` 能看到全文 ——
+     触屏没有 hover，等于永远读不到错误原因。两行 + 省略号是折中。 */
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
 /* 窄屏（手机/窄侧栏）：单列，且运行态行允许换行不挤成一坨 */
-@media (max-width: 520px) {
-  .up-item__meta { flex-wrap: wrap; row-gap: 2px; }
+/* 断点统一到 767.98（与 SettingsView / useTouchDevice.isMobile 一致）：
+   原先这里是孤零零的 520，而卡片在 640–767 之间已经明显拥挤
+   （地址 + 连通性 + 认证徽标 + 时间挤一行）。 */
+@media (max-width: 767.98px) {
+  .up-item__meta { flex-wrap: wrap; row-gap: var(--panel-space-2); }
   .up-item__url { flex: 1 1 100%; }
 }
 </style>

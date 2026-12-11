@@ -850,7 +850,7 @@ function migrateSession() {
         <NeumorphismButton
           :size="32"
           variant="primary"
-          class="fed-btn fed-btn--primary fed-create"
+          class="fed-create"
           @click="openWizard"
         >
           {{ hasFederation ? '添加节点' : '创建联邦' }}
@@ -858,7 +858,7 @@ function migrateSession() {
         <NeumorphismButton
           :size="32"
           variant="glass"
-          class="fed-btn fed-refresh"
+          class="fed-refresh"
           @click="refreshAll"
         >
           刷新全部
@@ -907,7 +907,7 @@ function migrateSession() {
           <NeumorphismButton
             :size="32"
             variant="glass"
-            class="fed-btn fed-wizard__cancel"
+            class="fed-wizard__cancel"
             @click="closeWizard"
           >
             取消
@@ -915,7 +915,7 @@ function migrateSession() {
           <NeumorphismButton
             :size="32"
             variant="primary"
-            class="fed-btn fed-btn--primary fed-wizard__go"
+            class="fed-wizard__go"
             :disabled="wizardPlan.pairs.length === 0"
             @click="runWizard"
           >
@@ -970,7 +970,7 @@ function migrateSession() {
             v-if="!wizardRunning && wizardFailCount"
             :size="32"
             variant="glass"
-            class="fed-btn fed-wizard__retry"
+            class="fed-wizard__retry"
             @click="retryFailed"
           >
             重试失败项（{{ wizardFailCount }}）
@@ -978,7 +978,7 @@ function migrateSession() {
           <NeumorphismButton
             :size="32"
             variant="primary"
-            class="fed-btn fed-btn--primary fed-wizard__done"
+            class="fed-wizard__done"
             :disabled="wizardRunning"
             @click="closeWizard"
           >
@@ -1038,7 +1038,7 @@ function migrateSession() {
             <NeumorphismButton
               :size="32"
               variant="glass"
-              class="fed-btn fed-refresh-core"
+              class="fed-refresh-core"
               @click="refreshCore(c.name)"
             >
               刷新
@@ -1046,7 +1046,7 @@ function migrateSession() {
             <NeumorphismButton
               :size="32"
               variant="glass"
-              class="fed-btn fed-gen-invite"
+              class="fed-gen-invite"
               @click="requestInvite(c.name)"
             >
               生成邀请
@@ -1054,7 +1054,7 @@ function migrateSession() {
             <NeumorphismButton
               :size="32"
               variant="glass"
-              class="fed-btn fed-add-peer"
+              class="fed-add-peer"
               @click="openAdd(c.name)"
             >
               添加 peer
@@ -1072,7 +1072,7 @@ function migrateSession() {
             <NeumorphismButton
               :size="32"
               variant="glass"
-              class="fed-btn fed-copy-invite"
+              class="fed-copy-invite"
               @click="copyInvite(c.name)"
             >
               {{ copiedCore === c.name ? '已复制' : '复制' }}
@@ -1175,7 +1175,7 @@ function migrateSession() {
             <NeumorphismButton
               :size="32"
               variant="glass"
-              class="fed-btn fed-form-cancel"
+              class="fed-form-cancel"
               @click="showAdd = false"
             >
               取消
@@ -1183,7 +1183,7 @@ function migrateSession() {
             <NeumorphismButton
               :size="32"
               variant="primary"
-              class="fed-btn fed-btn--primary fed-form-save"
+              class="fed-form-save"
               @click="savePeer"
             >
               保存
@@ -1219,7 +1219,7 @@ function migrateSession() {
               <div v-if="driftAddress(p)" class="fed-peer-drift">
                 对端最近宣告地址：<code>{{ driftAddress(p) }}</code>
                 <button
-                  class="fed-btn fed-btn--small fed-peer-drift-apply"
+                  class="fed-btn fed-peer-drift-apply"
                   title="把该 peer 的 url 更新为对端最近宣告的地址（token/权限保留）"
                   @click="applyAdvertisedUrl(c.name, p)"
                 >
@@ -1267,17 +1267,17 @@ function migrateSession() {
             </div>
             <div class="fed-peer-actions">
               <NeumorphismButton
-                :size="32"
+                :size="24"
                 variant="glass"
-                class="fed-btn fed-btn--small fed-peer-edit"
+                class="fed-peer-edit"
                 @click="openEdit(c.name, p)"
               >
                 编辑
               </NeumorphismButton>
               <NeumorphismButton
-                :size="32"
+                :size="24"
                 variant="glass"
-                class="fed-btn fed-btn--small fed-btn--danger fed-peer-del"
+                class="fed-btn--danger fed-peer-del"
                 @click="deletePeer(c.name, p.name)"
               >
                 删除
@@ -1308,9 +1308,9 @@ function migrateSession() {
         placeholder="（自动：首个在线节点）"
       />
       <NeumorphismButton
-        :size="32"
+        :size="36"
         variant="primary"
-        class="fed-btn fed-btn--primary fed-migrate__go"
+        class="fed-migrate__go"
         :disabled="!canMigrate"
         @click="migrateSession"
       >
@@ -1323,7 +1323,7 @@ function migrateSession() {
 <style scoped>
 .fed-wizard {
   border: 1px solid var(--nm-border-color);
-  border-radius: 10px;
+  border-radius: var(--panel-radius-lg);
   padding: 12px;
   display: flex;
   flex-direction: column;
@@ -1350,7 +1350,10 @@ function migrateSession() {
 .fed-wizard__name {
   font-weight: 500;
 }
-.fed-wizard__meta {
+/* 提高特异性：模板里这两处同时带 `fed-sub`（`margin-top:2px`，且声明在后），
+   同特异性下源序靠后的赢 —— 这两行"归零"从来没生效过，
+   表现为 `align-items:center` 的行里轻微错基。 */
+.fed-sub.fed-wizard__meta {
   margin-top: 0;
 }
 .fed-wizard__tasks {
@@ -1367,7 +1370,7 @@ function migrateSession() {
   font-weight: 500;
   min-width: 220px;
 }
-.fed-wizard__detail {
+.fed-sub.fed-wizard__detail {
   flex: 1;
   margin-top: 0;
 }
@@ -1378,7 +1381,7 @@ function migrateSession() {
 }
 .fed-topo {
   border: 1px solid var(--nm-border-color);
-  border-radius: 10px;
+  border-radius: var(--panel-radius-lg);
   padding: 12px;
   display: flex;
   flex-direction: column;
@@ -1430,7 +1433,7 @@ function migrateSession() {
 }
 .fed-core {
   border: 1px solid var(--nm-border-color);
-  border-radius: 10px;
+  border-radius: var(--panel-radius-lg);
   padding: 12px;
   display: flex;
   flex-direction: column;
@@ -1472,13 +1475,16 @@ function migrateSession() {
   gap: 14px;
   font-size: 13px;
 }
+/* 上下间距一律交给 `.fed-page` 的 gap:14px。原先这里又写了 margin:10px 0 4px，
+   与 gap 相加成 24 / 18px —— 既不对称，也不与全页任何档位对齐，且同页其它块
+   完全由 gap 控制，这一块成了唯一例外。 */
 .fed-migrate {
   display: flex;
   align-items: center;
   gap: 10px;
-  margin: 10px 0 4px;
+  margin: 0;
   padding: 10px 12px;
-  border-radius: 10px;
+  border-radius: var(--panel-radius-lg);
   border: 1px solid var(--nm-border-color, rgba(255, 255, 255, 0.1));
 }
 .fed-migrate__text {
@@ -1499,13 +1505,18 @@ function migrateSession() {
   align-items: flex-start;
   gap: 12px;
 }
+/* 二级标题统一到 15px 字阶档。此前四页的"这一块是什么"标题是 15 / 15 / 16 / 16
+   三种取值，同一个层级两种大小 —— 层级信号必须可复用。 */
 .fed-title {
-  font-size: 15px;
+  font-size: var(--nm-font-lg);
   font-weight: 600;
 }
+/* 补行高：本文件此前 line-height 声明数为 0，多行说明全交给浏览器默认（≈1.2），
+   与安全页 `.sec-sub`（1.6）、外观页 `.hint`（1.5）明显更挤。 */
 .fed-sub {
   color: var(--nm-text-secondary);
-  margin-top: 2px;
+  line-height: 1.55;
+  margin-top: var(--panel-space-2);
 }
 .fed-sub--warn {
   color: var(--panel-warn);
@@ -1515,29 +1526,41 @@ function migrateSession() {
   gap: 8px;
   flex-shrink: 0;
 }
-.fed-btn {
-  padding: 5px 12px;
-  border-radius: 6px;
+/* `.fed-btn` 只描述**裸 `<button>`**（本页只有「改用此地址」一处）。
+   挂在 NeumorphismButton 上的 14 处一律不参与，原因有两条：
+   ① 它的 `padding` / `font-size` / `border-radius` 与库的 `.nm-button--sized`
+      特异性相同（都 0,2,0），但在构建产物里更靠后（style.css 偏移 523898
+      vs 199215）—— `:size` 算出的字号与内距被整体覆盖，20 处按钮只剩 min-height；
+   ② 它的 1px 描边 + 库残留的 box-shadow，让「玻璃档按钮」变成双重轮廓，
+      与 Upstreams（纯 variant="ghost"）并排就是两套按钮语言。
+   配套改动：行内「编辑/删除」从 32 改 `:size="24"`，不再靠 `.fed-btn--small` 缩内距。 */
+button.fed-btn:not(.nm-button) {
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+  padding: 0 var(--panel-space-8);
+  border-radius: var(--panel-radius-sm);
   border: 1px solid var(--nm-border-color);
   background: transparent;
+  color: inherit;
   cursor: pointer;
+  font-family: inherit;
   font-size: 12px;
 }
-.fed-btn--primary {
+/* 本页没有裸的主按钮 —— 主按钮一律 NeumorphismButton variant="primary"。
+   保留这条只为未来加裸按钮时不至于没有强调档。 */
+button.fed-btn:not(.nm-button).fed-btn--primary {
   background: var(--panel-accent);
-  color: #fff;
+  color: var(--nm-text-on-primary, #fff);
   border-color: transparent;
 }
 .fed-btn--danger {
   color: var(--panel-err);
 }
-.fed-btn--small {
-  padding: 3px 8px;
-}
 .fed-invite,
 .fed-form {
   border: 1px solid var(--nm-border-color);
-  border-radius: 8px;
+  border-radius: var(--panel-radius-md);
   padding: 12px;
   display: flex;
   flex-direction: column;
@@ -1558,7 +1581,7 @@ function migrateSession() {
   font-size: 12px;
   background: var(--panel-hover);
   padding: 6px 8px;
-  border-radius: 6px;
+  border-radius: var(--panel-radius-sm);
 }
 .fed-form-title {
   font-weight: 600;
@@ -1584,7 +1607,7 @@ function migrateSession() {
 }
 .fed-input {
   padding: 6px 8px;
-  border-radius: 6px;
+  border-radius: var(--panel-radius-sm);
   border: 1px solid var(--nm-border-color);
   background: var(--panel-hover);
   font-size: 12px;
@@ -1608,13 +1631,19 @@ function migrateSession() {
   padding: 12px;
   text-align: center;
 }
+/* 顶端对齐：这一行是 4 个兄弟块（状态点 / 主列 / meta / 按钮组），而主列里还叠着
+   诊断行、地址漂移提示、权限勾选。只要后两者出现，行高就到 70–120px，
+   `align-items: center` 会把 8px 的状态点放到整行垂直中点 —— 离名称 30–50px，
+   看不出它在标哪一行。允许换行是因为 meta 与按钮组都 flex-shrink:0，
+   不换行时（固定宽 ≈365px）可用宽 < 390px 必然溢出。 */
 .fed-peer {
   display: flex;
-  align-items: center;
+  flex-wrap: wrap;
+  align-items: flex-start;
   gap: 10px;
   padding: 8px 10px;
   border: 1px solid var(--nm-border-color);
-  border-radius: 8px;
+  border-radius: var(--panel-radius-md);
 }
 .fed-dot {
   width: 8px;
@@ -1632,10 +1661,20 @@ function migrateSession() {
   flex: 1;
   min-width: 0;
 }
+/* 状态点/按钮组与主列首行（13px 名称）光学居中对齐 */
+.fed-dot,
+.fed-peer-actions {
+  margin-top: 2px;
+}
 .fed-peer-name {
   font-weight: 600;
+  /* 主机名常是无空格串（gpu-workstation-01.lan）：不折行就画出盒子顶到右侧按钮 */
+  overflow-wrap: anywhere;
 }
 .fed-peer-url {
+  /* 与 .up-item__url / .fed-peer-drift code 统一：地址一律等宽，否则同一行里
+     "地址 sans / 宣告地址 mono" 混排 */
+  font-family: var(--nm-font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
   font-size: 12px;
   color: var(--nm-text-secondary);
   overflow: hidden;
@@ -1663,11 +1702,12 @@ function migrateSession() {
   font-family: var(--nm-font-mono, monospace);
   background: color-mix(in srgb, var(--nm-surface-color) 60%, transparent);
   padding: 0 4px;
-  border-radius: 4px;
+  border-radius: var(--panel-radius-xs);
 }
 .fed-peer-drift-apply {
-  padding: 0 6px;
-  font-size: 12px;
+  /* 高度由 button.fed-btn 的 min-height 兜住（原先只有 padding:0 6px，
+     实际高度 ≈ 单行行高 16px，与同排 32px 的组件按钮差一半） */
+  margin-left: var(--panel-space-4);
 }
 .fed-peer-grant {
   margin-top: 6px;
@@ -1688,14 +1728,60 @@ function migrateSession() {
   font-size: 12px;
   color: var(--panel-warn, #d97706);
 }
+/* 允许收缩 + 省略：这一格是一整行固定文本（"已配置密钥 · 全部工具 · 全部查询 ·
+   接受委派"），flex-shrink:0 让它既不让位也不能折，窄窗下直接把整行顶出卡片。 */
 .fed-peer-meta {
   font-size: 12px;
   color: var(--nm-text-secondary);
-  flex-shrink: 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .fed-peer-actions {
   display: flex;
   gap: 6px;
   flex-shrink: 0;
+}
+
+/* ── 窄屏（≤640）────────────────────────────────────────────────────
+   本页 1701 行、每行都是多列信息 + 状态 + 按钮组，此前**没有任何媒体查询**。
+   实测（375px）：`.fed-core__head` 的名称列只剩约 79px（320px 时约 24px，
+   中文按字竖排）；`.fed-migrate` 的说明被压到 30–40px；topo 两条 `flex:1`
+   虚线压成几像素，"链路"视觉消失。 */
+@media (max-width: 640px) {
+  /* Core 头：按钮组整体换到第二行并靠右，名称列拿回整行宽 */
+  .fed-core__head {
+    flex-wrap: wrap;
+  }
+  .fed-core__actions {
+    width: 100%;
+    justify-content: flex-end;
+  }
+  /* 迁移行：说明独占一行，下拉与按钮并排 */
+  .fed-migrate {
+    flex-wrap: wrap;
+  }
+  .fed-migrate__text {
+    flex: 1 1 100%;
+  }
+  .fed-migrate__peer {
+    flex: 1 1 160px;
+    max-width: none;
+  }
+  /* 拓扑：节点不再强制 120px，长名允许断行 */
+  .fed-topo__node {
+    min-width: 0;
+    flex: 0 1 auto;
+    overflow-wrap: anywhere;
+  }
+  /* peer 行：meta 整体换到第二行，按钮组右对齐，都与名称列解耦 */
+  .fed-peer-meta {
+    flex: 1 1 100%;
+    order: 3;
+  }
+  .fed-peer-actions {
+    margin-left: auto;
+  }
 }
 </style>

@@ -339,15 +339,18 @@ async function removeImage() {
   align-items: center;
   gap: 16px;
   padding: 12px 14px;
-  border-radius: var(--nm-border-radius-md, 12px);
+  border-radius: var(--panel-radius-xl);
   background: var(--nm-surface-color, rgba(255, 255, 255, 0.04));
 }
 .panel-appearance__row--theme {
   /* 主题开关是 5 档齿轮，比普通 Switch 高得多——顶部对齐，别让文字悬在中间。 */
   align-items: flex-start;
 }
+/* `flex: 1` 展开是 `1 1 0%` —— 主轴基准假设为 0，永远不会"放不下"，
+   于是 `flex-wrap: wrap` 在这个行里永不触发：窄屏不是把开关推到下一行，
+   而是把文本列压成 ~116px、三条 hint 各折 6–8 行。给基准一个真实最小值。 */
 .panel-appearance__text {
-  flex: 1;
+  flex: 1 1 200px;
   min-width: 0;
 }
 .panel-appearance__label {
@@ -373,7 +376,7 @@ async function removeImage() {
   flex-direction: column;
   gap: 10px;
   padding: 12px 14px;
-  border-radius: var(--nm-border-radius-md, 12px);
+  border-radius: var(--panel-radius-xl);
   background: var(--nm-surface-color, rgba(255, 255, 255, 0.04));
 }
 .panel-appearance__block-head {
@@ -411,7 +414,7 @@ async function removeImage() {
 .panel-appearance__control-hint {
   font-size: 12px;
   color: var(--nm-text-secondary);
-  opacity: 0.8;
+  /* 不叠 opacity：颜色已是次要档，再压 0.8 就是双重压暗 */
 }
 .panel-appearance__control-value {
   flex: 0 0 auto;
@@ -437,7 +440,7 @@ async function removeImage() {
 .panel-appearance__warn {
   margin: 0;
   padding: 8px 10px;
-  border-radius: var(--nm-border-radius-sm, 8px);
+  border-radius: var(--panel-radius-md);
   background: color-mix(in srgb, var(--panel-warn) 10%, transparent);
   border-left: 3px solid var(--panel-warn);
   font-size: 12px;
@@ -446,7 +449,9 @@ async function removeImage() {
 }
 
 /* 窄屏：块头两行化（说明在上、按钮在下），控件行允许换行。 */
-@media (max-width: 768px) {
+/* 767.98 而不是 768：与 SettingsView 的断点、以及 `useTouchDevice.isMobile`
+   （`innerWidth < 768`）逐像素对齐 —— 写成 768 时恰好在 768 宽出现归属歧义。 */
+@media (max-width: 767.98px) {
   .panel-appearance__row,
   .panel-appearance__block {
     flex-wrap: wrap;

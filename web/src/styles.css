@@ -57,6 +57,34 @@
   --panel-reasoning: #7c3aed;
   --panel-subagent: #0f766e;
 
+  /* ── 间距 / 圆角刻度（2026-12 排版审计）───────────────────────────────
+     为什么 Panel 需要自己的刻度：ui-frame 的 `--nm-border-radius-*` 是
+     4 / 8 / 16 / 24 / 32 —— 面向营销页的大圆角；而 Panel 是密集管理界面，
+     实际一直用 6 / 8 / 10 / 12，落在那两档之间。结果就是每个组件自己写数字：
+     设置页家族一度出现 12 个圆角档（含 5 / 7 / 9 / 14 各一次）与 5 个间距
+     离群值（1 / 3 / 5 / 9 / 14）。`--nm-spacing-*` 同理，15 档却只被引用 11 次。
+
+     这里把「已经在用的那几个」升格成刻度：**不改变观感，只给它们名字**，
+     这样下一次微调有地方可改，而不是再造一个新数字。
+
+     间距直接带 px 数值（--panel-space-8 = 8px）：改的时候不用查表，
+     也就不需要记住"md 到底是 16 还是 20"这类问题。 */
+  --panel-space-2: 2px;
+  --panel-space-4: 4px;
+  --panel-space-6: 6px;
+  --panel-space-8: 8px;
+  --panel-space-10: 10px;
+  --panel-space-12: 12px;
+  --panel-space-16: 16px;
+  --panel-space-20: 20px;
+
+  --panel-radius-xs: 4px;
+  --panel-radius-sm: 6px;
+  --panel-radius-md: 8px;
+  --panel-radius-lg: 10px;
+  --panel-radius-xl: 12px;
+  --panel-radius-pill: 999px;
+
   /* ── 玻璃档位（2026-11 性能变量化）─────────────────────────────────
      浮层（会话浮层 / 弹出层 / agent 切换器）此前各自硬编码
      `blur(24px) saturate(1.6)`：没有统一下调入口，也没有任何无障碍降级。
@@ -599,22 +627,26 @@ html[data-panel-bg='on'] .chat-view__list {
 }
 .template-item:hover { border-color: var(--panel-accent); background: var(--panel-accent-soft); }
 .template-name { font-size: 13px; font-weight: 600; }
-.template-hint { font-size: 11px; color: var(--nm-text-secondary); }
+.template-hint { font-size: 12px; color: var(--nm-text-secondary); }
 /* 模板分组（2026-12）：快速模板按供应商大类分组，与上方 tab 同源。
    分组标题比 label 更轻，只为"这类通道是干什么的"提供锚点。 */
 .template-group { margin-bottom: 6px; }
 .template-group__title {
   margin: 6px 0 4px;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
   letter-spacing: 0.04em;
   color: var(--nm-text-secondary);
   opacity: 0.85;
 }
-/* 当前选中的通道：与 tab 高亮同一视觉语言（主色描边 + 淡底） */
+/* 当前选中的通道：与 tab 高亮同一视觉语言。
+   选中态**不能只有颜色**：低对比主题或色觉障碍下"哪个被选中"几乎不可辨，
+   而库的 `.nm-segmented__item--active` 是背景 + 阴影 + 字重三重信号。
+   这里补一道内描边（不占布局），保住"看起来选中"这件事。 */
 .template-item--active {
   border-color: var(--panel-accent);
   background: var(--panel-accent-soft);
+  box-shadow: inset 0 0 0 1px var(--panel-accent);
 }
 /* 供应商大类 tab（2026-12 用户报障配套）：4 个等宽按钮，替代原先"一切都是
    同一种供应商"的隐含假设。 */
@@ -640,6 +672,9 @@ html[data-panel-bg='on'] .chat-view__list {
   border-color: var(--panel-accent);
   background: var(--panel-accent-soft);
   color: var(--nm-text-primary);
+  /* 与 .template-item--active 同一配方：颜色之外再加一道内描边 */
+  box-shadow: inset 0 0 0 1px var(--panel-accent);
+  font-weight: 600;
 }
 .field-hint { margin-top: 4px; font-size: 12px; line-height: 1.4; }
 .profile-item {

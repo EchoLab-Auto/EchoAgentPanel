@@ -262,11 +262,11 @@ async function copyToken(token: string): Promise<void> {
       </NeumorphismButton>
     </div>
 
-    <NeumorphismCard v-if="error" variant="pressed" class="sec-error">{{ error }}</NeumorphismCard>
+    <NeumorphismCard v-if="error" no-padding variant="pressed" class="sec-error">{{ error }}</NeumorphismCard>
 
     <template v-if="view">
       <!-- 当前状态 -->
-      <NeumorphismCard class="sec-card" :elevation="2">
+      <NeumorphismCard no-padding class="sec-card" :elevation="2">
         <div class="sec-row">
           <span class="sec-row__label">认证状态</span>
           <NeumorphismTag :variant="enforced ? 'success' : 'error'">
@@ -308,7 +308,7 @@ async function copyToken(token: string): Promise<void> {
       </NeumorphismCard>
 
       <!-- 开关 -->
-      <NeumorphismCard class="sec-card" :elevation="2">
+      <NeumorphismCard no-padding class="sec-card" :elevation="2">
         <div class="sec-switch-row">
           <div>
             <div class="sec-switch-row__label">要求访问令牌认证</div>
@@ -326,7 +326,7 @@ async function copyToken(token: string): Promise<void> {
       </NeumorphismCard>
 
       <!-- 令牌 -->
-      <NeumorphismCard class="sec-card" :elevation="2">
+      <NeumorphismCard no-padding class="sec-card" :elevation="2">
         <div class="sec-section-title">访问令牌</div>
 
         <div v-if="freshlyGenerated" class="sec-generated">
@@ -345,16 +345,19 @@ async function copyToken(token: string): Promise<void> {
             {{ view.token_set ? '换成新令牌（留空 = 不改）' : '设置访问令牌' }}
           </span>
           <div class="sec-field__inline">
+            <!-- 同一行必须同高：Input 不传 size 会落到 field 默认 48，
+                 与 32 的两个按钮上下各差 8px。这一行统一 36。 -->
             <NeumorphismInput
               v-model="draft"
+              :size="36"
               :type="reveal ? 'text' : 'password'"
               placeholder="至少 16 位，建议用「生成随机令牌」"
               autocomplete="new-password"
             />
-            <NeumorphismButton :size="32" variant="glass" @click="reveal = !reveal">
+            <NeumorphismButton :size="36" variant="glass" @click="reveal = !reveal">
               {{ reveal ? '隐藏' : '显示' }}
             </NeumorphismButton>
-            <NeumorphismButton :size="32" variant="primary" :loading="saving" :disabled="!canSave" @click="saveToken">
+            <NeumorphismButton :size="36" variant="primary" :loading="saving" :disabled="!canSave" @click="saveToken">
               保存
             </NeumorphismButton>
           </div>
@@ -385,7 +388,7 @@ async function copyToken(token: string): Promise<void> {
       </NeumorphismCard>
 
       <!-- 影响面：改写令牌/开关会发生什么 -->
-      <NeumorphismCard class="sec-card sec-card--note" variant="pressed">
+      <NeumorphismCard no-padding class="sec-card sec-card--note" variant="pressed">
         <div class="sec-note-title">改动的实际影响</div>
         <ul class="sec-note-list">
           <li><strong>轮换令牌</strong>会断开所有已连接的中继（含当前页面），各浏览器自动用新令牌重连；
@@ -398,7 +401,7 @@ async function copyToken(token: string): Promise<void> {
       </NeumorphismCard>
     </template>
 
-    <NeumorphismCard v-else-if="loading" class="sec-card" variant="pressed">
+    <NeumorphismCard v-else-if="loading" no-padding class="sec-card" variant="pressed">
       正在读取安全设置…
     </NeumorphismCard>
   </div>
@@ -421,7 +424,7 @@ async function copyToken(token: string): Promise<void> {
 }
 
 .sec-title {
-  font-size: 16px;
+  font-size: var(--nm-font-lg);
   font-weight: 600;
 }
 
@@ -438,6 +441,11 @@ async function copyToken(token: string): Promise<void> {
   color: var(--nm-color-error, #e5484d);
 }
 
+/* 卡片带 `no-padding`，两个理由缺一不可：
+   ① 不加的话 `.nm-card__body` 的 24px 会与这里 14/16 叠加成 38/40px；
+   ② `gap` 写在卡片**根**上只对唯一子节点（body）生效 —— 等于失效，
+      卡的标题/字段/hint/按钮全零间距贴合。加 no-padding 后 body 的 padding
+      归零、根的 flex+gap 直接作用于内容，节奏才回来。 */
 .sec-card {
   padding: 14px 16px;
   display: flex;
@@ -445,8 +453,11 @@ async function copyToken(token: string): Promise<void> {
   gap: 10px;
 }
 
+/* 96px 标签列 + 不可收缩的值列：≤640 时卡内仅约 252px，值只剩 ~118px，
+   而 `.nm-card` 带 overflow:hidden —— IPv6 / 长主机名被直接裁掉且无提示。 */
 .sec-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 10px;
   font-size: 13px;
@@ -460,6 +471,9 @@ async function copyToken(token: string): Promise<void> {
 .sec-mono {
   font-family: var(--nm-font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
   font-size: 12px;
+  /* 与 .sec-hint / .sec-error 同一套断行规则：无空格长串（IPv6、主机名）必须能断 */
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .sec-muted {
@@ -471,7 +485,7 @@ async function copyToken(token: string): Promise<void> {
   margin-top: 2px;
   padding: 10px 12px;
   border-left: 3px solid var(--nm-color-warning, #f5a524);
-  border-radius: 6px;
+  border-radius: var(--panel-radius-sm);
   background: color-mix(in srgb, var(--nm-color-warning, #f5a524) 12%, transparent);
   font-size: 12px;
   line-height: 1.6;
@@ -504,7 +518,7 @@ async function copyToken(token: string): Promise<void> {
 
 .sec-generated {
   border: 1px dashed var(--nm-border-color, #3a3f4b);
-  border-radius: 8px;
+  border-radius: var(--panel-radius-md);
   padding: 10px 12px;
 }
 
@@ -587,8 +601,10 @@ async function copyToken(token: string): Promise<void> {
   color: var(--nm-text-secondary, #888);
 }
 
+/* 行内代码只换字族，不换字号：0.95em 落在 12px 的 .sec-hint 里是 11.4px，
+   比说明文字更小更糊，而且是绕开「不小于 12px」守卫的一条后门（em 不是 px）。 */
 code {
   font-family: var(--nm-font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
-  font-size: 0.95em;
+  font-size: inherit;
 }
 </style>

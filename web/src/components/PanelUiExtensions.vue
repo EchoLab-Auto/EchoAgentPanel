@@ -89,7 +89,7 @@ async function reload() {
   flex-direction: column;
   gap: 8px;
   padding: 12px 14px;
-  border-radius: var(--nm-border-radius-md, 12px);
+  border-radius: var(--panel-radius-xl);
   background: var(--nm-surface-color, rgba(255, 255, 255, 0.04));
 }
 

@@ -149,12 +149,12 @@ onUnmounted(stopPoll);
           进行中的回复会完整生成后再重启，面板短暂重连后会话自动恢复）。
         </div>
       </div>
-      <NeumorphismButton variant="primary" :loading="triggering" @click="trigger">
+      <NeumorphismButton :size="32" variant="primary" :loading="triggering" @click="trigger">
         立即更新 Core
       </NeumorphismButton>
     </div>
 
-    <NeumorphismCard class="su-status" :elevation="1">
+    <NeumorphismCard no-padding class="su-status" :elevation="1">
       <div class="su-status-row">
         <span class="su-label">当前状态</span>
         <NeumorphismTag :variant="stateMeta(status?.state ?? '').variant" :size="11">
@@ -177,9 +177,17 @@ onUnmounted(stopPoll);
           <span class="su-phase-label">{{ p.label }}</span>
         </div>
       </div>
-      <div v-if="status?.message" class="su-field su-message"><span>进度</span>{{ status.message }}</div>
-      <div v-if="status?.revision" class="su-field"><span>版本</span>{{ status.revision }}</div>
-      <div v-if="status?.updated_at" class="su-field"><span>时间</span>{{ status.updated_at }}</div>
+      <!-- 值包一层 `.su-field__value`：`.su-field` 已是 flex 两列，
+           裸文本节点会成为一个匿名 flex 项，长值折行时不会挂在标签右边。 -->
+      <div v-if="status?.message" class="su-field su-message">
+        <span>进度</span><span class="su-field__value">{{ status.message }}</span>
+      </div>
+      <div v-if="status?.revision" class="su-field">
+        <span>版本</span><span class="su-field__value">{{ status.revision }}</span>
+      </div>
+      <div v-if="status?.updated_at" class="su-field">
+        <span>时间</span><span class="su-field__value">{{ status.updated_at }}</span>
+      </div>
       <div class="su-actions">
         <NeumorphismButton :size="32" @click="refreshStatus">刷新状态</NeumorphismButton>
       </div>
@@ -188,12 +196,12 @@ onUnmounted(stopPoll);
     <div v-if="error" class="su-error">{{ error }}</div>
 
     <!-- 节点调度（2026-10 深度融合 P2/P4） -->
-    <div class="su-title" style="margin-top: 8px">节点调度</div>
+    <div class="su-section-title">节点调度</div>
     <div class="su-sub">
       新会话/任务的节点分配策略。已有归属的会话仍按归属自动路由；调度只决定
       「无归属新会话」落在哪个节点。
     </div>
-    <NeumorphismCard class="su-status" :elevation="1">
+    <NeumorphismCard no-padding class="su-status" :elevation="1">
       <div class="su-status-row">
         <span class="su-label">调度策略</span>
         <NeumorphismSegmented
@@ -225,17 +233,50 @@ onUnmounted(stopPoll);
 </template>
 
 <style scoped>
-.su-page { padding: 16px; display: flex; flex-direction: column; gap: 14px; font-size: 13px; }
+/* 页面根**不再写 padding**：外层 `.caps-detail-pane` 已有 14/16，
+   这里再叠 16 会让本页内容左缘比同级的安全页（4px）多出 12px
+   —— 切页签时标题与卡片横向跳一下。间距交给 gap。 */
+.su-page { display: flex; flex-direction: column; gap: var(--panel-space-12); font-size: 13px; }
 .su-header { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
-.su-title { font-size: 15px; font-weight: 600; }
-.su-sub { color: var(--nm-text-secondary, #888); margin-top: 2px; max-width: 560px; }
+.su-title { font-size: var(--nm-font-lg); font-weight: 600; }
+/* 分区标题独立一档（13/600），不再复用页面主标题 ——
+   家族里"分区标题"原本有 15 / 13 / 12 / 无 四档，层级信号不可复用。 */
+.su-section-title { font-size: 13px; font-weight: 600; margin-top: var(--panel-space-12); }
+/* 与 `.sec-sub`（12px / 1.6）完全对齐：两处 max-width:560px 本来就说明作者
+   想做同一件事，但这里既不声明字号（继承 .su-page 的 13px）也不声明行高
+   （normal ≈1.2），是家族里最大又最挤的一段说明。 */
+.su-sub {
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--nm-text-secondary, #888);
+  margin-top: var(--panel-space-2);
+  max-width: 560px;
+}
+/* 卡片带 `no-padding`：否则 `.nm-card__body` 的 24px 与这里 12px 叠加成 36px，
+   与安全页的 38/40、外观页行内的 12/14 差三倍。 */
 .su-status { padding: 12px; }
 .su-status-row { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
 .su-label { font-weight: 600; }
-.su-field { font-size: 12px; opacity: 0.8; margin-top: 4px; }
-.su-field span { display: inline-block; width: 40px; opacity: 0.6; }
+/* 值可能很长（更新脚本回传的路径 / URL / 哈希）：改 flex 两列，
+   第二行才会挂在标签右边而不是回到 x=0。 */
+.su-field {
+  display: flex;
+  gap: var(--panel-space-8);
+  align-items: baseline;
+  font-size: 12px;
+  color: var(--nm-text-secondary, #888);
+  margin-top: var(--panel-space-4);
+}
+.su-field > span {
+  flex: 0 0 40px;
+}
+.su-field__value {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
 .su-actions { margin-top: 10px; }
-.su-error { color: var(--nm-color-error, #d64545); font-size: 12px; }
+.su-error { color: var(--nm-color-error, #d64545); font-size: 12px; line-height: 1.55; overflow-wrap: anywhere; }
 
 .su-phases {
   display: flex;
@@ -256,7 +297,7 @@ onUnmounted(stopPoll);
 .su-phase-dot {
   width: 100%;
   height: 4px;
-  border-radius: 2px;
+  border-radius: var(--panel-radius-pill);
   background: var(--panel-hover);
 }
 
@@ -280,8 +321,8 @@ onUnmounted(stopPoll);
 }
 .su-node--offline { opacity: 0.5; }
 .su-node-name { flex: 1; font-weight: 500; }
-.su-node-load { opacity: 0.7; min-width: 60px; text-align: right; }
-.su-node-hint { font-size: 12px; opacity: 0.6; padding: 4px 0; }
+.su-node-load { color: var(--nm-text-secondary, #888); min-width: 60px; text-align: right; }
+.su-node-hint { font-size: 12px; line-height: 1.55; color: var(--nm-text-secondary, #888); padding: var(--panel-space-4) 0; }
 
 @keyframes su-pulse {
   0%, 100% { opacity: 1; }

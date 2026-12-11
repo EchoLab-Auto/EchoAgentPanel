@@ -41,7 +41,7 @@ defineEmits<{ retry: [] }>();
   margin-bottom: 8px;
   font-size: var(--nm-font-sm);
   color: var(--nm-text-placeholder);
-  border-radius: 10px;
+  border-radius: var(--panel-radius-lg);
   animation: load-hint-enter 0.15s ease-out both;
 }
 .load-hint--error {
