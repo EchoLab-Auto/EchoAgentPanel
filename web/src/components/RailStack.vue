@@ -623,14 +623,24 @@ const isEmpty = computed(() => visibleCards.value.length === 0);
   right: 12px;
 }
 
-/* 布局（经透传类施加在 NeumorphismCard 根节点上；材质由库的 elevation 提供，
-   实色底 `--nm-surface-color`） */
+/* 布局（经透传类施加在 NeumorphismCard 根节点上；阴影由库的 elevation 提供）
+   ── 底色为什么不用库默认的 `--nm-surface-color`（2026-11，用户报告「方形光晕」）
+   暗色主题里 `--nm-surface-color` 与页面底色是**同一个 #1c1c1c**（亮度 28），
+   卡片与背景没有一点明度差，凸起的边界只能靠外圈那道白高光「画」出来。
+   而 `box-shadow` 是「剪影偏移 + 模糊」：白色剪影沿**矩形外框**扩散，
+   圆角外侧那几块三角区也被照亮（实测峰值 43，比卡片本体亮 15），
+   边界就是两条直线的硬相交 —— 用户看到的那圈方角亮框。
+   抬高底色后边界由明度承担，高光退回做质感。
+   取 60% mix 而不是直接用 `--nm-surface-raised`（42）：卡内列表项用的是 raised，
+   卡片若与之同色，列表项就"陷"进去、读不出分层；36 与 42 相差 6 级，层次保留。
+   亮色主题下 surface/raised 只差 5 级，mix 后几乎无感（那里本来就没有这个问题）。 */
 .rail-stack__card {
   display: flex;
   flex-direction: column;
   flex: 1;
   min-height: 0;
   border-radius: 20px;
+  background-color: color-mix(in srgb, var(--nm-surface-raised) 60%, var(--nm-surface-color));
   transition: opacity 0.18s ease-out;
 }
 .rail-stack__card :deep(.nm-card__header),
