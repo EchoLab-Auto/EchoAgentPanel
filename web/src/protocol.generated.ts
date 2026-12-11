@@ -40,7 +40,11 @@ files: Array<PendingFile>, team_id?: string | null, } } | { "SwitchModel": { mod
  * 面板与 CLI 都可能只改其中几个字段，缺省当成 `auto` 会把用户
  * 显式设过的 `always` 悄悄重置掉。
  */
-proxy?: ProxyMode | null, } } | { "SwitchApi": { name: string, } } | { "SetSessionApi": { team_id: string | null, session_id: string, profile: string, } } | { "ClearSessionApi": { team_id: string | null, session_id: string, } } | { "RequestRemoteApiProfiles": { peer: string, } } | { "TestApi": { name: string, } } | { "QueryApiBalance": { name: string, } } | { "QueryApiMetrics": { name: string, } } | "QueryApiChannels" | { "DeleteApi": { name: string, } } | { "RenameApi": { from: string, to: string, } } | "StartChatGptLogin" | "CancelChatGptLogin" | { "SubmitChatGptLoginCode": { input: string, } } | "RequestChatGptStatus" | "RequestState" | { "ToggleSkill": { name: string, enabled: boolean, } } | { "ToggleTool": { name: string, enabled: boolean, } } | { "SaveSkill": { name: string, description: string, keywords: Array<string>, always: boolean, category: string, content: string, 
+proxy?: ProxyMode | null, } } | { "SwitchApi": { name: string, } } | { "SetSessionApi": { team_id: string | null, session_id: string, profile: string, } } | { "ClearSessionApi": { team_id: string | null, session_id: string, } } | { "RequestRemoteApiProfiles": { peer: string, } } | { "TestApi": { name: string, } } | { "QueryApiBalance": { name: string, } } | { "QueryApiMetrics": { name: string, } } | "QueryApiChannels" | { "DeleteApi": { name: string, } } | { "RenameApi": { from: string, to: string, } } | "StartChatGptLogin" | "CancelChatGptLogin" | { "SubmitChatGptLoginCode": { input: string, } } | "RequestChatGptStatus" | { "RequestCredential": { target: string, } } | { "SubmitCredential": { id: string, 
+/**
+ * 键 → 值。缺键即缺项（必填项缺失时整次提交失败，不存半份）。
+ */
+values: { [key in string]: string }, } } | { "CancelCredential": { id: string, } } | "RequestCredentialList" | { "DeleteCredential": { target: string, } } | "RequestState" | { "ToggleSkill": { name: string, enabled: boolean, } } | { "ToggleTool": { name: string, enabled: boolean, } } | { "SaveSkill": { name: string, description: string, keywords: Array<string>, always: boolean, category: string, content: string, 
 /**
  * 系统提示词 skill（system: true）：内容注入 base 区。
  */
@@ -536,7 +540,7 @@ expires_at_ms: number,
 /**
  * 是否有可用的 refresh_token（false = 过期后必须重新登录）。
  */
-refreshable: boolean, } } | { "ApiTestResult": { 
+refreshable: boolean, } } | { "CredentialRequested": { request: CredentialRequest, } } | { "CredentialResolved": { id: string, target: string, ok: boolean, error?: string | null, } } | { "CredentialList": { items: Array<CredentialSummary>, } } | { "ApiTestResult": { 
 /**
  * Tested config name (empty = top-level default).
  */
@@ -1535,6 +1539,75 @@ est_cost?: number | null, };
 export type ThinkingMode = "enabled" | "disabled";
 export type ReasoningEffort = "low" | "high" | "max";
 export type ProxyMode = "auto" | "always" | "never";
+export type CredentialFieldSpec = { 
+/**
+ * 键名（`web_session`）。存进表格时的唯一标识。
+ */
+key: string, 
+/**
+ * 给人看的名字（`会话令牌`）。
+ */
+label: string, 
+/**
+ * 是否必填。必填项缺失时提交直接失败，不存半份凭证。
+ */
+required: boolean, 
+/**
+ * 是否按密码处理（输入框打码、不记进日志）。
+ *
+ * 即便 `false`，值也**永不回显**——这个开关只影响输入时的可见性。
+ */
+secret: boolean, 
+/**
+ * 输入框占位提示。
+ */
+placeholder?: string | null, };
+export type CredentialRequest = { 
+/**
+ * 一次性请求 id。
+ */
+id: string, 
+/**
+ * 语义目标（`xiaohongshu`）。也是存储时的键。
+ */
+target: string, 
+/**
+ * 弹层标题（`配置小红书凭证`）。
+ */
+title: string, 
+/**
+ * 这段凭证**用来做什么**——必须写清楚，否则用户没有理由交出去。
+ */
+description: string, 
+/**
+ * 登录页地址（面板给一个"打开"按钮）。空串 = 没有登录页可去。
+ */
+login_url?: string | null, 
+/**
+ * 分步指引（面板按顺序列出来）。
+ */
+hint: Array<string>, 
+/**
+ * 要填哪些字段。
+ */
+fields: Array<CredentialFieldSpec>, 
+/**
+ * 过期时刻（Unix 毫秒）。过期后提交会被拒绝并告知"重新发起"。
+ */
+expires_at_ms: number, };
+export type CredentialSummary = { 
+/**
+ * 语义目标（`xiaohongshu`）。
+ */
+target: string, 
+/**
+ * 存了哪些**键名**（不含值）。
+ */
+fields: Array<string>, 
+/**
+ * 最后更新时间（Unix 毫秒）。
+ */
+updated_at_ms: number, };
 export type FederationPeerInfo = { name: string, url: string, token?: string, token_set: boolean, allow_tools: Array<string>, require_confirm: Array<string>, allow_queries: Array<string>, allow_subagent: boolean, link: FederationLinkState, consecutive_failures: number, last_error?: string | null, last_online_at?: number | null, last_advertise?: string | null, 
 /**
  * 节点身份（Link Up 后解析到的 node_id）。

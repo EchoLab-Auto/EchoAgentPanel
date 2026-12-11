@@ -44,6 +44,7 @@ const ShellPanel = lazy(() => import('./components/ShellPanel.vue'), 'ShellPanel
 import FullscreenToggleButton from './components/FullscreenToggleButton.vue';
 import ThemeToggleButton from './components/ThemeToggleButton.vue';
 import ConfirmDialog from './components/ConfirmDialog.vue';
+import CredentialDialog from './components/CredentialDialog.vue';
 import {
   closeMobileSheet,
   initMobileSheetHistory,
@@ -212,6 +213,19 @@ function applyActiveTeam(id: string | null, core: string | null) {
   saveActiveTeam(id, core);
 }
 
+
+/**
+ * 关闭凭证弹层（Esc / 遮罩 / 「取消」都走这里）。
+ *
+ * 只清 state，不发命令——`CredentialDialog` 的取消按钮自己发
+ * `CancelCredential`，而 Esc/遮罩意味着用户没在填，不必再往 Core 发一轮。
+ * 发的话 Core 侧会多回一条 `CredentialResolved`，那条又会试图收一次弹层
+ * （已经是 null，无副作用，但白白多一次往返）。
+ */
+function onDismissCredential() {
+  state.credentialRequest = null;
+  state.credentialError = null;
+}
 function onTeamSelect(next: string | null, core?: string | null) {
   // 同名 team 可能存在于多个 core：优先用切换器传来的 core，其次保留当前
   // core，再取首个带 core 标注的条目，最后回落单上游（null）。core 锁定后
@@ -859,5 +873,14 @@ watch(
     />
 
     <ConfirmDialog />
+
+    <!-- 凭证索取弹层（2026-12）：Core 发 `CredentialRequested` 时出现。
+         挂在根上而不是设置页里：索取可能由任意功能触发（将来工具也能发起），
+         绑到某个页面会让"不在那个页面就看不到"成为新的静默失败。 -->
+    <CredentialDialog
+      :state="state"
+      :request="state.credentialRequest"
+      @dismiss="onDismissCredential"
+    />
   </ThemeProvider>
 </template>

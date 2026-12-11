@@ -81,6 +81,10 @@ const PanelAppearanceSettings = lazy(
   () => import('./PanelAppearanceSettings.vue'),
   'PanelAppearanceSettings',
 );
+const CredentialSettings = lazy(
+  () => import('./CredentialSettings.vue'),
+  'CredentialSettings',
+);
 /**
  * 面板 UI 扩展的加载状态。
  *
@@ -122,11 +126,15 @@ const activeCategory = ref<CategoryKey>('api');
 // 选中项持久化：这是"我常来哪一节"的偏好。与一级分类不同——一级分类每次进
 // 设置页都从 API 开始（那是最高频入口），而面板的默认节给「概览」，它是这
 // 一页的前置事实（先知道自己在看什么形态的 Panel）。
-type PanelSection = 'overview' | 'appearance' | 'security';
+type PanelSection = 'overview' | 'appearance' | 'security' | 'credentials';
 const PANEL_SECTIONS: Array<{ key: PanelSection; label: string; hint: string }> = [
   { key: 'overview', label: '概览', hint: '部署方式与已加载的 UI 扩展' },
   { key: 'appearance', label: '外观', hint: '主题与侧边栏显隐' },
   { key: 'security', label: '安全', hint: '访问令牌与认证开关' },
+  // 凭证（2026-12）：这台 Core 上存了哪些第三方登录态。
+  // 放在「面板」而不是「API 设置」：它不是供应商密钥，而是"面板上的功能
+  // 拿什么身份去访问别的站点"——读者是想用某个功能却发现缺凭证的人。
+  { key: 'credentials', label: '凭证', hint: '第三方站点的登录态（仅存本机）' },
 ];
 const PANEL_SECTION_KEY = 'echo-panel-settings-panel-section';
 const panelSection = ref<PanelSection>(loadPanelSection());
@@ -134,7 +142,14 @@ const panelSection = ref<PanelSection>(loadPanelSection());
 function loadPanelSection(): PanelSection {
   try {
     const raw = localStorage.getItem(PANEL_SECTION_KEY);
-    if (raw === 'overview' || raw === 'appearance' || raw === 'security') return raw;
+    if (
+      raw === 'overview' ||
+      raw === 'appearance' ||
+      raw === 'security' ||
+      raw === 'credentials'
+    ) {
+      return raw;
+    }
   } catch {
     // 隐私模式等：用默认节
   }
@@ -2848,7 +2863,11 @@ watch(
             <!-- 外观：主题 + 侧边栏显隐（面板级视觉偏好）。 -->
             <PanelAppearanceSettings v-else-if="panelSection === 'appearance'" />
             <!-- 安全：访问令牌与认证开关（这一页唯一会改变"谁能进来"的部分）。 -->
-            <PanelSecuritySettings v-else />
+            <PanelSecuritySettings v-else-if="panelSection === 'security'" />
+            <!-- 凭证：第三方登录态。这里只做"发起索取 + 撤销"，
+                 真正的填写在根部的 `CredentialDialog`——索取可能由任意功能
+                 触发，弹层不该绑在某个页面上。 -->
+            <CredentialSettings v-else />
           </div>
         </div>
       </div>

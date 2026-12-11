@@ -15,6 +15,8 @@ import type {
   ApiChannelCategory,
   ApiChannelInfo,
   BackendEvent,
+  CredentialRequest,
+  CredentialSummary,
   CompactionPhase,
   ContextBlockInfo,
   ContextMessageInfo,
@@ -1329,6 +1331,27 @@ export interface AppState {
    * 此时设置页用最小兜底（字段全显示），不会因此报错或丢功能。
    */
   apiChannels: { categories: ApiChannelCategory[]; channels: ApiChannelInfo[] } | null;
+  /**
+   * 正在进行中的凭证索取（`CredentialRequested`；`null` = 弹层不显示）。
+   *
+   * 一次只有一份：Core 侧同一目标只允许一个未完成请求，而面板同时开两个
+   * 弹层会让用户在两份一样的表单之间犹豫——它们写的是同一格。
+   */
+  credentialRequest: CredentialRequest | null;
+  /**
+   * 已存凭证的**元信息**清单（键名与时间，绝不含值）。
+   *
+   * 面板没有任何路径能读回明文：Core 没有那条命令，这是刻意留的空缺。
+   */
+  credentials: CredentialSummary[];
+  /**
+   * 上一次凭证提交的失败原因（`CredentialResolved.ok === false`）。
+   *
+   * 与 toast 的区别：弹层要**留着**，让用户边看错误边改。失败就收弹层的话，
+   * 用户看到的是"弹层没了"，而原因在 toast 里一闪而过——他只能重新走一遍
+   * 五步指引。
+   */
+  credentialError: string | null;
   /** 已发现并注册的技能列表 */
   skills: SkillInfo[];
   /**
@@ -1488,6 +1511,9 @@ export function initialState(): AppState {
     apiBalances: {},
     apiMetrics: {},
     apiChannels: null,
+    credentialRequest: null,
+    credentials: [],
+    credentialError: null,
     skills: [],
     tools: [],
     toolsByCore: {},
@@ -2234,6 +2260,42 @@ export function reduce(state: AppState, event: BackendEvent, entry?: string): Ap
         categories: e.categories ?? [],
         channels: e.channels ?? [],
       };
+      return state;
+    }
+    case 'CredentialRequested': {
+      const e = (event as { CredentialRequested: { request: CredentialRequest } })
+        .CredentialRequested;
+      state.credentialRequest = e.request ?? null;
+      state.credentialError = null;
+      return state;
+    }
+    case 'CredentialResolved': {
+      const e = (event as {
+        CredentialResolved: { id: string; target: string; ok: boolean; error?: string | null };
+      }).CredentialResolved;
+      // 只有**当前这份**请求的结算才动弹层：并发的旧请求（用户已取消、Core
+      // 又晚回一条）不该把新弹层顶掉。
+      const mine = !!state.credentialRequest && state.credentialRequest.id === e.id;
+      if (e.ok) {
+        if (mine) state.credentialRequest = null;
+        state.credentialError = null;
+        pushToast(state, e.target ? `凭证已保存：${e.target}` : '凭证操作已完成', 'success');
+      } else {
+        const message = e.error ?? '提交失败（原因未知）';
+        // 失败**不收弹层**：让用户对着错误改，而不是重新走一遍五步指引。
+        // 但只有在弹层确实是这一份请求时才留——旧请求的失败不该阻止用户关掉
+        // 当前这一份。
+        if (mine) {
+          state.credentialError = message;
+        } else {
+          pushToast(state, message, 'error');
+        }
+      }
+      return state;
+    }
+    case 'CredentialList': {
+      const e = (event as { CredentialList: { items: CredentialSummary[] } }).CredentialList;
+      state.credentials = e.items ?? [];
       return state;
     }
     case 'BrowseDirectories': {

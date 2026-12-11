@@ -5,8 +5,8 @@
   "type": "module",
   "protocolCore": {
     "repository": "EchoLab-Auto/EchoAgentCore",
-    "commit": "cc4dc6688e012c95fe7460bc7013f4e451c36026",
-    "generatedSha256": "f3628618384d0b28d620b514a0c6c0620b1129715e774f8bd41ca854ec7042ac"
+    "commit": "275b58e94405bd6971cf7edd0356569b057d221e",
+    "generatedSha256": "841ba1cf30ebca5064da55cfac73290ff2868f28058173793a27f68cba40d7b0"
   },
   "scripts": {
     "dev": "vite",
