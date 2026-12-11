@@ -156,22 +156,20 @@ acceptEvent(event) {
 
 ### 消息正文里的链接归扩展
 
-壳不认识消息里那些链接的含义（"点这里看文档图那一篇"是模块的词汇）。所以这里也只提供
-一个**通用问句**：`linkAction(href, context)`，第一个返回 `true` 的扩展赢。
+壳不认识消息里那些链接的含义（"点这里看文档图那一篇"是模块的词汇），所以只提供一句通用
+问句：`linkAction(href, context)`，第一个返回 `true` 的扩展赢。
 
-| 约束 | 为什么 |
-|---|---|
-| **同步返回** | 壳在 `click` 里调用它。异步处理时 `preventDefault` 的时机已经没意义（浏览器开始导航了）——要异步做的事放在"先决定接不接"之后 |
-| 异常算**不认领** | 一个扩展在 click 里抛错不该把用户的这次点击吞掉 |
-| 没人认领 = 保持现状 | `MarkdownRenderer` 只拦截「`/` 开头 / `.` 开头 / `.md` 结尾」的链接并 `preventDefault`，那时事件已经发生过拦截，壳这边放行也回不去 |
+三条约束：**同步返回**（壳在 `click` 里调用，异步时 `preventDefault` 的时机已无意义）、
+**异常算不认领**（一个扩展抛错不该吞掉用户的点击）、**没人认领就保持现状**（渲染器已经
+`preventDefault` 过，放行也回不去）。
 
-**能过净化又会被拦截的链接只有一种**：`#` 开头（DOMPurify 的默认 URI 白名单只放行
-`http(s)` / `mailto` / 相对路径 / `#`，自定义协议会被整条删掉 href）且 `.md` 结尾。模块要
-造这类链接，照这个形状生成。
+能被拦截又过得去净化的链接只有一种：**`#` 开头且 `.md` 结尾**（DOMPurify 的 URI 白名单
+只放行 `http(s)` / `mailto` / 相对路径 / `#`，自定义协议会连 href 一起被删）。模块造这类
+链接就照这个形状。
 
-链路四段（缺任何一段的表现都是"点了没反应"）：`MarkdownLazy` 转发 `docLink` →
-`MessageItem` 上抛 `doc-link` → `ChatView` 调 `panelLinkAction(href, {teamId, sessionId, core})`
-→ 扩展的 `hooks.linkAction`。`web/src/__tests__/extension-link-action.test.ts` 逐段钉住。
+链路四段，缺任何一段的表现都是"点了没反应"：`MarkdownLazy` 转发 `docLink` →
+`MessageItem` 上抛 `doc-link` → `ChatView` 调 `panelLinkAction` → 扩展 `hooks.linkAction`。
+`web/src/__tests__/extension-link-action.test.ts` 逐段钉住。
 
 ### 门控三问
 
