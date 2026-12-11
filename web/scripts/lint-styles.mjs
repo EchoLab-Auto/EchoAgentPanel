@@ -17,6 +17,11 @@
 //!      1.3/1.8 线宽）再次混入。
 //!   6) emoji / 符号字符当控件图标：模板里的 emoji（🔒🏠📁⛓☑ 等）禁止
 //!      直接作为图标出现（内容表达除外），须改用 PanelIcon。
+//!   7) 裸变量未定义：任何 `var(--x)` 的 `--x` 若既不在 ui-frame 令牌表、
+//!      也不在本仓任何 `--x:` 声明、也不是运行期 `setProperty()` 注入的，
+//!      即为幻影引用。有 fallback 时它**静默生效**，所以最难发现——
+//!      `--surface-2` / `--text-1` / `--text-3` / `--panel-accent-border`
+//!      四个就是活下来的例子（暗色主题下一块浅灰卡、一条蓝边配黄绿底）。
 //!
 //! 用法：node scripts/lint-styles.mjs   （退出码 1 = 有违例）
 
@@ -61,6 +66,29 @@ function loadUiFrameTokens() {
   return null;
 }
 
+/** 运行期注入的自定义属性：`el.style.setProperty('--x', …)` 属于"后定义"，不是幻影。 */
+function loadInjectedVars() {
+  const injected = new Set();
+  // 必须带上 .ts：`panel-background.ts` 在运行期注入 --panel-bg-image / -size / -dim / -blur，
+  // 而 walk 的默认模式只收 .vue / .css，漏掉 .ts 会把它们全报成幻影。
+  for (const file of walk(SRC_DIR, [], /\.(vue|ts)$/)) {
+    const text = readFileSync(file, 'utf-8');
+    for (const m of text.matchAll(/setProperty\(\s*['"`](--[a-zA-Z0-9_-]+)/g)) injected.add(m[1]);
+  }
+  return injected;
+}
+
+/** 本仓自己声明的变量（`styles.css` 的 :root + 各组件的局部声明 + 内联 `:style` 对象键）。 */
+function loadLocalVars() {
+  const local = new Set();
+  for (const file of walk(SRC_DIR)) {
+    const text = readFileSync(file, 'utf-8');
+    // 允许 `--x:`（CSS）与 `'--x':`（Vue 内联 style 对象）两种写法
+    for (const m of text.matchAll(/(--[a-zA-Z0-9_-]+)'?\s*:/g)) local.add(m[1]);
+  }
+  return local;
+}
+
 /** ui-frame §8 图标尺寸枚举档（--nm-icon-size-* 值域）。 */
 const ICON_SIZE_ALLOWED = new Set([12, 14, 16, 18, 20, 24, 32]);
 /** ui-frame §8 描边线宽六档（2 标准 / 2.5 ≤12px 补偿 / 3 勾选 / 1.5 ≥24px / 1 / 0.5 图表）。 */
@@ -69,12 +97,12 @@ const STROKE_ALLOWED = new Set([0.5, 1, 1.5, 2, 2.5, 3]);
 const EMOJI_ICON_RE =
   /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u{2B00}-\u{2BFF}\u{2700}-\u{27BF}]/u;
 
-function walk(dir, out = []) {
+function walk(dir, out = [], pattern = /\.(vue|css)$/) {
   for (const entry of readdirSync(dir)) {
     const full = join(dir, entry);
     const stat = statSync(full);
-    if (stat.isDirectory()) walk(full, out);
-    else if (/\.(vue|css)$/.test(entry)) out.push(full);
+    if (stat.isDirectory()) walk(full, out, pattern);
+    else if (pattern.test(entry)) out.push(full);
   }
   return out;
 }
@@ -85,6 +113,13 @@ if (uiFrame) {
 } else {
   console.log('令牌对照源未找到（跳过全量对照，仅做名单检查）');
 }
+
+/** 已知变量全集：ui-frame 令牌 + 本仓声明 + 运行期注入。规则 7 用。 */
+const KNOWN_VARS = new Set([
+  ...(uiFrame ? uiFrame.tokens : []),
+  ...loadLocalVars(),
+  ...loadInjectedVars(),
+]);
 
 const violations = [];
 const files = walk(SRC_DIR);
@@ -108,6 +143,14 @@ for (const file of files) {
       } else if (uiFrame && !uiFrame.tokens.has(token)) {
         violations.push(`${where}  令牌 ${token} 在 ui-frame 中不存在`);
       }
+    }
+    // 规则 7：非 --nm-* 的裸变量（--panel-* / --nf-* / 任意名字）也要存在
+    for (const match of line.matchAll(/var\((--[a-zA-Z0-9_-]+)/g)) {
+      const token = match[1];
+      // --nm-* 已由上一段用 tokens.css 全量对照；--nf-* 已单独报过
+      if (token.startsWith('--nm-') || token.startsWith('--nf-')) continue;
+      if (KNOWN_VARS.has(token)) continue;
+      violations.push(`${where}  未定义变量 ${token}（既非 ui-frame 令牌、本仓未声明、也非 setProperty 注入）`);
     }
   }
 }
