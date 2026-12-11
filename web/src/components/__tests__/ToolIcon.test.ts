@@ -43,8 +43,8 @@ function partsOf(name: string): string[] {
   const def = ICON_REGISTRY[name as keyof typeof ICON_REGISTRY];
   expect(def, `注册表里没有 ${name}`).toBeTruthy();
   return def.paths
-    .filter((item): item is { d: string; part: string } => typeof item !== 'string' && !!item.part)
-    .map((item) => item.part);
+    .map((item) => (typeof item === 'string' ? null : (item.part ?? null)))
+    .filter((part): part is string => part !== null);
 }
 
 describe('ToolIcon：几何全部来自 ui-frame', () => {
