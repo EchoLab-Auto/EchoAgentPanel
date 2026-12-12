@@ -73,6 +73,14 @@ export type WorkRunItem = ToolWorkItem | ReasoningWorkItem | SubagentWorkItem;
 
 const props = defineProps<{ items: WorkRunItem[] }>();
 
+/**
+ * 用户点了详情卡里的下载项（`share_file` 产出的媒体链接）。
+ *
+ * 本组件不自己拼 URL：`/media/<id>` 要加子路径前缀与 `?core=` 上游提示，
+ * 那两件事的权威在 ChatView（它持有当前运行区域）。这里只把 href 交上去。
+ */
+const emit = defineEmits<{ (event: 'download', href: string): void }>();
+
 // ── 打开项状态：openKey = 当前详情卡；openBy 标注权威来源 ──────────────
 const openKey = ref<string | null>(null);
 /** 'user' = 用户手动选中（自动逻辑不覆盖）；'auto' = 自动开合。 */
@@ -251,6 +259,48 @@ const STATUS_LABEL: Record<string, string> = {
   // 不代表执行失败，只表示没回执——不读秒、不染红（2026-10）。
   unknown: '未收到回执',
 };
+
+/**
+ * 从工具出参里挑出**可下载的媒体链接**。
+ *
+ * 为什么需要它：工具出参在面板里是 `<pre>` 纯文本——`share_file` 返回的
+ * Markdown 链接在这里不会被渲染成 `<a>`，用户看到一串看不懂的 URL，点不了。
+ * 而模型"把链接写进回复"并不是可靠保证（它可能只说了"已发给你"）。
+ *
+ * 判据只认 `/media/<id>`：id 字符集与服务端 `valid_media_id` 一致
+ * （`[A-Za-z0-9._-]`），`?name=` 可选。不做通用 URL 提取——那是另一种语义
+ * （外链），不该在这里顺手扩张。
+ */
+const MEDIA_LINK_RE = /\/media\/[A-Za-z0-9._-]+(?:\?name=[^\s)\]]*)?/g;
+
+function downloadLinks(text: string | null | undefined): { href: string; label: string }[] {
+  if (!text) return [];
+  const seen = new Set<string>();
+  const out: { href: string; label: string }[] = [];
+  for (const match of text.matchAll(MEDIA_LINK_RE)) {
+    const href = match[0];
+    if (seen.has(href)) continue;
+    seen.add(href);
+    out.push({ href, label: labelOfMediaLink(href) });
+  }
+  return out;
+}
+
+/** 链接的显示名：优先 `?name=`，其次 id 本身。 */
+function labelOfMediaLink(href: string): string {
+  const query = href.split('?')[1] ?? '';
+  const raw = query
+    .split('&')
+    .map((pair) => pair.split('='))
+    .find(([key]) => key === 'name')?.[1];
+  if (!raw) return href.replace('/media/', '');
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    // 编码坏了不该让整张卡渲染失败：退回归一化后的 id。
+    return href.replace('/media/', '').split('?')[0] ?? href;
+  }
+}
 
 /** 字数（完整）：如 "1.2k 字"。 */
 function fmtCharCount(n: number): string {
@@ -471,6 +521,24 @@ function ariaOf(item: WorkRunItem): string {
         </div>
         <pre v-if="openToolItem.input" class="work-run-group__pre work-run-group__pre--input">{{ openToolItem.input }}</pre>
         <pre v-if="openToolItem.output" class="work-run-group__pre work-run-group__pre--output">{{ openToolItem.output }}</pre>
+        <!-- 出参里的媒体链接（`share_file`）：`<pre>` 不会渲染 Markdown，
+             所以这里给一排可点的下载项，别让用户对着裸 URL 干瞪眼。 -->
+        <div
+          v-if="downloadLinks(openToolItem.output).length"
+          class="work-run-group__downloads"
+        >
+          <button
+            v-for="link in downloadLinks(openToolItem.output)"
+            :key="link.href"
+            type="button"
+            class="work-run-group__download"
+            :title="`下载 ${link.label}`"
+            @click="emit('download', link.href)"
+          >
+            <PanelIcon name="download" :size="14" />
+            <span class="work-run-group__download-name">{{ link.label }}</span>
+          </button>
+        </div>
       </template>
 
       <!-- 思考：标题 / 时间 / 播放状态 + 正文（ReasoningText） -->
@@ -874,6 +942,44 @@ function ariaOf(item: WorkRunItem): string {
 }
 .work-run-group__pre--output {
   color: var(--nm-text-primary);
+}
+
+/* 出参里的下载项（`share_file`）：一行可点的胶囊，名字是真文件名。
+   与详情卡的其它元素同一套令牌；不加边框强调——它不是主要动作，
+   而是"出参里那个链接点得动"这一件事的最小表达。 */
+.work-run-group__downloads {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+.work-run-group__download {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  padding: 4px 10px;
+  border-radius: var(--nm-border-radius-full, 9999px);
+  border: 1px solid color-mix(in srgb, var(--panel-accent) 30%, transparent);
+  background: transparent;
+  color: var(--panel-accent);
+  font-size: 12px;
+  line-height: 1.5;
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s;
+}
+.work-run-group__download:hover {
+  background: color-mix(in srgb, var(--panel-accent) 12%, transparent);
+  border-color: color-mix(in srgb, var(--panel-accent) 55%, transparent);
+}
+.work-run-group__download:focus-visible {
+  outline: 2px solid var(--panel-accent);
+  outline-offset: 2px;
+}
+.work-run-group__download-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* 思考正文容器：与详情头留出间距（正文自身滚动窗口见 ReasoningText） */

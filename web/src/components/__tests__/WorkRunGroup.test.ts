@@ -567,4 +567,58 @@ describe('WorkRunGroup', () => {
     expect(wrapper.find('.work-run-group__chip--open').exists()).toBe(true);
     wrapper.unmount();
   });
+  // ── 出参里的媒体链接 → 下载项（`share_file`，2026-12）────────────────
+
+  /** 工具出参是 `<pre>`，Markdown 链接不会被渲染；下载项是唯一的点击入口。 */
+  it('出参里的媒体链接渲染成下载项，名字取 ?name=', async () => {
+    const wrapper = mount(WorkRunGroup, {
+      props: {
+        items: [
+          tool({
+            name: 'share_file',
+            output:
+              '已共享：报告.pdf（1.2 MB）\n[下载 报告.pdf](/media/abc123.pdf?name=%E6%8A%A5%E5%91%8A.pdf)',
+          }),
+        ],
+      },
+    });
+    // 只有一条工具项：自动展开策略不介入，手动点开。
+    await wrapper.find('.work-run-group__chip--tool').trigger('click');
+    const links = wrapper.findAll('.work-run-group__download');
+    expect(links).toHaveLength(1);
+    expect(links[0].text()).toBe('报告.pdf');
+    await links[0].trigger('click');
+    expect(wrapper.emitted('download')?.[0]).toEqual([
+      '/media/abc123.pdf?name=%E6%8A%A5%E5%91%8A.pdf',
+    ]);
+    wrapper.unmount();
+  });
+
+  it('没有媒体链接时不渲染下载区（不制造空行）', async () => {
+    const wrapper = mount(WorkRunGroup, {
+      props: { items: [tool({ output: '普通输出，没有链接' })] },
+    });
+    await wrapper.find('.work-run-group__chip--tool').trigger('click');
+    expect(wrapper.find('.work-run-group__downloads').exists()).toBe(false);
+    wrapper.unmount();
+  });
+
+  it('同一条链接重复出现只渲染一次（模型常把链接写两遍）', async () => {
+    const href = '/media/abc123.pdf';
+    const wrapper = mount(WorkRunGroup, {
+      props: { items: [tool({ output: `先看 ${href} ，再看 ${href}` })] },
+    });
+    await wrapper.find('.work-run-group__chip--tool').trigger('click');
+    expect(wrapper.findAll('.work-run-group__download')).toHaveLength(1);
+    wrapper.unmount();
+  });
+
+  it('坏掉的百分号编码不炸渲染（退回 id）', async () => {
+    const wrapper = mount(WorkRunGroup, {
+      props: { items: [tool({ output: '[x](/media/abc.md?name=%E0%A4%A)' })] },
+    });
+    await wrapper.find('.work-run-group__chip--tool').trigger('click');
+    expect(wrapper.find('.work-run-group__download').exists()).toBe(true);
+    wrapper.unmount();
+  });
 });

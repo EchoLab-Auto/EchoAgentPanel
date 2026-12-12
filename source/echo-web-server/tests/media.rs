@@ -131,3 +131,73 @@ async fn ssh_upstream_without_tunnel_returns_404() {
     assert_eq!(resp.status(), StatusCode::NOT_FOUND);
     std::fs::remove_dir_all(&dir).ok();
 }
+
+// ── 共享文件下载（`share_file`，2026-12）───────────────────────────────
+
+/// `?name=` = 附件下载，且文件名原样回写（中文靠 RFC 5987 的 `filename*`）。
+///
+/// 这条断言的**动作**比状态码重要：用户点一下得到的文件名，必须是模型说的
+/// 那个名字，而不是媒体库里的内容哈希。
+#[tokio::test]
+async fn download_query_switches_to_attachment_with_original_name() {
+    let dir = temp_dir("download");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("deadbeef.csv"), b"a,b\n1,2\n").unwrap();
+    let base = spawn_panel(dir.to_string_lossy().into_owned()).await;
+
+    let resp = reqwest::get(format!(
+        "{base}/media/deadbeef.csv?name=%E9%94%80%E5%94%AE%E6%95%B0%E6%8D%AE.csv"
+    ))
+    .await
+    .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let disposition = resp
+        .headers()
+        .get(reqwest::header::CONTENT_DISPOSITION)
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or_default()
+        .to_string();
+    assert!(disposition.starts_with("attachment;"), "{disposition}");
+    assert!(
+        disposition.contains("filename*=UTF-8''%E9%94%80%E5%94%AE%E6%95%B0%E6%8D%AE.csv"),
+        "中文名必须走 filename*：{disposition}"
+    );
+    // ASCII 兜底那份把非 ASCII 换成下划线（"销售数据" 四个字 → 四个 `_`；
+    // 老客户端不认 filename*，只能拿这份）。
+    assert!(disposition.contains("filename=\"____.csv\""), "{disposition}");
+    assert_eq!(
+        resp.headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|value| value.to_str().ok()),
+        Some("text/csv; charset=utf-8")
+    );
+}
+
+/// 不带 `?name=` 的老用法不受影响：仍是内联、无 `Content-Disposition`。
+#[tokio::test]
+async fn plain_media_request_stays_inline() {
+    let dir = temp_dir("inline");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("abc.png"), b"PNGDATA").unwrap();
+    let base = spawn_panel(dir.to_string_lossy().into_owned()).await;
+    let resp = reqwest::get(format!("{base}/media/abc.png")).await.unwrap();
+    assert!(resp
+        .headers()
+        .get(reqwest::header::CONTENT_DISPOSITION)
+        .is_none());
+}
+
+/// `?name=` 是**模型可控**输入：路径分隔符与引号必须在进响应头之前被削掉。
+#[test]
+fn download_name_is_sanitized() {
+    use echo_web_server::media::sanitize_download_name;
+    assert_eq!(sanitize_download_name("../../etc/passwd"), "passwd");
+    assert_eq!(sanitize_download_name("a/b\\c.txt"), "c.txt");
+    assert_eq!(sanitize_download_name("bad\"name.txt"), "badname.txt");
+    // CRLF 是响应头注入的经典形态：控制字符一律丢弃。
+    assert_eq!(sanitize_download_name("a\r\nSet-Cookie: x=1"), "aSet-Cookie: x=1");
+    assert_eq!(sanitize_download_name("   "), "");
+    assert_eq!(sanitize_download_name("..."), "");
+    // 超长名字截断（浏览器与响应头都不该被一个巨大名字撑爆）。
+    assert_eq!(sanitize_download_name(&"x".repeat(300)).len(), 120);
+}

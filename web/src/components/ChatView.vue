@@ -231,17 +231,44 @@ const pendingArchiveFocus = ref<null | 'first' | 'last'>(null);
  * 正文里的一条链接被点了。
  *
  * 壳不知道这些链接的含义（那是模块的业务词汇），所以只问扩展一句"你要接吗"，
- * 谁认领谁处理。都不认领时保持现状——链接的默认行为在 `MarkdownRenderer`
- * 里已被拦下，这里再放行也回不去（详见 `MarkdownLazy` 的说明）。
+ * 谁认领谁处理。
+ *
+ * 都不认领时留一条**兜底**：媒体库文件（`/media/<id>`）直接下载。
+ * 没有这条兜底，点击等于什么都没发生——`MarkdownRenderer` 把所有 `/` 开头的
+ * 链接都当"文档内链接"拦下了（`preventDefault` + 交给宿主），浏览器自己的
+ * 导航已经回不去。`share_file` 给的下载链接正好落在这个缝里：既不是模块要
+ * 认领的业务链接，又必须能点。判据只认 `/media/`，别的未知站内链接保持原样
+ * （吞掉是既有行为，不在这里扩张语义）。
  *
  * 身份上下文从这里给：`MessageItem` 只负责"哪条链接"，它不持有 team/core。
  */
 function handleDocLink(href: string): void {
-  panelLinkAction(href, {
+  const claimed = panelLinkAction(href, {
     teamId: props.activeTeamId ?? null,
     sessionId: props.sessionId,
     core: state.activeRegion ?? null,
   });
+  if (!claimed && href.startsWith('/media/')) downloadMedia(href);
+}
+
+/**
+ * 下载一条媒体库链接（`share_file` 的产物）。
+ *
+ * 走一个临时 `<a download>` 而不是 `location.assign`：后者会把当前 SPA 导航
+ * 走（下载被浏览器拦下时尤其明显——页面直接跳走、WebSocket 断、会话状态丢）。
+ * 目标地址带上与 `<img>` 相同的 `?core=` 提示，面板后端才知道该去哪个上游取；
+ * `download` 属性只影响文件名兜底，真正的名字由服务端 `Content-Disposition`
+ * 给（同一个 `?name=` 参数）。
+ */
+function downloadMedia(href: string): void {
+  const anchor = document.createElement('a');
+  anchor.href = mediaSrc(href);
+  anchor.download = '';
+  anchor.rel = 'noopener';
+  anchor.style.display = 'none';
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
 }
 
 function expandArchive(): void {
@@ -2290,6 +2317,7 @@ function mediaSrc(img: string): string {
           v-memo="[row]"
           :items="row.items"
           class="chat-view__item"
+          @download="downloadMedia"
         />
         <template v-else-if="row.kind === 'single'">
           <div
