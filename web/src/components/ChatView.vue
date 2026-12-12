@@ -256,19 +256,40 @@ function handleDocLink(href: string): void {
  *
  * 走一个临时 `<a download>` 而不是 `location.assign`：后者会把当前 SPA 导航
  * 走（下载被浏览器拦下时尤其明显——页面直接跳走、WebSocket 断、会话状态丢）。
- * 目标地址带上与 `<img>` 相同的 `?core=` 提示，面板后端才知道该去哪个上游取；
- * `download` 属性只影响文件名兜底，真正的名字由服务端 `Content-Disposition`
- * 给（同一个 `?name=` 参数）。
+ * 目标地址带上与 `<img>` 相同的 `?core=` 提示，面板后端才知道该去哪个上游取。
+ *
+ * 文件名**两头都要给**：
+ * - `download` 属性由浏览器直接采用，不依赖服务端——面板后端可能是旧版本
+ *   （`echo-web-server` 是 Core 的 git 依赖，服务端改动要等 Core 重新编译），
+ *   那时没有 `Content-Disposition`，不给名字就会存成内容哈希；
+ * - 服务端的 `Content-Disposition` 才是权威（`download` 对跨源响应会被忽略），
+ *   两者一致时不冲突。
  */
 function downloadMedia(href: string): void {
   const anchor = document.createElement('a');
   anchor.href = mediaSrc(href);
-  anchor.download = '';
+  anchor.download = fileNameOfMediaLink(href);
   anchor.rel = 'noopener';
   anchor.style.display = 'none';
   document.body.appendChild(anchor);
   anchor.click();
   anchor.remove();
+}
+
+/** 从 `/media/<id>?name=<编码原名>` 取下载名；没有 `?name=` 时回 id。 */
+function fileNameOfMediaLink(href: string): string {
+  const query = href.split('?')[1] ?? '';
+  const raw = query
+    .split('&')
+    .map((pair) => pair.split('='))
+    .find(([key]) => key === 'name')?.[1];
+  const fallback = href.replace('/media/', '').split('?')[0] ?? 'download';
+  if (!raw) return fallback;
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return fallback;
+  }
 }
 
 function expandArchive(): void {

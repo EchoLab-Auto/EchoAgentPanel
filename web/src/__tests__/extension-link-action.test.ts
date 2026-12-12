@@ -99,6 +99,14 @@ describe('媒体库下载：未认领的 `/media/` 链接要真的下载', () =>
     expect(chatView).toMatch(/anchor\.href = mediaSrc\(href\)/);
   });
 
+  it('下载名由前端从 ?name= 解出（不依赖服务端 Content-Disposition）', () => {
+    // 服务端那份是权威，但它是 Core 的 git 依赖：服务端改动要等 Core 重新
+    // 编译才生效。这期间 `download` 属性是唯一的文件名来源——不给名字，
+    // 用户存下来的是内容哈希。
+    expect(chatView).toMatch(/anchor\.download = fileNameOfMediaLink\(href\)/);
+    expect(chatView).toMatch(/function fileNameOfMediaLink\(href: string\): string/);
+  });
+
   it('工具卡把下载意图上抛给 ChatView（模板真的绑了）', () => {
     expect(chatView).toContain('@download="downloadMedia"');
     expect(workRunGroup).toMatch(/\(event: 'download', href: string\): void/);
