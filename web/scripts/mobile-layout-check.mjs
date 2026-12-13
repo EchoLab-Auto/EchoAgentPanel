@@ -307,6 +307,33 @@ const PROBE = `(() => {
     };
   })();
 
+  /**
+   * 聊天区里**可见文字**的最小字号（2026-12 字号体检）。
+   *
+   * 为什么运行时量而不是读源码：字号会经由 em 派生（库的 .inline-code
+   * 是 0.88em，落在 13px 正文上等于 11.44px），源码里的 px 断言看不见它。
+   * 排除：代码块整块（pre、及其头部 .code-block-wrapper 里的语言/行数标注
+   * ——那是与代码同族的等宽小字，库里 11px，属"代码语境"）、svg（图表轴
+   * 标签）、.nm-sr-only（读屏专用）、aria-hidden（装饰符号如 ›）。
+   */
+  const minTextFont = (() => {
+    let min = Infinity, where = '';
+    for (const el of document.querySelectorAll('.chat-view *')) {
+      const cs = getComputedStyle(el);
+      if (cs.display === 'none' || cs.visibility === 'hidden') continue;
+      if (el.closest('pre, svg, .nm-sr-only, .code-block-wrapper') || el.getAttribute('aria-hidden') === 'true') continue;
+      const own = [...el.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim());
+      if (!own) continue;
+      const fs = Math.round(parseFloat(cs.fontSize) * 100) / 100;
+      if (fs < min) {
+        min = fs;
+        const cls = typeof el.className === 'string' ? el.className.trim().split(/\s+/)[0] : '';
+        where = el.tagName.toLowerCase() + (cls ? '.' + cls : '') + ' ▸ ' + el.textContent.trim().slice(0, 12);
+      }
+    }
+    return { min: Number.isFinite(min) ? min : null, where };
+  })();
+
   const fsBtn = document.querySelector('.fullscreen-toggle');
   const cardsBtn = document.querySelector('.mobile-cards-btn');
   const fsRect = fsBtn ? fsBtn.getBoundingClientRect() : null;
@@ -459,11 +486,53 @@ const PROBE = `(() => {
       outlineGap,
       cornerHitTest,
     } : null,
+    minTextFont,
     agentCard: card ? {
       width: +card.getBoundingClientRect().width.toFixed(1),
       disabled: card.disabled,
       regionVisible: !!region && getComputedStyle(region).display !== 'none',
     } : null,
+  };
+})()`;
+
+/**
+ * 设置页（技能/工具/模块）的两条窄屏断言（2026-12 字号与命中区体检）。
+ *
+ * 为什么放这里而不是组件单测：这两条都是**布局结果**（宽 359 的容器里能不
+ * 能塞下、伪元素补出来的命中区够不够大），只有真视口 + 真样式才算得出来。
+ */
+const SETTINGS_PROBE = `(() => {
+  const resizer = document.querySelector('.caps-resizer');
+  const resizerVisible = !!resizer && getComputedStyle(resizer).display !== 'none' && resizer.getClientRects().length > 0;
+  const body = document.querySelector('.caps-body');
+  return {
+    resizerVisible,
+    bodyOverflow: body ? body.scrollWidth - body.clientWidth : null,
+  };
+})()`;
+
+/**
+ * 模块页「重启」按钮的命中区：视觉 18×18，命中区由 `::after` 外扩。
+ * 计算值里 `left/right/top/bottom` 是相对元素边缘的偏移（负数向外），
+ * 因此命中宽 = 元素宽 + 两侧外扩之和。
+ */
+const MODULE_PROBE = `(() => {
+  const btns = [...document.querySelectorAll('.module-restart-btn')];
+  if (!btns.length) return { count: 0 };
+  const hit = (el) => {
+    const r = el.getBoundingClientRect();
+    const a = getComputedStyle(el, '::after');
+    const px = (v) => (Number.isFinite(parseFloat(v)) ? Math.abs(parseFloat(v)) : 0);
+    return {
+      w: +(r.width + px(a.left) + px(a.right)).toFixed(1),
+      h: +(r.height + px(a.top) + px(a.bottom)).toFixed(1),
+    };
+  };
+  const sizes = btns.map(hit);
+  return {
+    count: btns.length,
+    minW: Math.min(...sizes.map((x) => x.w)),
+    minH: Math.min(...sizes.map((x) => x.h)),
   };
 })()`;
 
@@ -575,6 +644,24 @@ try {
     await send('Emulation.setSafeAreaInsetsOverride', { insets: vp.safe }).catch(() => {});
     await send('Page.navigate', { url: BASE + '/' });
     await new Promise((r) => setTimeout(r, 3500));
+    /**
+     * 强制回到聊天视图（2026-12）。
+     *
+     * 主区视图是**持久化**的：脚本在下面的设置页阶段会切到设置，那一步会写进
+     * 偏好——不强制回落的话，第二次运行（以及任何手动切过设置的人）进来就是
+     * 设置页，聊天区所有断言会在"元素不存在"上集体变红（实测 74/152）。
+     * 走真实入口（☰ → 聊天）而不是改 localStorage：那才是用户的回到方式。
+     */
+    if (!(await evaluate(`!!document.querySelector('.chat-view')`))) {
+      await evaluate(`document.querySelector('.mobile-view-btn')?.click()`);
+      await new Promise((r) => setTimeout(r, 600));
+      await evaluate(`(() => {
+        const item = [...document.querySelectorAll('.view-sheet__item')].find((i) => i.textContent.includes('聊天'));
+        item?.click();
+        return !!item;
+      })()`);
+      await new Promise((r) => setTimeout(r, 1800));
+    }
     const probe = PROBE
       .replace('SAFE_TOP', String(vp.safe.top))
       .replace(/EXPONENT/g, String(EXPONENT))
@@ -789,6 +876,12 @@ try {
       `card width=${m.agentCard?.width}px（期望 ≤140，修复前 213.9）`,
     );
     check(
+      `${tag} 聊天区没有小于 12px 的文字`,
+      m.minTextFont?.min != null && m.minTextFont.min >= 12,
+      `最小字号=${m.minTextFont?.min ?? '—'}px（${m.minTextFont?.where || '无可见文字'}）；` +
+        `12px 是设置页家族已生效的下限，聊天区不该更低`,
+    );
+    check(
       `${tag} Agent 卡片窄屏隐藏区域徽标`,
       !!m.agentCard && m.agentCard.regionVisible === false,
       `regionVisible=${m.agentCard?.regionVisible}`,
@@ -820,6 +913,48 @@ try {
       await new Promise((r) => setTimeout(r, 250));
       const closed = await evaluate(`!document.querySelector('.agent-menu')`);
       check(`${tag} Agent 菜单可关闭（Escape）`, closed === true, `stillOpen=${!closed}`);
+    }
+
+    // ── 设置页：分隔条 / 横向溢出 / 重启按钮命中区 ──────────────────────
+    // 视图切换走真实入口（☰ → Sheet），与用户路径一致；失败则跳过而不是红。
+    await evaluate(`document.querySelector('.mobile-view-btn')?.click()`);
+    await new Promise((r) => setTimeout(r, 600));
+    const wentSettings = await evaluate(`(() => {
+      const item = [...document.querySelectorAll('.view-sheet__item')].find((i) => i.textContent.includes('设置'));
+      if (!item) return false;
+      item.click();
+      return true;
+    })()`);
+    if (!wentSettings) {
+      check(`${tag} 设置页可达`, false, '视图 Sheet 里找不到「设置」项');
+    } else {
+      await new Promise((r) => setTimeout(r, 2400));
+      const st = await evaluate(SETTINGS_PROBE);
+      check(
+        `${tag} 设置页列表态没有拖动分隔条`,
+        st?.resizerVisible === false,
+        `resizerVisible=${st?.resizerVisible}（窄屏没有第二列可拖，它还会外扩 4px）`,
+      );
+      check(
+        `${tag} 设置页容器无横向溢出`,
+        st?.bodyOverflow != null && st.bodyOverflow <= 1,
+        `.caps-body scrollWidth-clientWidth = ${st?.bodyOverflow}`,
+      );
+
+      await evaluate(`(() => {
+        const n = [...document.querySelectorAll('.caps-nav-item')].find((i) => i.textContent.includes('模块'));
+        n?.click();
+        return !!n;
+      })()`);
+      await new Promise((r) => setTimeout(r, 1400));
+      const mod = await evaluate(MODULE_PROBE);
+      if (mod?.count) {
+        check(
+          `${tag} 模块「重启」命中区满足触控目标`,
+          mod.minW >= 40 && mod.minH >= 40,
+          `${mod.count} 个按钮，最小命中区 ${mod.minW}×${mod.minH}px（期望 ≥40，视觉盒 18×18）`,
+        );
+      }
     }
   }
 } finally {

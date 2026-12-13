@@ -681,7 +681,9 @@ function ariaOf(item: WorkRunItem): string {
   border-style: dashed;
   border-color: color-mix(in srgb, var(--nm-text-secondary) 42%, transparent);
   color: var(--nm-text-secondary);
-  font-size: 11px;
+  /* 12px：折叠占位也是**文字**（「…58」/「收起」），跟设置页家族同一条
+     下限（2026-12 手机端体检）。chip 高度仍 26，行盒不变。 */
+  font-size: 12px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   letter-spacing: 0.02em;
@@ -848,7 +850,9 @@ function ariaOf(item: WorkRunItem): string {
 }
 .work-run-group__detail-name {
   font-family: var(--nm-font-mono, monospace);
-  font-size: 12.5px;
+  /* 12.5 → 13：半像素字号只会在 DPR 折半时变成 6.25 物理像素+重采样，
+     既不是 12 也不是 13 的一档。取正文档（13）保住"这是本次运行的标题"。 */
+  font-size: 13px;
   color: var(--nm-text-primary);
 }
 .work-run-group__detail-name--reasoning {
@@ -862,7 +866,7 @@ function ariaOf(item: WorkRunItem): string {
   white-space: nowrap;
 }
 .work-run-group__detail-time {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--nm-text-secondary);
 }
 /* 子代理：任务摘要的原生折叠容器。summary 是既有单行样式（省略号），
@@ -900,7 +904,7 @@ function ariaOf(item: WorkRunItem): string {
 }
 /* 时间戳旁的「profile · model」胶囊：与时间同字号，弱一档视觉权重。 */
 .work-run-group__detail-runtime {
-  font-size: 11px;
+  font-size: 12px;
   padding: 1px 8px;
   border-radius: 999px;
   color: var(--panel-subagent, var(--nm-text-secondary));
@@ -910,7 +914,7 @@ function ariaOf(item: WorkRunItem): string {
 }
 .work-run-group__detail-status {
   margin-left: auto;
-  font-size: 11px;
+  font-size: 12px;
   padding: 1px 8px;
   border-radius: 999px;
   background: color-mix(in srgb, var(--nm-surface-color) 60%, transparent);
@@ -998,8 +1002,11 @@ function ariaOf(item: WorkRunItem): string {
   flex: 0 0 auto;
   padding: 0 4px;
   border-radius: 6px;
-  font-size: 9px;
-  /* 固定行盒（12.6px 高）：角标出现/消失不会改变 chip 的高度，chip 只横向变化 */
+  /* 9 → 11（2026-12 手机端体检）：角标是**耗时数字**（「0.8s」「1.234s」），
+     9px 在 375 屏上要贴着看清，而它是判断"这一步卡了多久"的唯一线索。
+     11 是 chip 高 26 里还能容纳的上限（行盒 15.4，上下各留 5.3）。 */
+  font-size: 11px;
+  /* 固定行盒（15.4px 高）：角标出现/消失不会改变 chip 的高度，chip 只横向变化 */
   line-height: 1.4;
   font-variant-numeric: tabular-nums;
   color: var(--panel-accent);
@@ -1015,7 +1022,7 @@ function ariaOf(item: WorkRunItem): string {
 
 /* 详情头部时长：运行中实时刷新，完成后固定为总耗时 */
 .work-run-group__detail-duration {
-  font-size: 11px;
+  font-size: 12px;
   font-variant-numeric: tabular-nums;
   color: var(--panel-accent);
   padding: 1px 8px;

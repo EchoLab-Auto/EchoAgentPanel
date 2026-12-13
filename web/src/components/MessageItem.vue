@@ -382,6 +382,13 @@ const timeLabel = computed(() => {
   .msg-item__content :deep(.neumorphism-markdown-content) {
     font-size: var(--nm-font-md);
   }
+  /* 行内代码（`.inline-code`）在库里是 `0.88em` —— 落在这条移动端 13px 上
+     就等于 11.44px，比正文小一档半且带半像素。这里钉到 12px：仍然是
+     「比正文小一档」的视觉层级，但不再掉到 12 以下。代码块（`pre code`）
+     不在此列，它本来就是 13px。 */
+  .msg-item__content :deep(.inline-code) {
+    font-size: 12px;
+  }
 }
 /* Markdown 标题锚点（doc 模块的 `#` 链接）在聊天气泡里没有目录导航语义，
    且其绝对定位（标题右缘 -22px）会撑出气泡的横向 scrollWidth（实测 22px，
@@ -391,22 +398,25 @@ const timeLabel = computed(() => {
 }
 
 .msg-item__role {
-  font-size: 11px;
+  /* 2026-12 手机端体检：元信息（角色 / 时间 / 来源 / 复制）此前 11px —— 低于
+     设置页家族已生效的 12px 下限，同一台手机上两种最小字号。统一到 12px
+     （正文 13px 不动：更早的一次反馈明确要求手机端"字小一点"）。 */
+  font-size: 12px;
   font-weight: 600;
   color: var(--nm-text-secondary);
   letter-spacing: 0.02em;
 }
 .msg-item__source {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--nm-text-placeholder);
 }
 .msg-item__time {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--nm-text-disabled);
   font-variant-numeric: tabular-nums;
 }
 .msg-item__system-time {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--nm-text-disabled);
 }
 
@@ -422,7 +432,7 @@ const timeLabel = computed(() => {
   background: transparent;
   color: var(--nm-text-secondary);
   font: inherit;
-  font-size: 11px;
+  font-size: 12px;
   cursor: pointer;
   transition: color 0.15s ease, border-color 0.15s ease;
 }

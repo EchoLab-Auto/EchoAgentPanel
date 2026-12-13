@@ -5035,6 +5035,16 @@ watch(
   position: absolute;
   inset: -5px;
 }
+/* 触屏：命中区补到 44×44（2026-12 手机端体检）。
+   视觉盒仍是 18（行内小图标，与开关同排），但 28×28 的命中区只有 44 下限的
+   60% —— 模块列表一屏十来个，逐个"点偏"的代价是点开另一个模块的重启确认。
+   四向各外扩 13px：左邻是不可点的文本，右邻是行尾留白，扩出去不会抢走任何
+   交互（同排的开关在更右边，间距 > 13+13）。 */
+@media (pointer: coarse) {
+  .module-restart-btn::after {
+    inset: -13px;
+  }
+}
 .module-restart-btn:hover {
   color: var(--panel-accent);
   background: color-mix(in srgb, var(--panel-accent) 12%, transparent);
@@ -5636,6 +5646,11 @@ watch(
   .caps-workspace--mobile-detail .caps-list {
     display: none;
   }
+  /* 拖动分隔条在窄屏**两种态**都不该存在（2026-12 手机端体检）：
+     列表态没有第二列可拖（拖了也没反应），而它的 `::after` 还外扩 4px，
+     实测把 `.caps-body` 的 scrollWidth 从 359 撑到 363 —— 容器多出一条
+     永远看不全的横向余量。此前只隐藏了详情态那一支。 */
+  .caps-workspace--mobile-list .caps-resizer,
   .caps-workspace--mobile-detail .caps-resizer {
     display: none;
   }

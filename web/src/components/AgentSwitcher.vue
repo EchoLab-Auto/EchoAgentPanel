@@ -292,7 +292,8 @@ function select(id: string, core: string | null) {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 11px;
+  /* 12px：与消息元信息、设置页同一档（2026-12 手机端体检）。 */
+  font-size: 12px;
   color: var(--nm-text-secondary);
 }
 
@@ -347,7 +348,8 @@ function select(id: string, core: string | null) {
   margin-left: 6px;
   padding: 0 5px;
   border-radius: 6px;
-  font-size: 10px;
+  /* 10 → 12：与全局最小字号同档（2026-12 手机端体检）。窄屏隐藏，桌面仍显示。 */
+  font-size: 12px;
   line-height: 15px;
   opacity: 0.7;
   background: rgba(127, 127, 127, 0.18);
@@ -357,7 +359,7 @@ function select(id: string, core: string | null) {
   margin-left: 6px;
   padding: 0 5px;
   border-radius: 6px;
-  font-size: 10px;
+  font-size: 12px;
   line-height: 16px;
   opacity: 0.7;
   background: rgba(127, 127, 127, 0.18);
@@ -378,7 +380,7 @@ function select(id: string, core: string | null) {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 11px;
+  font-size: 12px;
   color: var(--nm-text-secondary);
 }
 
@@ -394,8 +396,12 @@ function select(id: string, core: string | null) {
   .agent-card__name {
     max-width: 84px;
   }
+  /* 2026-12：模型名从 64 收到 46 —— 实测卡片 147px，超出「不吃掉入口行」
+     的 140 上限（5 个视口全部断言失败），而入口行是 375 屏上一屏能露出
+     几个按钮的唯一预算。完整的 provider/model 另有两处常驻：输入区上方的
+     状态行、以及本卡片向上弹出的菜单（带 title）。 */
   .agent-card__model {
-    max-width: 64px;
+    max-width: 46px;
   }
   .agent-card__region {
     display: none;

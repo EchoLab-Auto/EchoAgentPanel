@@ -190,7 +190,9 @@ watch(
   overflow: hidden;
   max-width: 96px;
   color: var(--nm-text-secondary);
-  font-size: 11px;
+  /* 12px：与设置页家族同一条下限（2026-12 手机端体检）。标签总宽仍有
+     `max-width: 168px` 兜着，因此窄屏给副标题多让 8px，避免整条变成省略号。 */
+  font-size: 12px;
   font-weight: 400;
   opacity: 0.75;
   text-overflow: ellipsis;
@@ -203,7 +205,7 @@ watch(
     display: none;
   }
   .chat-tabs__hint {
-    max-width: 60px;
+    max-width: 68px;
   }
   .chat-tabs__tab {
     max-width: 168px;

@@ -3245,7 +3245,7 @@ function mediaSrc(img: string): string {
   padding: 4px 10px;
   border-radius: 10px;
   border: 1px dashed var(--nm-border-color, rgba(255, 255, 255, 0.2));
-  font-size: 11px;
+  font-size: 12px;
   color: var(--nm-text-placeholder, #888);
 }
 .chat-view__images {
@@ -3542,7 +3542,7 @@ function mediaSrc(img: string): string {
   color: var(--nm-text-primary);
 }
 .ctx-pane__id {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--nm-text-secondary);
   font-family: var(--nm-font-mono, monospace);
 }
@@ -3637,7 +3637,9 @@ function mediaSrc(img: string): string {
   flex: 0 0 auto;
   min-width: 0;
   max-width: 55%;
-  font-size: 11px;
+  /* 12px（2026-12 手机端体检）：与元信息同档。宽度上限仍是 55%，
+     `deepseek / deepseek-flash` 在 320 宽下约需 161px < 176，不触发省略。 */
+  font-size: 12px;
   /* 盒子高度 = 行高（不是 15px 的紧凑行盒）：这样徽标的下边缘就是本行的
      下边缘，③「徽标 → 外壳下边框」才精确等于 __body 的 padding-bottom。
      line-height 已让单行文本在盒内垂直居中，故无需 flex 居中。 */
@@ -3967,14 +3969,14 @@ function mediaSrc(img: string): string {
      —— 它是「常驻行与忙碌行同高」的单一事实来源，也是 API 徽标的 line-height；
      只缩字号，三处等距的几何保持不变。 */
   .chat-status {
-    font-size: 11px;
+    font-size: 12px;
   }
   .chat-status__api {
-    /* 10 → 11（2026-11 移动端体检）：10px 在 375 提宽手机上要贴着看清，
-       而它承载的是"这条回答用哪个 provider/model"——排障时最该一眼看到
-       的信息。仍窄于正文 12，压得住层级；行高由 --chat-status-h 定，
+    /* 10 → 11 → 12（2026-11 / 2026-12 两次移动端体检）：它承载的是
+       "这条回答用哪个 provider/model"，是排障时最该一眼看到的信息。
+       抬到 12 后仍窄于正文 13，层级还在；行高由 --chat-status-h 定，
        该行高度与三处等距契约都不受影响。 */
-    font-size: 11px;
+    font-size: 12px;
   }
 }
 
