@@ -12,6 +12,7 @@ import type {
   InstanceStatus,
   ApiMetricsEntry,
   ApiProfileInfo,
+  ApiQuota,
   ApiChannelCategory,
   ApiChannelInfo,
   BackendEvent,
@@ -1319,6 +1320,14 @@ export interface AppState {
       granted: string;
       /** 充值余额（topped_up_balance；失败时为空串）。 */
       topped_up: string;
+      /**
+       * 订阅配额明细（只有 `openai-chatgpt` 通道给；金额类通道为 null）。
+       *
+       * 为什么不复用 `total` / `currency`：那两者的语义是金额，ChatGPT 通道
+       * 一直在借位（百分比塞 `total`、套餐名塞 `currency`）。配额窗口、重置卡、
+       * 付费余额塞不进去，硬塞会让每个消费方先判断"这个 total 是钱还是百分比"。
+       */
+      quota?: ApiQuota | null;
     }
   >;
   /** API 指标时间序列（name → 近 7 天余额/用量；`ApiMetrics` 事件填充） */
@@ -2362,6 +2371,7 @@ export function reduce(state: AppState, event: BackendEvent, entry?: string): Ap
             message: string;
             granted: string;
             topped_up: string;
+            quota?: ApiQuota | null;
           };
         }
       ).ApiBalanceResult;
@@ -2373,6 +2383,7 @@ export function reduce(state: AppState, event: BackendEvent, entry?: string): Ap
         message: e.message,
         granted: e.granted,
         topped_up: e.topped_up,
+        quota: e.quota ?? null,
       };
       return state;
     }

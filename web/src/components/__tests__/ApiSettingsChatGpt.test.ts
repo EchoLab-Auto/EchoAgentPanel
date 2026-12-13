@@ -206,3 +206,95 @@ describe('ApiSettings · ChatGPT 订阅登录', () => {
     expect(sendCommand).toHaveBeenCalledWith('CancelChatGptLogin');
   });
 });
+
+describe('ApiSettings · ChatGPT 订阅额度', () => {
+  beforeEach(() => {
+    resetState();
+    sendCommand.mockClear();
+  });
+
+  /** 一张 ChatGPT 订阅卡片（卡片列表读 `state.api.profiles`）。 */
+  function seedQuotaProfile() {
+    state.api = {
+      provider: 'openai-chatgpt',
+      model: 'gpt-6.3-astra',
+      base_url: '',
+      api_key_set: false,
+      thinking: 'enabled',
+      reasoning_effort: 'high',
+      system_prompt: '',
+      active_api: '',
+      profiles: [
+        {
+          name: 'openai',
+          provider: 'openai-chatgpt',
+          model: 'gpt-6.3-astra',
+          base_url: '',
+          api_key_set: false,
+          thinking: 'enabled',
+          reasoning_effort: 'high',
+          proxy: 'auto',
+        },
+      ],
+    };
+  }
+
+  it('额度结果带 quota 时显示百分比 / 窗口 / 重置卡，而不是金额格式', async () => {
+    seedQuotaProfile();
+    const wrapper = mount(ApiSettings);
+    // 手工查询结果优先于本地快照。
+    feed({
+      ApiBalanceResult: {
+        name: 'openai',
+        ok: true,
+        available: true,
+        total: '43',
+        granted: '1797665459',
+        topped_up: '511048',
+        currency: 'prolite',
+        message: 'ChatGPT 订阅 prolite 已用 43%，7 天窗口，12-19 09:30 重置 · 无重置卡',
+        quota: {
+          plan_type: 'prolite',
+          used_percent: 43,
+          window_seconds: 604800,
+          reset_at: 1797665459,
+          reset_after_seconds: 511048,
+          reset_credits: 2,
+          applicable_reset_credits: 2,
+          credits_balance: '0',
+          has_credits: false,
+          unlimited: false,
+          spend_control_reached: false,
+        },
+      },
+    });
+    await wrapper.vm.$nextTick();
+    const amount = wrapper.find('.profile-card__balance-amount');
+    expect(amount.exists()).toBe(true);
+    const text = amount.text();
+    expect(text).toContain('已用 43%');
+    expect(text).toContain('7 天窗口');
+    expect(text).toContain('重置卡 2 张');
+    // 金额格式（¥ / $）不该出现在配额通道上。
+    expect(text).not.toContain('¥');
+    // 完整摘要留在 tooltip 里（卡片那行会被省略号截断）。
+    expect(amount.attributes('title')).toContain('ChatGPT 订阅 prolite');
+  });
+
+  it('卡片不再画曲线图（余额/用量都只留文字）', () => {
+    seedQuotaProfile();
+    state.apiMetrics = {
+      openai: {
+        name: 'openai',
+        balance: [],
+        usage: [{ ts_ms: Date.now(), model: 'gpt-6.3-astra', tokens: 4_560_000, cost: 0.39, currency: 'CNY' }],
+      },
+    } as unknown as typeof state.apiMetrics;
+    const wrapper = mount(ApiSettings);
+    // 用量有数据 → 出摘要行；但**没有**图表容器。
+    expect(wrapper.find('.profile-card__usage').exists()).toBe(true);
+    expect(wrapper.find('.profile-card__charts').exists()).toBe(false);
+    expect(wrapper.find('.profile-card__chart').exists()).toBe(false);
+    expect(wrapper.find('.profile-card__usage').text()).toContain('近 7 天');
+  });
+});

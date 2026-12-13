@@ -580,7 +580,16 @@ currency: string,
 /**
  * Human-readable message (error detail or success note).
  */
-message: string, } } | { "ApiMetrics": { 
+message: string, 
+/**
+ * 订阅配额明细（只有 `openai-chatgpt` 通道有；金额类通道为 null）。
+ *
+ * 为什么不复用上面那五个字段：`total` / `granted` / `topped_up`
+ * 是**金额**语义，ChatGPT 通道一直在借位（百分比塞 `total`、套餐名
+ * 塞 `currency`）。配额窗口与重置卡塞不进去，硬塞会让每个消费方都要
+ * 先判断"这个 `total` 到底是钱还是百分比"。
+ */
+quota?: ApiQuota | null, } } | { "ApiMetrics": { 
 /**
  * 每个被查询目标一条（默认配置 + 全部 profile 或指定 profile）。
  */
@@ -1469,6 +1478,51 @@ set_at_ms: number,
  * 迁入）/ 空串（旧数据，无出处）。
  */
 origin: string, };
+export type ApiQuota = { 
+/**
+ * 套餐类型（`prolite` / `pro` / `plus` / `free` …）。
+ */
+plan_type: string, 
+/**
+ * 当前窗口已用百分比（0-100）。
+ */
+used_percent: number, 
+/**
+ * 主配额窗口长度（秒）；0 = 上游没给。
+ */
+window_seconds: number, 
+/**
+ * 下次重置的 Unix 秒；0 = 未知。
+ */
+reset_at: number, 
+/**
+ * 距离重置还有多少秒；0 = 未知或立即可用。
+ */
+reset_after_seconds: number, 
+/**
+ * 重置卡总张数（`rate_limit_reset_credits.available_count`）。
+ */
+reset_credits: number, 
+/**
+ * 其中当前窗口适用的张数。
+ */
+applicable_reset_credits: number, 
+/**
+ * 付费余额原样字符串（`credits.balance`；空 = 上游没给）。
+ */
+credits_balance: string, 
+/**
+ * 是否有付费余额。
+ */
+has_credits: boolean, 
+/**
+ * 是否无限量（企业账号）。
+ */
+unlimited: boolean, 
+/**
+ * 消费控制是否已触顶。
+ */
+spend_control_reached: boolean, };
 export type ApiMetricsEntry = { 
 /**
  * 配置名（空 = 顶层默认配置）。

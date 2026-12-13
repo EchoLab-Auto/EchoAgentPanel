@@ -20,7 +20,6 @@ import PanelIcon from './PanelIcon.vue';
 import {
   alignBalanceSeries,
   alignUsageSeries,
-  balanceSeries,
   entryTotals,
   formatMoney,
   formatTokens,
@@ -28,7 +27,6 @@ import {
   latestBalance,
   usageSeries,
 } from '../api-metrics';
-import type { MetricsSeries } from '../api-metrics';
 import { sendCommand, sendPending } from '../connection';
 // 供应商通道能力表（**真值在 Core**，见 api-providers.ts 文件头）：
 // 这里只做查找与渲染派生，不再自带任何通道清单。
@@ -40,7 +38,7 @@ import {
   specsInCategory,
 } from '../api-providers';
 import type { ApiChannelTable, BalanceKind } from '../api-providers';
-import type { ApiChannelInfo } from '../protocol';
+import type { ApiChannelInfo, ApiQuota } from '../protocol';
 
 /** 一个 provider 通道要不要走出口代理（与 Core 的 `ProxyMode` 同名三态）。 */
 type ProxyMode = 'auto' | 'always' | 'never';
@@ -782,15 +780,76 @@ function currencyOf(name: string): string {
   );
 }
 
-/** 余额展示文本：手动查询结果优先；否则最近快照；都无 = 空 */
+/**
+ * 余额 / 额度展示文本：手动查询结果优先；否则最近快照；都无 = 空。
+ *
+ * 订阅配额通道（`openai-chatgpt`）**不用金额格式**：它的 `total` 是"已用
+ * 百分比"、`currency` 是套餐名——历史遗留的借位。有 `quota` 明细时按明细
+ * 拼一行（百分比 / 窗口 / 重置 / 重置卡），没有时退回 Core 给的人话摘要。
+ */
 function balanceText(name: string): string {
   const b = state.apiBalances[name];
   if (b) {
     if (!b.ok) return b.message;
+    if (b.quota) return quotaLine(b.quota);
     return formatMoney(Number(b.total) || 0, b.currency);
   }
   const snap = latestBalance(state.apiMetrics[name]);
   return snap ? formatMoney(snap.total, snap.currency || 'CNY') : '';
+}
+
+/**
+ * 订阅配额的一行摘要（面板侧格式化）。
+ *
+ * 为什么不直接用 Core 的 `message`：那是**日志口径**（带"ChatGPT 订阅
+ * prolite 已用"这种前缀，一屏只能塞一条）。卡片上要的是短句，且要能被
+ * 单行截断（`text-overflow: ellipsis`）——前缀越长，真正有用的"重置卡"越
+ * 容易被截掉。所以数值归这里拼，`message` 留作 tooltip（完整版）。
+ */
+function quotaLine(quota: ApiQuota): string {
+  const window =
+    quota.window_seconds >= 86400
+      ? `${Math.round(quota.window_seconds / 86400)} 天窗口`
+      : quota.window_seconds > 0
+        ? `${Math.round(quota.window_seconds / 3600)} 小时窗口`
+        : '';
+  // 倒计时比绝对时间有用（"还有多久能用上"是用户真正关心的），两者都给。
+  const reset =
+    quota.reset_after_seconds > 0
+      ? `${quotaCountdown(quota.reset_after_seconds)}后重置`
+      : quota.reset_at > 0
+        ? `${formatTsLabel(quota.reset_at * 1000)} 重置`
+        : '';
+  const cards =
+    quota.reset_credits > 0
+      ? quota.applicable_reset_credits === quota.reset_credits
+        ? `重置卡 ${quota.reset_credits} 张`
+        : `重置卡 ${quota.reset_credits} 张（可用 ${quota.applicable_reset_credits} 张）`
+      : '无重置卡';
+  const extras: string[] = [];
+  if (quota.unlimited) extras.push('不限量');
+  if (quota.has_credits && quota.credits_balance && quota.credits_balance !== '0') {
+    extras.push(`付费余额 ${quota.credits_balance}`);
+  }
+  if (quota.spend_control_reached) extras.push('已达消费上限');
+  return [
+    `已用 ${quota.used_percent}%`,
+    window,
+    reset,
+    cards,
+    ...extras,
+  ]
+    .filter(Boolean)
+    .join(' · ');
+}
+
+/** 秒 → "3 天 2 小时" / "8 小时 22 分" / "14 分"。 */
+function quotaCountdown(seconds: number): string {
+  const hours = Math.floor(seconds / 3600);
+  const minutes = Math.floor((seconds % 3600) / 60);
+  if (hours >= 24) return `${Math.floor(hours / 24)} 天 ${hours % 24} 小时`;
+  if (hours > 0) return `${hours} 小时 ${minutes} 分`;
+  return `${minutes} 分`;
 }
 
 /** 余额状态：ok = 有值（查询结果或快照）；fail = 失败（展示错误文本样式） */
@@ -841,26 +900,17 @@ watch(
 // ── 卡片小图 ──
 
 /** 该 profile 是否有可展示的图表数据（余额 ≥ 2 点或有用量） */
-function hasCardCharts(name: string): boolean {
+/**
+ * 近 7 天是否有用量数据（有才显示摘要行）。
+ *
+ * 卡片上**不再画图**（2026-12 用户要求）：曲线在数据稀疏时是一条平线或
+ * 空框——占一屏高度却不传达任何信息，而"近 7 天用了多少"本身一个数字就说完了。
+ * 判断沿用 series 的口径：`usage` 里有点才算有数据。
+ */
+function hasUsageData(name: string): boolean {
   const entry = state.apiMetrics[name];
   if (!entry) return false;
-  return (entry.balance?.length ?? 0) > 1 || (entry.usage?.length ?? 0) > 0;
-}
-
-/** 卡片余额 series（无数据 = 空数组） */
-function cardBalanceSeries(name: string): MetricsSeries[] {
-  const entry = state.apiMetrics[name];
-  if (!entry) return [];
-  const data = balanceSeries(entry);
-  return data.length > 1 ? [{ name: '余额', data }] : [];
-}
-
-/** 卡片用量 series（无数据 = 空数组） */
-function cardUsageSeries(name: string): MetricsSeries[] {
-  const entry = state.apiMetrics[name];
-  if (!entry) return [];
-  const data = usageSeries(entry);
-  return data.length > 0 ? [{ name: '用量', data }] : [];
+  return usageSeries(entry).length > 0;
 }
 
 /** 用量行标题：近 7 天 tokens 总量 + 估算费用 */
@@ -870,17 +920,6 @@ function usageLabel(name: string): string {
   const totals = entryTotals(entry);
   const cost = totals.cost != null ? ` · 约 ${formatMoney(totals.cost, totals.currency)}` : '';
   return `用量 · 近 7 天 ${formatTokens(totals.tokens)} tokens${cost}`;
-}
-
-/** 余额小图 tooltip 格式化（闭包按 profile 缓存，币种实时解析） */
-const balanceFmtCache = new Map<string, (value: number) => string>();
-function balanceFmtFor(name: string): (value: number) => string {
-  let fmt = balanceFmtCache.get(name);
-  if (!fmt) {
-    fmt = (value: number) => formatMoney(value, currencyOf(name));
-    balanceFmtCache.set(name, fmt);
-  }
-  return fmt;
 }
 
 /** 用量 tooltip 格式化（K/M 缩写） */
@@ -1447,38 +1486,11 @@ watch(
               </NeumorphismButton>
             </div>
 
-            <!-- 余额 / 用量小图（近 7 天；Core 本地积累，有数据才显示） -->
-            <div v-if="hasCardCharts(profile.name)" class="profile-card__charts">
-              <div v-if="cardBalanceSeries(profile.name).length" class="profile-card__chart">
-                <span class="profile-card__chart-label">余额 · 近 7 天</span>
-                <NeumorphismChartLine
-                  :series="cardBalanceSeries(profile.name)"
-                  :height="56"
-                  curve="smooth"
-                  :area="true"
-                  :show-axis="false"
-                  :show-grid="false"
-                  :show-points="false"
-                  :show-legend="false"
-                  :animate="false"
-                  :value-formatter="balanceFmtFor(profile.name)"
-                />
-              </div>
-              <div v-if="cardUsageSeries(profile.name).length" class="profile-card__chart">
-                <span class="profile-card__chart-label">{{ usageLabel(profile.name) }}</span>
-                <NeumorphismChartLine
-                  :series="cardUsageSeries(profile.name)"
-                  :height="56"
-                  curve="smooth"
-                  :area="true"
-                  :show-axis="false"
-                  :show-grid="false"
-                  :show-points="false"
-                  :show-legend="false"
-                  :animate="false"
-                  :value-formatter="tokenFmt"
-                />
-              </div>
+            <!-- 用量摘要（近 7 天）：**只出数字，不画曲线**（2026-12 用户要求）。
+                 曲线在数据稀疏时就是一条平线或空框——占一屏高度却不传达信息，
+                 而"花了多少"用一行文字就说完。 -->
+            <div v-if="hasUsageData(profile.name)" class="profile-card__usage">
+              {{ usageLabel(profile.name) }}
             </div>
 
             <!-- 操作行：三按钮等宽网格 -->
@@ -1894,20 +1906,10 @@ watch(
   flex: 0 0 auto;
 }
 /* 卡片小图区：余额 / 用量 sparkline（近 7 天） */
-.profile-card__charts {
-  /* 宽卡时两张 sparkline 并排（自动按 150px 下限折行）——320px 卡单列、
-     宽屏 5 列卡内也能横向铺满，不再空着右半边。 */
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
-  gap: 6px 10px;
+/* 用量摘要行（2026-12：卡片不再画曲线，只留这一行数字）。
+   尺寸沿用原图表 label 档（12px 次要色），不新增档位。 */
+.profile-card__usage {
   padding-top: 2px;
-}
-.profile-card__chart {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-.profile-card__chart-label {
   font-size: 12px;
   color: var(--nm-text-secondary);
   overflow: hidden;
