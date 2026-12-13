@@ -1014,6 +1014,24 @@ function coveredBy(h: DisplayMessage, live: DisplayMessage, strict: boolean): bo
  * 带时间事件），可能比真实产出时间**偏早**；所以时间只作兜底，主路径是
  * trunk 顺序（见 `sessionMessagesFor` 的落位逻辑）。
  */
+/**
+ * 在 `list[from..]` 里找第一条 **比 `w` 更晚** 的条目位置（线性扫）。
+ *
+ * ## 前提：`list` 的 `time` 单调不减
+ *
+ * 这个函数是"实时条目插进历史快照"的唯一锚点。它假设快照按时间升序，
+ * 于是"第一条更晚的"就是它的插入位置。
+ *
+ * 这个前提以前**不成立**：派生历史四类条目的 time 语义不同（用户=发送时刻、
+ * 回答=完成时刻、工具=开始时刻、结果=carry-forward），实测 347 条里有 10 处
+ * 回退——用户抢话时 `assistant_message(晚) → user_message(早)` 是最常见的一
+ * 种。锚点算错，新条目就插到了错误的位置（用户报「晚的跑到早的上面」）。
+ *
+ * 2026-12 起由 Core 保证：`display_history_for_session` 在返回前把时间戳
+ * 单调化（`clamp_times_monotonic`，见 `agent-module-session/src/store/history.rs`）。
+ * 前端的 `reorderLateArrivals` 仍保留，作为实时条目自身时间异常时的兜底——
+ * 两处刻意互不依赖：Core 那次 clamp 管历史，前端那次管实时。
+ */
 function timeInsertIndexFrom(list: DisplayMessage[], w: DisplayMessage, from: number): number {
   if (!(w.time > 0)) return list.length;
   for (let i = from; i < list.length; i++) {
