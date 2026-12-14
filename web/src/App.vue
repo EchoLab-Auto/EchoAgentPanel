@@ -47,11 +47,11 @@ import ConfirmDialog from './components/ConfirmDialog.vue';
 import CredentialDialog from './components/CredentialDialog.vue';
 import {
   closeMobileSheet,
-  initMobileSheetHistory,
   mobileCardsDrawerOpen,
   mobileSheet,
   mobileViewSheetOpen,
 } from './mobile-sheets';
+import { initBackLayerHistory } from './back-layer';
 import MobileViewSheet from './components/MobileViewSheet.vue';
 import PanelIcon from './components/PanelIcon.vue';
 import { railSessionId } from './rail-cards';
@@ -62,9 +62,26 @@ import { readPref, readTabOnly, writePref, writeTabOnly } from './tab-prefs';
 // 全屏按钮（CSS），顶栏出现「卡片」入口（打开 ChatView 内的卡片抽屉）。
 const { isMobile } = useTouchDevice();
 
-// 移动端「返回」键：先关底部 Sheet，而不是直接退出应用（2026-11 移动端体检）。
-// 幂等；桌面也挂着但从不触发（没有 Sheet 时 popstate 不拦截）。
-initMobileSheetHistory();
+// 移动端「返回」键：先关最上层浮层，而不是直接退出应用（2026-11 移动端体检）。
+// 幂等；桌面也挂着但从不触发（层栈空时 popstate 不拦截）。
+// 底部 Sheet 与会话区覆盖面板**共用**这一个层栈（见 back-layer.ts）——
+// 各自压一套历史会让"按一次返回只退掉一条"，另一条永久挂着。
+initBackLayerHistory();
+
+/**
+ * 离开移动形态时收掉底部 Sheet（2026-11 移动端体检，第二条「幽灵抽屉」路径）。
+ *
+ * `setView` 已经处理了「切视图」这条路径，但**旋转/拉伸窗口**这条没被覆盖：
+ * 竖屏打开卡片抽屉 → 横屏（`isMobile` 变 false，`v-if="isMobile"` 把抽屉
+ * 卸载，但模块级单值仍是 `'cards'`、历史条目也还压着）→ 转回竖屏 →
+ * 抽屉凭 `v-model` 自己弹回来，且第一次按返回键被那条残留历史吃掉（空转）。
+ *
+ * 判据只看 `isMobile` 本身，不区分是旋转还是缩放 —— 结论都一样：移动形态
+ * 没了，底部 Sheet 就没有宿主，必须跟着关。
+ */
+watch(isMobile, (mobile) => {
+  if (!mobile && mobileSheet.value !== null) closeMobileSheet();
+});
 
 /**
  * 移动端顶栏标题（2026-10 布局 v2）：品牌让位给「当前在哪」。

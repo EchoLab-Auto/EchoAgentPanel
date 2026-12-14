@@ -15,16 +15,20 @@
 //! ref 通信比往 App 里塞子组件的内部状态干净（同 `railSessionId` 的先例）。
 
 import { computed, ref } from 'vue';
+import { popBackLayer, pushBackLayer } from './back-layer';
 
 export type MobileSheet = 'cards' | 'view' | null;
 
 /** 当前打开的 Sheet（null = 都关闭）。 */
 export const mobileSheet = ref<MobileSheet>(null);
 
-/** 是否为"打开 Sheet"压入过一条 history（用于 Android 返回键，见下）。 */
-let historyPushed = false;
-/** 正在响应 popstate 的自关闭（此时不能再调 history.back()，否则连退两层）。 */
-let closingByPop = false;
+/**
+ * 在返回键层栈里的 id。
+ *
+ * 两个 Sheet 共用一个 id 是**故意的**：它们互斥，语义上"同一块底部区域"，
+ * 切换时只更新 close 回调、不重复压历史（见 `pushBackLayer` 的幂等说明）。
+ */
+const BACK_LAYER_ID = 'mobile-sheet';
 
 /**
  * 打开指定 Sheet（自动关掉另一个）。
@@ -36,63 +40,28 @@ let closingByPop = false;
  * 于是"打开卡片抽屉 → 按返回想关掉它 → 应用没了"。这是移动端最常见的一类
  * 逻辑缺陷，桌面根本不会暴露。
  *
- * 修法（标准做法）：打开 Sheet 时压入一条历史条目，按返回时先消费掉它并关
- * 面板；用户主动关闭（点遮罩 / 选中项）时把这条还回去，避免历史栈越攒越深
- * （否则要按 N 次返回才能退出）。
- *
- * 用 `try` 包住：部分 WebView 在 file:// / 受限上下文里不允许 pushState。
+ * 历史条目的压/还、异步竞态与兜底全部交给 `back-layer.ts`（与覆盖面板、
+ * 将来的其它移动端层共用同一个栈，避免各压一条互相打架）。
  */
 export function openMobileSheet(sheet: Exclude<MobileSheet, null>): void {
   if (mobileSheet.value === sheet) return;
   mobileSheet.value = sheet;
-  if (historyPushed) return;
-  try {
-    window.history.pushState({ echoSheet: sheet }, '');
-    historyPushed = true;
-  } catch {
-    historyPushed = false;
-  }
+  pushBackLayer(BACK_LAYER_ID, () => {
+    mobileSheet.value = null;
+  });
 }
 
-/** 关闭全部 Sheet（用户主动关闭会把 history 条目还回去）。 */
+/** 关闭全部 Sheet（主动关闭会把历史条目还回去，见 back-layer）。 */
 export function closeMobileSheet(): void {
-  if (mobileSheet.value === null && !historyPushed) return;
+  if (mobileSheet.value === null) return;
   mobileSheet.value = null;
-  if (!historyPushed) return;
-  historyPushed = false;
-  // 响应 popstate 的自关闭：那一条已经被"返回"消费掉了，不能再后退。
-  if (closingByPop) {
-    closingByPop = false;
-    return;
-  }
-  try {
-    window.history.back();
-  } catch {
-    // 没有可回退的历史：忽略（面板已关，功能不受影响）
-  }
+  popBackLayer(BACK_LAYER_ID);
 }
 
 /** 切换指定 Sheet（已开则关）。 */
 export function toggleMobileSheet(sheet: Exclude<MobileSheet, null>): void {
   if (mobileSheet.value === sheet) closeMobileSheet();
   else openMobileSheet(sheet);
-}
-
-/**
- * 挂上返回键监听（幂等；`App.vue` 启动时调一次）。
- *
- * 只在**有 Sheet 打开**时拦截：其它情况下不干预历史，交给浏览器默认行为
- * （用户确实想离开时就应该离开）。
- */
-let popListening = false;
-export function initMobileSheetHistory(): void {
-  if (popListening || typeof window === 'undefined') return;
-  popListening = true;
-  window.addEventListener('popstate', () => {
-    if (mobileSheet.value === null) return;
-    closingByPop = true;
-    closeMobileSheet();
-  });
 }
 
 /**
