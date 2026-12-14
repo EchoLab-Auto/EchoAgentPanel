@@ -2687,14 +2687,20 @@ function mediaSrc(img: string): string {
             @cancel="emit('cancel')"
           >
             <template #actions="{ submit, canSubmit }">
+              <!-- 取消任务（2026-12 用户要求）：文字省略，改图标。
+                   原来「取消任务」四个字把按钮撑到 ~90px 宽，busy 时和
+                   attach / send 挤在同一行 —— 窄屏上文本域被压掉一大截。
+                   图标是 `square`（停止方块）；语义靠 aria-label / title 兜住。 -->
               <NeumorphismButton
                 v-if="busy"
                 class="chat-view__cancel"
                 :size="32"
                 variant="glass"
+                title="取消任务"
+                aria-label="取消任务"
                 @click="emit('cancel')"
               >
-                取消任务
+                <PanelIcon class="chat-view__icon" name="square" :size="16" />
               </NeumorphismButton>
               <!-- 附件入口（2026-11）：**不再**限定 `accept="image/*"`。
                    只收图片的那版对用户是"没有文件入口"——看不到按钮能选 PDF，
@@ -2723,15 +2729,19 @@ function mediaSrc(img: string): string {
                   }
                 "
               />
+              <!-- 发送（2026-12 用户要求）：文字省略，只留图标。
+                   原来「图标 + 发送」是内联胶囊（padding 0 14px），现在与
+                   附件按钮同形：方形、宽 = 高 = --chat-control-h。 -->
               <NeumorphismButton
                 class="chat-view__send"
                 :size="32"
                 variant="raised"
                 :disabled="!canSubmit"
+                title="发送（Enter）"
+                aria-label="发送"
                 @click="submit"
               >
-                <PanelIcon class="chat-view__icon chat-view__icon--btn" name="send" :size="16" />
-                <span>发送</span>
+                <PanelIcon class="chat-view__icon" name="send" :size="16" />
               </NeumorphismButton>
             </template>
           </ChatComposer>
@@ -3274,10 +3284,19 @@ function mediaSrc(img: string): string {
 }
 .chat-view__cancel {
   flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   /* 与单行输入框内框等高，与发送/图片按钮保持同排同高
      （--chat-control-h 随输入字号重算：移动端/iOS 16px → 45.6px） */
-  height: var(--chat-control-h);
+  /* 纯图标方块（2026-12）：宽 = 高 = 控件高，去掉文字按钮的横向 padding。
+     与附件按钮同形（`width: ... !important` 是压过 NeumorphismButton 自己的
+     宽度；只有 !important 能赢，同 `.chat-view__attach-btn`）。 */
+  width: var(--chat-control-h) !important;
+  height: var(--chat-control-h) !important;
   min-height: var(--chat-control-h);
+  padding: 0;
+  border-radius: var(--composer-inner-radius) !important;
 }
 
 /* 图片附件按钮：方形圆角；高度与"初始 1 行时的输入框内框"等高
@@ -3294,17 +3313,20 @@ function mediaSrc(img: string): string {
 }
 
 
-/* 发送按钮：图标 + 文字内联；高度与"初始 1 行时的输入框内框"等高（42px），
-   固定在输入框外框右下角（bottom 等距），不随 textarea 多行变高而移动 */
+/* 发送按钮：**纯图标方形**（2026-12 用户要求「文字省略，用图标代替」）。
+   此前是「图标 + 文字」的内联胶囊（padding 0 14px）—— 省下的宽度让给
+   文本域（窄屏上它原本被三个按钮挤得只剩半截）。
+   高度与"初始 1 行时的输入框内框"等高（42px），固定在输入框外框右下角
+   （bottom 等距），不随 textarea 多行变高而移动 */
 .chat-view__send {
   flex: 0 0 auto;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
+  width: var(--chat-control-h) !important;
   min-height: var(--chat-control-h);
   height: var(--chat-control-h) !important;
-  padding: 0 14px;
+  padding: 0;
   /* 与外框右下角同心：圆心重合 ⟺ 内半径 = 外半径 − padding − border */
   border-radius: var(--composer-inner-radius) !important;
 }

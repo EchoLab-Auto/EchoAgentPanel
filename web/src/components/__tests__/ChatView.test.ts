@@ -337,8 +337,26 @@ describe('ChatView 布局契约', () => {
     expect(styleBlock).toMatch(/nm-chat-composer__row[^}]*align-items:\s*flex-end/s);
     // 源文件不得出现 emoji 图标
     expect(raw).not.toContain('🖼');
-    // 发送按钮内联 flex 布局（图标+文字）
+    // 发送按钮内联 flex 布局（**纯图标**，2026-12：文字已省略）
     expect(styleBlock).toMatch(/chat-view__send\s*\{[^}]*display:\s*inline-flex/s);
+    // 图标化之后是方形按钮：宽 = 高 = 控件高（与附件按钮同形）。
+    // 原来「图标 + 文字」的胶囊写法靠 `padding: 0 14px` 撑宽，不能再回来。
+    expect(styleBlock).toMatch(
+      /chat-view__send\s*\{[^}]*width:\s*var\(--chat-control-h\)\s*!important/s,
+    );
+    expect(styleBlock, '发送按钮不应再有横向 padding（那是文字胶囊的口径）').not.toMatch(
+      /chat-view__send\s*\{[^}]*padding:\s*0\s+14px/s,
+    );
+    // 模板里两个按钮都不再渲染文字：只剩 PanelIcon
+    const sendTpl = raw.match(/class="chat-view__send"[\s\S]*?<\/NeumorphismButton>/)?.[0] ?? '';
+    expect(sendTpl, '发送按钮不得再渲染文字节点（只剩图标）').not.toMatch(/>\s*发送\s*</);
+    expect(sendTpl, '发送按钮要带 aria-label（图标化后唯一可读名）').toMatch(/aria-label="发送"/);
+    const cancelTpl = raw.match(/class="chat-view__cancel"[\s\S]*?<\/NeumorphismButton>/)?.[0] ?? '';
+    expect(cancelTpl, '取消任务按钮不得再渲染文字节点（只剩图标）').not.toMatch(/>\s*取消任务\s*</);
+    expect(cancelTpl, '取消按钮要带 aria-label').toMatch(/aria-label="取消任务"/);
+    expect(styleBlock, '取消按钮同样要方形（宽 = 高）').toMatch(
+      /chat-view__cancel\s*\{[^}]*width:\s*var\(--chat-control-h\)\s*!important/s,
+    );
   });
 });
 
