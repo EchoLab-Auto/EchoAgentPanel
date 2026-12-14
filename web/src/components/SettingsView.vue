@@ -5110,10 +5110,25 @@ watch(
   opacity: 0;
   transition: opacity 0.15s;
 }
+/* 哪些情况把「快速启用开关」显出来。
+   ⚠️ 这里曾写成 `.caps-skill-item--active`，而模板里根本**没有**那个 class
+   （选中的行挂的是 `.caps-list-item--active`，见 2931 / 3013 / 3083 行）——
+   选择器从头到尾没匹配到任何元素，等于"选中行也不显示开关"。 */
 .caps-skill-item:hover .caps-skill-item__quick,
-.caps-skill-item--active .caps-skill-item__quick,
+.caps-list-item--active .caps-skill-item__quick,
 .caps-skill-item:focus-within .caps-skill-item__quick {
   opacity: 1;
+}
+/* 触屏（无 hover）必须常显（2026-11 移动端体检）：
+   上面三条都以「指针悬停 / 精确焦点」为前提，而手机两样都没有——行本体是
+   `<div @click>`（无 tabindex → 不会有 focus-within），于是 **opacity: 0 的
+   开关仍然接收点击**：每行右侧 24px 是一条看不见的开关，点中即静默启用/
+   禁用技能或工具（`@click.stop` 连行跳转都挡住了）。这不是样式瑕疵，是
+   "看不见却能改配置"。 */
+@media (hover: none) {
+  .caps-skill-item__quick {
+    opacity: 1;
+  }
 }
 .caps-skill-item__sub {
   display: flex;
@@ -5322,14 +5337,18 @@ watch(
 .skill-menu__backdrop {
   position: fixed;
   inset: 0;
-  z-index: 30;
+/* 层级走库 token（2026-11 收编）：原来写死 30/31，比 toast（500）低，
+   于是「刚弹出的提示盖住刚打开的菜单」——与 styles.css 里
+   `.nm-popover:has(.api-picker__panel)` 那段复盘是同一类事故的第二起。
+   遮罩用 --nm-z-popover，面板高一层（同一 token 族内 +1）。 */
+  z-index: var(--nm-z-popover, 300);
 }
 .skill-menu__panel {
   position: absolute;
   top: calc(100% + 6px);
   right: 0;
-  z-index: 31;
-  min-width: 132px;
+  /* 面板压在自己的遮罩之上（同一 token 族 +1） */
+  z-index: calc(var(--nm-z-popover, 300) + 1);
   display: flex;
   flex-direction: column;
   padding: 4px;

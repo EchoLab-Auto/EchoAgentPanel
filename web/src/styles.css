@@ -543,7 +543,10 @@ html[data-panel-bg='on'] .chat-view__list {
 }
 .checklist-float-caret { margin-left: auto; color: var(--nm-text-secondary); font-size: 11px; }
 .checklist-float-body {
+  /* 两行写法：新版浏览器用 dvh（跟随地址栏收展，不会比可见区高一个工具条），
+     旧浏览器落到 vh。与外壳的 `var(--app-h, 100dvh)` 是同一套口径。 */
   max-height: 40vh;
+  max-height: 40dvh;
   overflow-y: auto;
   padding: 4px 12px 12px;
   display: flex;
@@ -792,8 +795,12 @@ html[data-panel-bg='on'] .chat-view__list {
 .log-viewer {
   margin: 0;
   padding: 12px;
+  /* dvh 优先（2026-11）：`vh` 在 iOS 上是大视口，地址栏可见时 65vh 会比
+     可用高度多出约一个工具条，日志区底部被工具条压住。 */
   min-height: 50vh;
+  min-height: 50dvh;
   max-height: 65vh;
+  max-height: 65dvh;
   overflow: auto;
   background: var(--nm-bg-color);
   border-radius: 8px;
@@ -1104,13 +1111,23 @@ html[data-corners='continuous'] {
   .work-run-group__chip {
     min-height: 0;
   }
+
+  /* ── 命中区高度必须 ≤ 行距（2026-11 移动端体检）──────────────────────────
+     chip 视觉高 26（WorkRunGroup.vue），行容器 `gap: 4px` → 行距 30px。
+     原先命中区写死 40px 并 `translateY(-50%)` 居中：上下各溢出 7px，
+     而相邻行只隔 4px，于是**上一行的命中区盖住下一行的上沿**——点两行之间的
+     缝隙会展开错误的那一条。手机上每回合十几行工具/思考交替，误中的代价是
+     "点了 A 展开 B"。
+     改 `calc(100% + 4px)` = 30px：正好铺满到行距中线，零重叠，命中区仍比
+     视觉高 4px。想给更大的触控面积只能抬行距，而那是这个组件刻意压小的
+     （注释见上：一回合十几行，每行白占 18px 就稀稀拉拉）。 */
   .work-run-group__chip::after {
     content: '';
     position: absolute;
     top: 50%;
     left: 0;
     right: 0;
-    height: 40px;
+    height: calc(100% + 4px);
     transform: translateY(-50%);
   }
 
@@ -1345,7 +1362,14 @@ html[data-corners='continuous'] {
   /* ── 库 Modal 窄屏边距（2026-10）：mask 无 padding、modal 宽 100%
         ——375px 屏上贴边难看且触控边缘难按；统一 8px 内缩。 ── */
   .nm-modal__mask {
-    padding: 8px;
+    /* 四边都跟安全区（2026-11 移动端体检）：横屏刘海机型的
+       `safe-area-inset-left/right` ≈ 47px，裸 8px 会让弹窗首尾压进刘海/
+       圆角死区；纵向同理（竖屏底部 Home 指示条）。写法与 ChatView 的入口行
+       一致：`max(基准, env(safe-area-inset-*))`。 */
+    padding: max(8px, env(safe-area-inset-top, 0px))
+      max(8px, env(safe-area-inset-right, 0px))
+      max(8px, env(safe-area-inset-bottom, 0px))
+      max(8px, env(safe-area-inset-left, 0px));
     box-sizing: border-box;
   }
 }

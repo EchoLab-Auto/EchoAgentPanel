@@ -123,44 +123,49 @@ watch(
     @update:model-value="onVisibleChange"
   >
     <div v-if="request" class="cred-dialog">
-      <!-- 用途：必须第一位。用户没有理由把登录态交给不说明用途的程序。 -->
-      <p class="cred-dialog__purpose">{{ request.description }}</p>
+      <!-- 滚动区与动作条分离（2026-11 移动端体检）：此前动作条在 `max-height`
+           的滚动容器**内部**，iOS 上键盘抬起后按钮落到键盘后面，滚到尽头也
+           够不着。现在只有中间这段滚，取消/保存常驻底部。 -->
+      <div class="cred-dialog__body">
+        <!-- 用途：必须第一位。用户没有理由把登录态交给不说明用途的程序。 -->
+        <p class="cred-dialog__purpose">{{ request.description }}</p>
 
-      <ol v-if="hint.length" class="cred-dialog__hint">
-        <li v-for="(step, i) in hint" :key="i">{{ step }}</li>
-      </ol>
+        <ol v-if="hint.length" class="cred-dialog__hint">
+          <li v-for="(step, i) in hint" :key="i">{{ step }}</li>
+        </ol>
 
-      <div v-if="loginUrl" class="cred-dialog__login">
-        <NeumorphismButton :size="32" variant="glass" @click="openLogin">
-          打开登录页
-        </NeumorphismButton>
-        <span class="cred-dialog__login-note">在新标签页登录，回来粘值</span>
+        <div v-if="loginUrl" class="cred-dialog__login">
+          <NeumorphismButton :size="32" variant="glass" @click="openLogin">
+            打开登录页
+          </NeumorphismButton>
+          <span class="cred-dialog__login-note">在新标签页登录，回来粘值</span>
+        </div>
+
+        <div class="cred-dialog__fields">
+          <label v-for="field in fields" :key="field.key" class="cred-dialog__field">
+            <span class="cred-dialog__label">
+              {{ field.label }}
+              <span v-if="field.required" class="cred-dialog__required">必填</span>
+              <span v-else class="cred-dialog__optional">可选</span>
+            </span>
+            <NeumorphismInput
+              :model-value="fieldValue(field.key)"
+              :type="field.secret ? 'password' : 'text'"
+              :placeholder="field.placeholder ?? ''"
+              :size="36"
+              @update:model-value="setField(field.key, $event)"
+            />
+          </label>
+        </div>
+
+        <!-- 常驻警告：值只会进 Core 的本地凭证库，不进对话、不进日志 -->
+        <p class="cred-dialog__note">
+          凭证只保存在本机（<code>credentials.json</code>，权限 600），并立刻进入脱敏表——
+          此后它出现在工具结果、模型请求、对外消息里都会被替换成占位符。面板不能读回已保存的值。
+        </p>
+
+        <p v-if="formError" class="cred-dialog__error" role="alert">{{ formError }}</p>
       </div>
-
-      <div class="cred-dialog__fields">
-        <label v-for="field in fields" :key="field.key" class="cred-dialog__field">
-          <span class="cred-dialog__label">
-            {{ field.label }}
-            <span v-if="field.required" class="cred-dialog__required">必填</span>
-            <span v-else class="cred-dialog__optional">可选</span>
-          </span>
-          <NeumorphismInput
-            :model-value="fieldValue(field.key)"
-            :type="field.secret ? 'password' : 'text'"
-            :placeholder="field.placeholder ?? ''"
-            :size="36"
-            @update:model-value="setField(field.key, $event)"
-          />
-        </label>
-      </div>
-
-      <!-- 常驻警告：值只会进 Core 的本地凭证库，不进对话、不进日志 -->
-      <p class="cred-dialog__note">
-        凭证只保存在本机（<code>credentials.json</code>，权限 600），并立刻进入脱敏表——
-        此后它出现在工具结果、模型请求、对外消息里都会被替换成占位符。面板不能读回已保存的值。
-      </p>
-
-      <p v-if="formError" class="cred-dialog__error" role="alert">{{ formError }}</p>
 
       <div class="cred-dialog__actions">
         <NeumorphismButton :size="32" variant="glass" @click="cancel">取消</NeumorphismButton>
@@ -182,12 +187,27 @@ watch(
   display: flex;
   flex-direction: column;
   gap: 14px;
-  /* 长指引 + 多字段时弹层不能把页面撑破 */
+  /* 长指引 + 多字段时弹层不能把页面撑破。
+     `dvh` 跟随地址栏收展（`vh` 在 iOS 上是大视口，地址栏可见时高一个工具条，
+     配合库 modal 的 85dvh 上限就会把动作条顶出屏幕）——两行写法，旧浏览器
+     落到 `vh`。 */
   max-height: 70vh;
-  overflow-y: auto;
-  padding-right: 2px;
+  max-height: 70dvh;
+  /* 面板自身不再滚动：滚动交给 __body，动作条才能常驻底部。 */
+  min-height: 0;
 }
 
+/* 只有这段滚。`min-height: 0` 是 flex 子项能收缩的前提——少了它，
+   内容会把容器顶回自然高度，`max-height` 形同虚设。 */
+.cred-dialog__body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-right: 2px;
+}
 .cred-dialog__purpose {
   margin: 0;
   font-size: 12px;
@@ -272,11 +292,12 @@ watch(
   line-height: 1.6;
   color: var(--panel-err);
 }
-
 .cred-dialog__actions {
   display: flex;
   justify-content: flex-end;
   gap: 10px;
   padding-top: 2px;
+  /* 动作条不参与收缩：内容再长也按自己的高度留在容器底部。 */
+  flex: 0 0 auto;
 }
 </style>

@@ -274,6 +274,17 @@ function coreBadge(session: SessionInfo & { core?: string | null }): string | nu
   cursor: pointer;
   transition: background 0.15s ease, border-color 0.15s ease;
 }
+/* 触屏命中高度（2026-11 移动端体检）：`.sw-item` 是 `div[role=button]`，
+   **不是** `<button>` —— ui-frame 在 `pointer: coarse` 下给
+   `:where(button)` 挂的 `min-height: 44px` 对 div 根本挂不上，于是手机上
+   它实测只有 ~30px 高（padding 6 + 12.5px 字行高）。它是移动端会话弹层里的
+   **主操作目标**（点一行就切会话），误触代价是切错会话。
+   按输入方式判（不是视口宽度）：手机横屏同样需要。 */
+@media (pointer: coarse) {
+  .sw-item {
+    min-height: 44px;
+  }
+}
 .sw-item:hover { background: var(--panel-hover); }
 .sw-item.is-active {
   border-color: var(--panel-accent);

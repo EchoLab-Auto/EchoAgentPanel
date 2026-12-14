@@ -3,8 +3,10 @@
 // 浮层 **teleport 到 body**（不在 .panel-popover 内）。若外部点击判定只认
 // panelRef / anchor，则点选项会被当成"点了面板外"→ 关闭面板 → SessionSwitcher
 // 被卸载 → 选项 click 丢失，表现为"会话里右侧没法选模型"。
-// 契约：teleport 浮层（.nm-select__dropdown 等）内的 pointerdown 不算外部点击。
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { mount } from '@vue/test-utils';
 import { Teleport, defineComponent, h, nextTick } from 'vue';
 import PanelPopover from '../PanelPopover.vue';
@@ -124,3 +126,46 @@ describe('PanelPopover：teleport 浮层不算外部点击', () => {
 
 // 防未使用告警（vi 预留）
 void vi;
+
+/**
+ * 软键盘适配（2026-11 移动端体检）。
+ *
+ * 现场：iOS Safari 弹起软键盘时 `window.innerHeight` **不变**（这正是
+ * index.html 写 `--app-h` 闭环、ChatView 挂 `visualViewport` 的原因），
+ * 但 `visualViewport.height` 会掉到 ~45%。旧实现两处踩坑：
+ *   ① `maxHeight: '56vh'` —— vh 按大视口算，面板比可用空间高一倍，底部被键盘吃掉；
+ *   ② 只挂 `window.resize` —— iOS 键盘不派发它，位置一次都不重算，
+ *      面板停在键盘抬起前的地方，整块滑到键盘后面。
+ * Android（interactive-widget=resizes-content）的 innerHeight 会跟着缩，
+ * 所以只有 iOS 坏，桌面与普通模拟器永远测不出来。
+ */
+describe('PanelPopover：iOS 软键盘适配', () => {
+  const here = dirname(fileURLToPath(import.meta.url));
+  const raw = readFileSync(join(here, '..', 'PanelPopover.vue'), 'utf-8');
+
+  it('高度上限读可视视口，不再写死 vh 单位', () => {
+    // 注意不能笼统地禁 "56vh"：注释里会提到它。禁的是**代码里**的 vh 字面量。
+    expect(raw, '模板里不能再用写死的 vh').not.toMatch(/'56vh'/);
+    expect(raw, '更不能用 isMobile 三目切 vh').not.toMatch(/maxHeight:\s*isMobile\s*\?/);
+    expect(raw, '上限必须由可视高度派生').toMatch(/visibleH - MARGIN \* 2/);
+    expect(raw, '模板绑定算出来的上限').toMatch(/:style="\{ maxHeight: bodyMaxHeight \}"/);
+  });
+
+  it('visualViewport 的 resize/scroll 挂上且成对清理（iOS 只派发这两个）', () => {
+    expect(raw).toMatch(/visualViewport\?\.addEventListener\('resize'/);
+    expect(raw).toMatch(/visualViewport\?\.removeEventListener\('resize'/);
+    expect(raw).toMatch(/visualViewport\?\.addEventListener\('scroll'/);
+    expect(raw).toMatch(/visualViewport\?\.removeEventListener\('scroll'/);
+  });
+
+  it('定位用布局视口高度（fixed 的参照物），不用可视视口高度', () => {
+    // bottom 是相对布局视口的量：layoutH - anchorTop。
+    // 误用 visibleH 会少算键盘那一段，面板直接落进键盘里。
+    expect(raw).toMatch(/layoutH - anchorTop/);
+  });
+
+  it('层级走库 token，不再自造 30（否则被 toast 的 500 盖住）', () => {
+    expect(raw).toMatch(/z-index: var\(--nm-z-popover, 300\)/);
+    expect(raw).not.toMatch(/z-index: 30;/);
+  });
+});

@@ -200,7 +200,7 @@ watch(
 }
 /* 窄屏：会话名 + 人格名，**隐藏节点名**——两个人格常共用同一个会话 id，
    全隐藏就变成一排「本地会话」互相认不出；节点名在没有多上游时是噪声。 */
-@media (max-width: 767px) {
+@media (max-width: 767.98px) {
   .chat-tabs__core {
     display: none;
   }

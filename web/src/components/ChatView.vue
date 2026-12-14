@@ -9,7 +9,16 @@
 //! 打包"被解散，组合权归产品）。
 //! 多模态：支持图片粘贴 / 文件选择，data URL 随消息发送给 Core。
 
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import {
+  computed,
+  nextTick,
+  onActivated,
+  onBeforeUnmount,
+  onDeactivated,
+  onMounted,
+  ref,
+  watch,
+} from 'vue';
 import { lazy, preloadLazy } from '../lazy';
 import NeumorphismButton from '@echolab-auto/ui-frame/components/NeumorphismButton';
 import NeumorphismCard from '@echolab-auto/ui-frame/components/NeumorphismCard';
@@ -1026,7 +1035,12 @@ function healAppHeight(): void {
   root.style.setProperty('--app-h', `${window.innerHeight}px`);
 }
 
-onMounted(() => {
+/** 视图侧效应是否已挂上（KeepAlive 会重复触发 onMounted + onActivated）。 */
+let viewEffectsAttached = false;
+
+function attachViewEffects(): void {
+  if (viewEffectsAttached) return;
+  viewEffectsAttached = true;
   // 常驻监控（不看焦点、不看事件，见 startKeyboardMonitor 的注释）
   startKeyboardMonitor();
   // 旋转后确认一次 --app-h（基准本身由 viewportBaseline() 惰性维护，
@@ -1076,11 +1090,15 @@ onMounted(() => {
     rootObserver = new ResizeObserver(() => updateKeyboardInset());
     rootObserver.observe(viewRootRef.value);
   }
-});
-onBeforeUnmount(() => {
+}
+
+function detachViewEffects(): void {
+  if (!viewEffectsAttached) return;
+  viewEffectsAttached = false;
   stopKeyboardMonitor();
   window.removeEventListener('orientationchange', onOrientationChange);
   ctxObserver?.disconnect();
+  ctxObserver = null;
   rootObserver?.disconnect();
   rootObserver = null;
   document.removeEventListener('selectionchange', onSelectionChange);
@@ -1091,7 +1109,39 @@ onBeforeUnmount(() => {
     visualViewport.removeEventListener('scroll', updateKeyboardInset);
     visualViewport = null;
   }
-});
+  // 停用（KeepAlive）时必须把键盘态**复原**，否则这些全局副作用会漏到
+  // 别的视图上：`#app` 停在 `position: fixed`、输入区留着内联 bottom 覆盖
+  // （2026-11 移动端体检）。
+  keyboardInset.value = 0;
+  keyboardVisible.value = false;
+  setAppPinned(false);
+  composerFloatRef.value?.style.removeProperty('--composer-bottom-px');
+}
+
+/**
+ * 视图侧效应的挂/卸（2026-11 移动端体检）。
+ *
+ * ## 为什么不能只挂 `onMounted` / `onBeforeUnmount`
+ *
+ * `App.vue` 用 `<KeepAlive>` 包住 ChatView（为了保住草稿、附件、滚动位置），
+ * 而 KeepAlive 只**停用**不卸载 —— 切到设置页时 `onBeforeUnmount` **不会**
+ * 触发。于是旧实现留下三样东西在后台跑：
+ *
+ * 1. 键盘监控的 `setTimeout` 循环（100/500ms 一拍，每拍两次
+ *    `getBoundingClientRect`，是强制同步布局）；
+ * 2. 4 个 `visualViewport` 监听 + 2 个 ResizeObserver；
+ * 3. 更要紧的是**跨视图的全局副作用**：`updateKeyboardInset` 一旦在设置页
+ *    打字时被触发，会沿着 `syncComposerToViewport` 调 `setAppPinned(true)`
+ *    —— 把 `#app` 改成 `position: fixed`。用户看到的是"在设置里点一下输入框，
+ *    整个面板跳了"。
+ *
+ * 于是：`onMounted` / `onActivated` 挂（首次挂载两个钩子都会跑，靠
+ * `viewEffectsAttached` 幂等），`onDeactivated` / `onBeforeUnmount` 卸。
+ */
+onMounted(attachViewEffects);
+onActivated(attachViewEffects);
+onDeactivated(detachViewEffects);
+onBeforeUnmount(detachViewEffects);
 
 function onSelectionChange() {
   // 判据统一走 `hasActiveSelection`：它同时看消息区的 `window.getSelection()`
@@ -1910,9 +1960,22 @@ function trayWatchSource(): unknown {
 // 吸底滚动（headless，2026-10-13 起直用 useChatScroll——原 ChatTray 组装件
 // 已解散：滚动井视觉与跳转钮由本组件自组，见样式区与模板）。
 const listRef = ref<HTMLElement | null>(null);
+/**
+ * 吸底判据的容差（距离底部多少 px 之内算"贴底、可以自动跟随"）。
+ *
+ * 库的默认值是写死的 120px —— 在桌面（消息区 ~800px）是 15%，在手机上
+ * （消息区只剩 ~400px）是 **30%**：用户上滑 100px 回去读刚过去的那段，
+ * 流式输出时下一个 delta 到达就被拽回最底，等于读不了。
+ * （2026-11 移动端体检；`useChatScroll` 的 `recheck` 也没被解构 ——
+ * 它的 `isNearBottom` 只在 scroll 事件里更新，容器尺寸变化不重算，
+ * 但这里不需要它：`threshold` 收紧后误判窗口已经消失。）
+ */
+const scrollThreshold = computed(() => (isMobile.value ? 56 : 120));
+
 const { showJumpButton, handleScroll, scrollToBottom } = useChatScroll({
   container: listRef,
   watchSource: trayWatchSource,
+  threshold: scrollThreshold,
 });
 
 // 初始挂载即定位到底部（瞬时，无平滑动画；同原 ChatTray 行为）。
@@ -2905,7 +2968,16 @@ function mediaSrc(img: string): string {
   gap: 6px;
   /* 上下 18px；左右由下面两条 v-bind 覆盖（这里的 var 只是兜底，恒被覆盖）。 */
   padding: 18px var(--nm-spacing-md);
-  padding-bottom: 190px;
+  /* 底部留白 = 输入区顶边 + 入口行高(+8 净距)，**与入口行/侧栏/覆盖面板
+     同一个事实源**（`entryBottom` 由 ResizeObserver 实测输入区高度写入，
+     `railEntryGap` = 入口行 37 + 8）。
+     2026-11 修复：此前是写死常量（桌面 190 / 移动 165）。输入区有
+     `max-height: calc(8em + 20px)`（5 行 ≈ 215 卡片），草稿超过 3 行时
+     卡片比常量高 50~60px —— 最后 1~2 条消息永久被压在卡片下方，
+     `scrollToBottom()` 也停在"被盖住"的位置（滚到底就是遮挡区）。
+     改成派生量后，卡片长高留白同步长高。手感上与旧常量等价：
+     桌面 144+45≈189、移动 115+45≈160，正是原来那两个值。 */
+  padding-bottom: calc(v-bind(entryBottom) + v-bind(railEntryGap));
   padding-left: v-bind(trayPadLeft);
   padding-right: v-bind(trayPadRight);
   transition: padding 0.24s cubic-bezier(0.22, 0.61, 0.36, 1);
@@ -3908,10 +3980,14 @@ function mediaSrc(img: string): string {
        全部对齐同一条竖线。 */
     padding-left: max(var(--composer-inset, 12px), env(safe-area-inset-left, 0px));
     padding-right: max(var(--composer-inset, 12px), env(safe-area-inset-right, 0px));
-    /* 底部留白：输入区贴底（高 91）+ 入口行（46）都在消息区之上悬浮，
-       滚到底时最后一条必须停在**入口行上方**。实测 150px 时最后一条气泡
-       bottom=691、入口行顶=683 —— 差 8px 被压住；165 留出呼吸。 */
-    padding-bottom: calc(165px + v-bind(keyboardInsetPx));
+    /* 底部留白：与桌面同源（`entryBottom + railEntryGap`）再加键盘抬升。
+       2026-11 修复：此前写死 165px，而输入区最多 5 行（≈215 卡片）——
+       草稿变长后最后几条消息被压在卡片/入口行下面，滚到底也看不见。
+       数值上与旧常量等价：移动端输入区 91 + 24 = 115（entryBottom），
+       +45（入口行 37 + 8 净距）= 160 ≈ 原 165。 */
+    padding-bottom: calc(
+      v-bind(entryBottom) + v-bind(railEntryGap) + v-bind(keyboardInsetPx)
+    );
   }
 
   /* 会话区覆盖面板的几何已统一由 `SessionOverlay` 按消息区矩形计算
@@ -4014,19 +4090,31 @@ function mediaSrc(img: string): string {
   }
 }
 
-/* iOS 备注（2026-10-29）：这里原本无条件把输入字号钉回 16px 以规避
-   「Safari 聚焦 <16px 输入控件时自动放大页面」。用户要求移动端整体字号
-   变小后，**该覆盖已移除** —— 全平台统一 14px（iPad 等宽屏也是 14px）。
-   副作用：iPhone/iPad 上点输入框，Safari 会把页面放大一档（右上角可点
-   「AA」缩回）。若这个行为比字号更让人在意，把下面四行取消注释即可只
-   在 iOS 恢复 16px；其余平台不受影响：
+/* iOS 输入字号 16px（2026-11 移动端体检修复，恢复 2026-10-29 注释里预留的开关）
+   ─────────────────────────────────────────────────────────────────────
+   移动段把字号收到 14px（用户要求「手机上输入框字小一点」），但 **iOS Safari
+   对 <16px 的输入控件聚焦时会自动放大整页**。于是出现最糟的因果链：
 
-   @supports (-webkit-touch-callout: none) {
-     @media (pointer: coarse) {
-       .chat-composer-float { --chat-field-font: 16px; }
-     }
-   }
+     点输入框 → 页面放大一档 → `100vw` 不变而可视宽度变小 → 输入区贴屏角
+     的超椭圆几何（`--composer-inset` = 3vw、`--composer-span` = 屏角 − 留白）
+     全部失配 → 用户看到的是"界面被撑开了"，还得手动点「AA」缩回。
 
-   注意：无论走哪条路，`.nm-textarea__field` 的字号都取 var(--chat-field-font)，
-   控件高度也随之派生，不会出现「按钮比输入框矮一截」的老问题。 */
+   这套几何是本面板最贵的部分（实测间隙波动 < 0.3px），被一次系统缩放全部
+   抵消，不划算。所以：**只在 iOS 恢复 16px，其余平台保持 14px**。
+
+   判据为什么是 `-webkit-touch-callout`：它是 Apple 私有属性，只有 WebKit
+   （iOS/iPadOS 上的 Safari、Chrome、微信、所有 WebView）实现它；
+   Android Chrome / Firefox / 桌面 Chromium 的 `@supports` 一律为 false，
+   照旧 14px。配合 `pointer: coarse` 再排除 Mac Safari（它认这个属性但它
+   没有"聚焦缩放"行为，且桌面想要小字号）。
+
+   为什么不会把输入行撑歪：`--chat-control-h` 与 `--composer-padding` 全部由
+   `--chat-field-font` 派生（见上方闭环公式与 3856 行的 `font-size`），
+   字号 14 → 16 只是让 `--chat-control-h` 由 42.4 变 45.6（仍 < 桌面 5 行
+   上限，且 > coarse 的 44 下限），四角贴屏角的轮廓由 JS 重算，不自相矛盾。 */
+@supports (-webkit-touch-callout: none) {
+  @media (pointer: coarse) {
+    .chat-composer-float { --chat-field-font: 16px; }
+  }
+}
 </style>

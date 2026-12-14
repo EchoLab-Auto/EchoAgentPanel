@@ -156,7 +156,15 @@ describe('ChatView 布局契约', () => {
     // 加在滚动区内部——外层 padding 会压缩滚动高度，消息将永远无法滚到
     // 输入框后方
     expect(styleBlock).toMatch(/\.chat-view__list\s*\{[^}]*overflow-y:\s*auto/s);
-    expect(styleBlock).toMatch(/\.chat-view__list\s*\{[^}]*padding-bottom:\s*190px/s);
+    // 2026-11：底部留白由常量改为**派生量**（entryBottom + 入口行），
+    // 否则输入区涨到 5 行时最后几条消息被压在卡片下（见 ChatView 的注释）。
+    expect(styleBlock).toMatch(
+      /\.chat-view__list\s*\{[^}]*padding-bottom:\s*calc\(v-bind\(entryBottom\)/s,
+    );
+    // 注意：`@media (pointer: coarse) and (max-height: 520px)` 里的
+    // `padding-bottom: 125px` 是**故意**的横屏覆盖（消息区在 390 高的视口里
+    // 只剩 ~280px，190 的留白会吃掉 2/3），不能一并禁掉 —— 所以这里只锁
+    // 基础规则与移动段都用派生量，不对其它上下文作全局否定。
     // 外层包装（.chat-view__tray）不得出现 padding-bottom（避免压缩滚动区）
     expect(styleBlock).not.toMatch(/\.chat-view__tray\s*\{[^}]*padding-bottom/s);
   });

@@ -317,6 +317,14 @@ describe('ChatView 竖屏移动端', () => {
     // 2026-10-29：移动端字号 16px → 14px（用户要求「手机上输入框字小一点」）。
     // 这个断言守着「控件高度是派生量」这条契约，具体的值会随设计调整。
     expect(mobileStyle).toMatch(/--chat-field-font: 14px/);
+    // 2026-11 移动端体检修复：**iOS（WebKit）必须回到 16px** —— Safari 对
+    // <16px 的输入控件聚焦时会整页放大一档，把上面这组「输入区贴屏角」
+    // 几何（实测间隙波动 < 0.3px）一次性冲掉，用户还得手动点「AA」缩回。
+    // 判据 `-webkit-touch-callout` 只有 Apple WebKit 实现：Android Chrome /
+    // 桌面 Chromium 的 @supports 为 false，照旧 14px。
+    expect(raw, 'iOS 触屏要回 16px，否则聚焦即整页缩放').toMatch(
+      /@supports \(-webkit-touch-callout: none\) \{\s*@media \(pointer: coarse\) \{\s*\.chat-composer-float \{ --chat-field-font: 16px; \}/,
+    );
   });
 
   /**
