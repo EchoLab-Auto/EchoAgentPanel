@@ -41,7 +41,7 @@ import { formatTime, toChatMessage, type ChatMessageWithImages } from '../chat-a
 import AgentSwitcher from './AgentSwitcher.vue';
 import { sessionScopedKey, teamKey } from '../keys';
 import { isInstanceModuleKind, teamModuleEnabled, teamToolAvailable } from '../capabilities';
-import { panelLinkAction, panelToolPresentation } from '../extensions/registry';
+import { ownsInstanceUi, panelLinkAction, panelToolPresentation } from '../extensions/registry';
 import MessageItem from './MessageItem.vue';
 import { composerCornerSpan, composerOutline, toClipPath } from '../utils/squircle';
 import WorkRunGroup, { type WorkRunItem } from './WorkRunGroup.vue';
@@ -1169,17 +1169,20 @@ const currentTeam = computed(() => {
  * 当前视角下的实例模块 id 列表。
  *
  * **没有 modules 数据 = 没有实例模块**（不回退到任何具体平台）。
- * 此前这里回退成 `['echo-agent.instance.qq']`——那等于在"Core 还没发模块列表"
- * 的窗口里假定"平台就是 QQ"，非 QQ 部署上会显示一个点不动的实例入口。
+ * 提供自有入口的模块不再重复展示通用入口。
  */
 const instanceModuleIds = computed<string[]>(() =>
   state.modules.filter((p) => isInstanceModuleKind(p.kind)).map((p) => p.id),
 );
 
-/** 当前 Agent 是否启用了至少一个实例模块（决定输入框上是否显示"实例"按钮） */
+/** 仅为没有独立管理入口的平台保留通用按钮。 */
 const instanceAvailable = computed(() =>
-  instanceModuleIds.value.some((id) => teamModuleEnabled(currentTeam.value, id)),
+  instanceModuleIds.value.some((id) => !ownsInstanceUi(id) && teamModuleEnabled(currentTeam.value, id)),
 );
+
+watch(instanceAvailable, (available) => {
+  if (!available && entryOverlay.value === 'instance') closeOverlay();
+});
 
 /** 上下文按钮显隐：management.panel 模块对当前 agent 启用才显示 */
 const contextAvailable = computed(() =>

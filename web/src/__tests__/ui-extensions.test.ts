@@ -4,6 +4,7 @@ import {
   __resetPanelExtensionsForTest,
   beforeSessionPick,
   overlayId,
+  ownsInstanceUi,
   panelEntryActions,
   panelOverlays,
   panelRailCardIds,
@@ -23,6 +24,19 @@ describe('Panel UI 扩展注册表', () => {
     expect(panelEntryActions({ teamId: 'alix', sessionId: 'local:tui::local_user', core: null })).toEqual([]);
     expect(panelRailCards('alix')).toEqual([]);
     expect(teamLanding('alix')).toBeNull();
+  });
+
+  it('独立实例入口按平台接管，不影响其它模块或未加载的扩展', () => {
+    const id = 'echo-agent.instance.demo';
+    expect(ownsInstanceUi(id)).toBe(false);
+    registerPanelExtension({
+      id, instancePlatform: 'demo',
+      entries: [{ id: 'manage', label: '示例', icon: 'message', when: () => true }],
+      overlays: [{ id: 'manage', label: '示例', component }],
+    });
+    expect(ownsInstanceUi(id)).toBe(true);
+    expect(ownsInstanceUi('echo-agent.instance.other')).toBe(false);
+    expect(panelEntryActions({ teamId: 'a', sessionId: 's', core: null })).toHaveLength(1);
   });
 
   it('扩展使用隔离 id 注入入口、卡片和应用钩子', () => {

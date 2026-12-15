@@ -201,6 +201,7 @@ export function startConnection(): void {
       // TeamsList 到达时 App.vue 的 activeRegion watcher 会统一拉全
       // （含这两条），重发纯属重复请求（2026-10 审计修复）。
       if (currentRegion(state)) {
+        sendCommand('RequestModulesList');
         sendCommand('RequestInstanceStatus');
         sendCommand({ RequestShellSessions: { team_id: null } });
       }

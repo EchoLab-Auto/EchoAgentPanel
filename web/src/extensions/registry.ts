@@ -182,6 +182,8 @@ export interface PanelExtensionHooks {
 
 export interface PanelExtension {
   id: string;
+  /** 自带管理入口的平台；扩展尚未加载或加载失败时仍由通用面板接管。 */
+  instancePlatform?: string;
   hooks?: PanelExtensionHooks;
   entries?: PanelEntryAction[];
   overlays?: PanelOverlay[];
@@ -228,6 +230,13 @@ export function setupPanelExtensions(context: PanelAppContext): void {
 
 /** 扩展注册表变化时通知布局/入口行重算。 */
 export const panelExtensionsRevision = computed(() => extensions.value);
+
+/** 调用方传入当前上游的模块 ID；只有入口和对应面板都注册才接管。 */
+export function ownsInstanceUi(moduleId: string): boolean {
+  return extensions.value.some((ext) => ext.id === moduleId && !!ext.instancePlatform &&
+    moduleId === `echo-agent.instance.${ext.instancePlatform}` &&
+    ext.entries?.some((entry) => ext.overlays?.some((overlay) => overlay.id === entry.id)));
+}
 
 export function panelEntryActions(context: PanelSlotContext): Array<{
   extensionId: string;

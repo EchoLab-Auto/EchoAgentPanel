@@ -203,6 +203,7 @@ describe('重连引导命令（去主智能体）', () => {
     const sent = await bootstrapCommands();
     for (const cmd of [
       'RequestState',
+      'RequestModulesList',
       'RequestInstanceStatus',
       'RequestTeamsList',
       'RequestShellSessions',

@@ -3904,7 +3904,7 @@ watch(
                   <NeumorphismDivider dashed inset />
                   <div class="sec-sub">包（Package）</div>
                   <p class="muted caps-hint">
-                    同一个包（如 QQ 实例）的工具+技能作为一个整体，勾选/取消即同时开关包内所有成员。
+                    同一个包的工具+技能作为一个整体，勾选/取消即同时开关包内所有成员。
                   </p>
                   <div v-for="pkg in capabilityPackages" :key="pkg.id" class="caps-tool-group">
                     <div class="caps-tool-group__head">

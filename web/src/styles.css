@@ -380,8 +380,6 @@ html[data-panel-bg='on'] .chat-view__list {
 }
 .tag-global { background: #64748b; }
 .tag-local { background: #0ea5e9; }
-.tag-qq-dm { background: #2ea46e; }
-.tag-qq-group { background: #f59e0b; }
 .tag-other { background: #8b5cf6; }
 
 /* ── 临时分支标签 ── */
@@ -427,55 +425,6 @@ html[data-panel-bg='on'] .chat-view__list {
 .panel-head h2, .panel h3 { margin: 6px 0; }
 .panel-section { margin-bottom: 18px; }
 .panel-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
-
-/* ── QQ 门控 chips ── */
-.id-list { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
-.id-chip {
-  background: var(--panel-hover);
-  border: 1px solid var(--nm-border-color);
-  border-radius: 12px;
-  padding: 2px 10px;
-  font-size: 12px;
-  cursor: pointer;
-}
-.friend-list, .group-list { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
-.friend-chip, .group-chip {
-  background: var(--panel-hover);
-  border: 1px solid var(--nm-border-color);
-  color: var(--nm-text-primary);
-  border-radius: 12px;
-  padding: 2px 10px;
-  font-size: 12px;
-  cursor: pointer;
-  font-family: inherit;
-}
-.friend-chip:hover, .group-chip:hover { border-color: var(--panel-accent); }
-.friend-chip.selected, .group-chip.selected {
-  background: var(--panel-accent-soft);
-  color: var(--panel-accent);
-  border-color: var(--panel-accent);
-}
-
-/* ── QQ 登录 ── */
-.qq-login { border: 1px solid var(--nm-border-color); border-radius: 12px; padding: 12px 14px; background: var(--nm-surface-raised); }
-.qq-login-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
-.qq-login-head h3 { margin: 0; }
-.qq-login-status { margin: 6px 0; display: flex; align-items: center; gap: 8px; font-size: 12px; line-height: 1.5; }
-.qq-login-online { color: var(--panel-ok); }
-.qq-login-offline { color: var(--panel-warn); }
-.qq-dot { flex: 0 0 auto; width: 8px; height: 8px; border-radius: 50%; }
-.qq-dot--ok { background: var(--panel-ok); box-shadow: 0 0 0 3px color-mix(in srgb, var(--panel-ok) 18%, transparent); }
-.qq-dot--warn { background: var(--panel-warn); box-shadow: 0 0 0 3px color-mix(in srgb, var(--panel-warn) 18%, transparent); }
-.qq-login-qr { margin: 10px 0; }
-.qr-img {
-  width: 220px;
-  height: 220px;
-  image-rendering: pixelated;
-  border: 1px solid var(--nm-border-color);
-  border-radius: 8px;
-  background: #fff;
-}
-.qq-login-error { color: var(--panel-err); margin: 6px 0; }
 
 /* ── 任务卡片 ── */
 .task-card {

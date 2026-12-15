@@ -83,8 +83,6 @@ const kind = computed<IconKind>(() => {
       return 'calc';
     case 'web_search':
       return 'search';
-    case 'send_private_msg':
-    case 'send_group_msg':
     case 'send_backend_message':
       return 'message';
     case 'instance_start':

@@ -4,6 +4,9 @@
 //! 不得 import `../src/**`，以免把私有实现变成偶然 API。
 
 export { state, dispatch } from './store';
+export { activeTeam } from './state';
+// 扩展控制布局和操作；通用表单仅解释模块声明的描述符。
+export { default as InstanceUiRenderer } from './components/instance-ui/InstanceUiRenderer.vue';
 export { initialState, reduce, type AppState } from './state';
 export { sendCommand, sendPending } from './connection';
 export { parseEvent, serializeCommand } from './protocol';
