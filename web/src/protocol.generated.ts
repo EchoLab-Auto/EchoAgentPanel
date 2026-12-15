@@ -40,7 +40,7 @@ files: Array<PendingFile>, team_id?: string | null, } } | { "SwitchModel": { mod
  * 面板与 CLI 都可能只改其中几个字段，缺省当成 `auto` 会把用户
  * 显式设过的 `always` 悄悄重置掉。
  */
-proxy?: ProxyMode | null, } } | { "SwitchApi": { name: string, } } | { "SetSessionApi": { team_id: string | null, session_id: string, profile: string, } } | { "ClearSessionApi": { team_id: string | null, session_id: string, } } | { "RequestRemoteApiProfiles": { peer: string, } } | { "TestApi": { name: string, } } | { "QueryApiBalance": { name: string, } } | { "QueryApiMetrics": { name: string, } } | "QueryApiChannels" | { "DeleteApi": { name: string, } } | { "RenameApi": { from: string, to: string, } } | "StartChatGptLogin" | "CancelChatGptLogin" | { "SubmitChatGptLoginCode": { input: string, } } | "RequestChatGptStatus" | { "RequestCredential": { target: string, } } | { "SubmitCredential": { id: string, 
+proxy?: ProxyMode | null, } } | { "SwitchApi": { name: string, } } | { "SetSessionApi": { team_id: string | null, session_id: string, profile: string, } } | { "ClearSessionApi": { team_id: string | null, session_id: string, } } | { "RequestRemoteApiProfiles": { peer: string, } } | { "TestApi": { name: string, } } | { "QueryApiBalance": { name: string, } } | { "QueryApiMetrics": { name: string, } } | "QueryApiChannels" | { "RefreshApiModels": { name: string, } } | { "DeleteApi": { name: string, } } | { "RenameApi": { from: string, to: string, } } | "StartChatGptLogin" | "CancelChatGptLogin" | { "SubmitChatGptLoginCode": { input: string, } } | "RequestChatGptStatus" | { "RequestCredential": { target: string, } } | { "SubmitCredential": { id: string, 
 /**
  * 键 → 值。缺键即缺项（必填项缺失时整次提交失败，不存半份）。
  */
@@ -416,7 +416,14 @@ has_older: boolean,
  * 上面确实还有历史，但归档已被轮转清理（`archives/` 只保留最近
  * 20 份），读不到了。面板据此显示「更早的归档已清理」并停止展开。
  */
-older_unavailable: boolean, } } | { "ApiConfigUpdated": { provider: string, model: string, base_url: string, api_key_set: boolean, thinking: ThinkingMode, reasoning_effort: ReasoningEffort, system_prompt: string, 
+older_unavailable: boolean, } } | { "ApiConfigUpdated": { provider: string, model: string, 
+/**
+ * 顶层默认配置的可用模型清单（`[agent].models`；空 = 还没拉过）。
+ *
+ * 与 `profiles[].models` 同源语义：设置页在"默认配置"这一档也要能
+ * 给出模型下拉，不能只有 profile 有清单。
+ */
+models: Array<string>, base_url: string, api_key_set: boolean, thinking: ThinkingMode, reasoning_effort: ReasoningEffort, system_prompt: string, 
 /**
  * Currently active profile name (empty = top-level default).
  */
@@ -552,7 +559,15 @@ message: string,
 /**
  * Round-trip latency of the probe request, ms.
  */
-latency_ms: number, } } | { "ApiBalanceResult": { 
+latency_ms: number, } } | { "ApiModels": { 
+/**
+ * 刷新的配置名（空 = 顶层默认配置）。
+ */
+name: string, models: Array<string>, 
+/**
+ * 失败原因（空 = 成功）。可直接展示给用户。
+ */
+error: string, } } | { "ApiBalanceResult": { 
 /**
  * Queried config name (empty = top-level default).
  */
@@ -1345,7 +1360,18 @@ path: string, is_dir: boolean,
  * 文件字节数（目录为 0）。
  */
 size: number, };
-export type ApiProfileInfo = { name: string, provider: string, model: string, base_url: string, api_key_set: boolean, thinking: ThinkingMode, reasoning_effort: ReasoningEffort, 
+export type ApiProfileInfo = { name: string, provider: string, 
+/**
+ * 当前选中的模型（这条供应商配置此刻用哪个）。
+ */
+model: string, 
+/**
+ * 该供应商的可用模型清单（拉取或手填；空 = 还没拉过，界面退化为文本输入）。
+ *
+ * 面板据此渲染模型下拉。空数组不是错误——离线部署与不提供列表接口的
+ * 网关永远不会有内容，那种情况下把 `model` 当成唯一选项。
+ */
+models: Array<string>, base_url: string, api_key_set: boolean, thinking: ThinkingMode, reasoning_effort: ReasoningEffort, 
 /**
  * 这一家走不走出口代理（面板据此渲染三态选择）。
  */
@@ -1454,7 +1480,17 @@ model_placeholder: string,
 /**
  * Base URL 输入框占位（空 = 用 `defaults.base_url`）。
  */
-base_url_placeholder: string, };
+base_url_placeholder: string, 
+/**
+ * 这条通道能不能**列出可用模型**（`RefreshApiModels` 的可行性）。
+ *
+ * 面板据此决定要不要显示「刷新模型列表」按钮：ChatGPT 订阅的模型由订阅
+ * 档位决定，没有列表接口——让人点了再看到一句报错，不如一开始就不给按钮。
+ *
+ * `#[serde(default = "default_true_supports_models")]`：老 Core 不下发这个
+ * 字段时按"支持"处理（那时面板也没有刷新按钮，怎么都不会错）。
+ */
+supports_model_list: boolean, };
 export type SessionApiOverrideEntry = { 
 /**
  * 会话 id（含通道前缀，如 `local:tui::local_user`）。

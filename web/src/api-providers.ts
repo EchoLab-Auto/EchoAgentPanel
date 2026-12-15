@@ -69,6 +69,10 @@ const FALLBACK_CHANNEL: ApiChannelInfo = {
   login: null,
   model_placeholder: '',
   base_url_placeholder: '',
+  // 老 Core 兜底：按"支持"处理（与 Core 侧 `#[serde(default)]` 同口径）。
+  // 宁可多给一个按钮（点了会拿到一句原因），也不少给——少给会让用户在
+  // 老 Core 上完全没入口。
+  supports_model_list: true,
 };
 
 /** 表里的通道（没收表 = 空数组，调用方无需判空）。 */

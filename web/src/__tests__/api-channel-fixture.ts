@@ -39,6 +39,9 @@ export function channel(partial: Partial<ApiChannelInfo> & { provider: string })
     login: null,
     model_placeholder: '',
     base_url_placeholder: '',
+    // 缺省与 Core 侧 `#[serde(default = ...)]` 同口径：能列模型。
+    // 需要"不能列"的用例自己在 partial 里写 `supports_model_list: false`。
+    supports_model_list: true,
     ...partial,
   } as ApiChannelInfo;
 }
@@ -132,6 +135,8 @@ export const CHANNELS: ApiChannelInfo[] = [
     },
     base_url: { used: false, note: '这条通道只有 chatgpt.com 一个入口，地址由 Core 固定。' },
     api_key: { used: false, note: '凭据是 OAuth 登录态，不需要 API Key（留空即可）。' },
+    // 模型由订阅档位决定，上游不提供列表接口（与 Core 的 `supports_listing` 同口径）。
+    supports_model_list: false,
     thinking: { used: false, note: '这条通道只用推理强度，没有思考模式开关。' },
     balance: 'quota',
     login: 'chatgpt',

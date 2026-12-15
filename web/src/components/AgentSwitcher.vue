@@ -9,7 +9,8 @@ import NeumorphismStatusDot from '@echolab-auto/ui-frame/components/NeumorphismS
 import PanelPopover from './PanelPopover.vue';
 import { state } from '../store';
 import { coreDisplay } from '../state';
-import { effectiveSessionApi } from '../session-api';
+import {
+  parseApiRef, effectiveSessionApi } from '../session-api';
 
 const props = defineProps<{
   activeTeamId: string | null;
@@ -82,8 +83,11 @@ const avatarText = (name: string) => (name.trim()[0] ?? 'A').toUpperCase();
 function resolveModel(team: { api_profile?: string | null }): string {
   const ref = team.api_profile;
   if (!ref) return state.api?.model ?? '';
-  const p = state.api?.profiles?.find((x) => x.name === ref);
-  return p?.model ?? '';
+  // 引用可以写成 `供应商:模型`：`:模型` 段优先（与 Core 的 `apply_named_profile`
+  // 同口径），否则用那条配置当前选中的模型。
+  const parsed = parseApiRef(ref);
+  const p = state.api?.profiles?.find((x) => x.name === parsed.name);
+  return parsed.model || p?.model || '';
 }
 function teamModel(team: NonNullable<typeof state.teams>[number]): string {
   return resolveModel(team);

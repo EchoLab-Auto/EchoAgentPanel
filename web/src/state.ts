@@ -1043,6 +1043,13 @@ function timeInsertIndexFrom(list: DisplayMessage[], w: DisplayMessage, from: nu
 export interface ApiConfig {
   provider: string;
   model: string;
+  /**
+   * **顶层默认配置**的可用模型清单（`[agent].models`；空 = 还没拉过）。
+   *
+   * 与 `profiles[].models` 同义：设置页在"默认配置"这一档也要有模型下拉，
+   * 不能只有具名供应商才有清单。
+   */
+  models: string[];
   base_url: string;
   api_key_set: boolean;
   thinking: ThinkingMode;
@@ -1351,6 +1358,17 @@ export interface AppState {
   /** API 指标时间序列（name → 近 7 天余额/用量；`ApiMetrics` 事件填充） */
   apiMetrics: Record<string, ApiMetricsEntry>;
   /**
+   * 最近一次**刷新模型列表**的结果（`name`（空 = 默认配置）→ 结果）。
+   *
+   * ## 为什么不直接读 `api.profiles[].models`
+   *
+   * 成功时清单确实已经在池里了（Core 先落盘再广播），这里存的是**失败原因**：
+   * "这家没有列表接口" / "还没填 key" / "上游 404" 都不能表达成"清单为空"
+   * ——空清单是合法状态（还没拉过），把两者混在一起，用户永远搞不清是没点过
+   * 刷新还是点了但失败了。所以失败单独留一条，成功则清掉。
+   */
+  apiModelRefreshes: Record<string, { models: string[]; error: string; at: number }>;
+  /**
    * 供应商**通道能力表**（Core 的 `ApiChannels` 事件；`null` = 还没收到）。
    *
    * Core 是唯一真值（`agent-module-provider-llm::channels`）：哪条通道读哪些
@@ -1537,6 +1555,7 @@ export function initialState(): AppState {
     apiTests: {},
     apiBalances: {},
     apiMetrics: {},
+    apiModelRefreshes: {},
     apiChannels: null,
     credentialRequest: null,
     credentials: [],
@@ -2162,6 +2181,7 @@ export function reduce(state: AppState, event: BackendEvent, entry?: string): Ap
       state.api = {
         provider: e.provider,
         model: e.model,
+        models: e.models ?? [],
         base_url: e.base_url,
         api_key_set: e.api_key_set,
         thinking: e.thinking,
@@ -2366,6 +2386,24 @@ export function reduce(state: AppState, event: BackendEvent, entry?: string): Ap
         profiles: e.profiles ?? [],
         error: e.error ?? null,
       };
+      return state;
+    }
+    case 'ApiModels': {
+      const e = (event as { ApiModels: { name: string; models?: string[]; error?: string } })
+        .ApiModels;
+      if (!managementCoreCurrent(state, payloadCore(event))) return state;
+      if (e.error) {
+        // 失败：只记原因，**不动池里的清单**——Core 侧同样没写盘，一次网络
+        // 抖动不该把用户手填过的模型清空。
+        state.apiModelRefreshes[e.name] = {
+          models: [],
+          error: e.error,
+          at: Date.now(),
+        };
+      } else {
+        // 成功：清掉失败记录（清单本身已随 `ApiProfilesUpdated` 进池）。
+        delete state.apiModelRefreshes[e.name];
+      }
       return state;
     }
     case 'ApiTestResult': {

@@ -43,7 +43,7 @@ import { confirmDialog } from '../confirm';
 import { state } from '../store';
 import { coreDisplay, type ModuleEventEntry } from '../state';
 import { moveAgentToRegion } from '../agent-placement';
-import { poolForCore } from '../session-api';
+import { parseApiRef, poolForCore } from '../session-api';
 import {
   packageLabel,
   MODULE_KIND_LABELS,
@@ -1718,6 +1718,15 @@ const teamFormIsEdit = ref(false);
  * 字段构造 `AgentProfile`，漏发它会每次保存都清成“跟随全局默认配置”。
  */
 const teamFormApiProfile = ref<string | null>(null);
+/**
+ * 该 agent 引用里的 `:模型` 段（`kimi:k3` 的 `k3`）。
+ *
+ * 下拉只能选到**供应商**，而引用允许写成 `供应商:模型`（临时指定模型，不复制
+ * 配置）。回填只留供应商名、提交只送供应商名的话，用户的模型指定会被**静默
+ * 抹掉**——他保存一次就发现"我设的 k3 没了"，且界面看不出发生过什么。
+ * 所以这一段单独存着，提交时原样带回。
+ */
+const teamFormApiProfileModel = ref<string>('');
 // token 配置在输入期间保留字符串，非法文本不能被当成 0 或 null 静默保存。
 // 通过校验后才在 teamSaveCommand 中转为 number。
 const teamFormMemoryLimit = ref('');
@@ -1950,7 +1959,14 @@ const teamBasicSummary = computed(() => {
   // 默认 LLM 同理：「这个 agent 用哪家的模型」与「在哪台机器上」同级重要，
   // 而它同样只在该分区的折叠体里。跟随全局时不写"跟随全局"（那是默认态，
   // 每行都挂一句只会淹掉摘要），直接省略。
-  if (teamFormApiProfile.value) parts.push(teamFormApiProfile.value);
+  if (teamFormApiProfile.value) {
+    // 摘要写**完整引用**（含 `:模型`），与配置里真实的字符串一致。
+    parts.push(
+      teamFormApiProfileModel.value
+        ? `${teamFormApiProfile.value}:${teamFormApiProfileModel.value}`
+        : teamFormApiProfile.value,
+    );
+  }
   return parts.join(' · ');
 });
 
@@ -2082,7 +2098,10 @@ function startTeamEdit(agent: TeamInfo) {
   teamFormEnabledTools.value = agent.enabled_tools ?? [];
   teamFormEnabledSkills.value = agent.enabled_skills ?? [];
   teamFormSystemSkills.value = agent.system_skills ?? [];
-  teamFormApiProfile.value = agent.api_profile ?? null;
+  // 引用可能是 `供应商:模型`：下拉按供应商匹配，模型段单独留住。
+  const apiRef = parseApiRef(agent.api_profile);
+  teamFormApiProfile.value = apiRef.name || null;
+  teamFormApiProfileModel.value = apiRef.model;
   teamFormMemoryLimit.value = agent.memory_limit_tokens?.toString() ?? '';
   teamFormContextWindow.value = agent.context_window_tokens?.toString() ?? '';
   teamFormSnapshot.value = teamSnapshotOf();
@@ -2099,6 +2118,17 @@ function cancelTeamEdit() {
  * 必须**带全字段**：Core 侧按命令字段整对象重建 `AgentProfile`，漏掉的字段
  * 会被当成"清空"（api_profile → 跟随全局）；token 覆盖值的清空约束见上方校验。
  */
+/**
+ * persona 的 API 供应商选择变化。
+ *
+ * 清掉原引用里的 `:模型` 段：换到另一家供应商后旧模型名对它没有意义
+ * （`deepseek` 不会有 `k3`），带过去只会换来一句"模型不存在"。
+ */
+function setTeamApiProfile(next: string) {
+  teamFormApiProfile.value = next || null;
+  teamFormApiProfileModel.value = '';
+}
+
 function teamSaveCommand(id: string) {
   return {
     SaveTeam: {
@@ -2115,7 +2145,12 @@ function teamSaveCommand(id: string) {
       system_skills: teamFormSystemSkills.value,
       memory_limit_tokens: optionalTokenNumber(teamFormMemoryLimit.value),
       context_window_tokens: optionalTokenNumber(teamFormContextWindow.value),
-      api_profile: teamFormApiProfile.value,
+      // 带回原有的 `:模型` 段（换供应商时它已被清空，见 setTeamApiProfile）。
+      api_profile: teamFormApiProfile.value
+        ? teamFormApiProfileModel.value
+          ? `${teamFormApiProfile.value}:${teamFormApiProfileModel.value}`
+          : teamFormApiProfile.value
+        : null,
     },
   };
 }
@@ -3753,7 +3788,7 @@ watch(
                       :options="teamApiProfileOptions"
                       :size="36"
                       aria-label="默认 LLM 提供商"
-                      @update:model-value="teamFormApiProfile = String($event ?? '') || null"
+                      @update:model-value="setTeamApiProfile(String($event ?? ''))"
                     />
                     <p class="muted caps-hint">{{ teamApiProfileHint }}</p>
                   </NeumorphismFormItem>

@@ -38,6 +38,7 @@ function seedApi() {
   state.api = {
     provider: 'deepseek',
     model: 'deepseek-v4-flash',
+    models: [],
     base_url: 'https://api.deepseek.com/anthropic',
     api_key_set: true,
     thinking: 'enabled',
@@ -59,6 +60,7 @@ function seedProfiles() {
       name: 'deepseek',
       provider: 'deepseek',
       model: 'deepseek-v4-flash',
+      models: [],
       base_url: 'https://api.deepseek.com/anthropic',
       api_key_set: true,
       thinking: 'enabled',
@@ -69,6 +71,7 @@ function seedProfiles() {
       name: 'openai',
       provider: 'openai',
       model: 'gpt-5.6-sol',
+      models: [],
       base_url: 'https://uuapi.io/v1',
       api_key_set: false,
       thinking: 'enabled',
@@ -417,6 +420,7 @@ describe('ApiSettings 快捷模板', () => {
       name: 'chatgpt-sub',
       provider: 'openai-chatgpt',
       model: 'gpt-5-codex',
+      models: [],
       base_url: '',
       api_key_set: false,
       thinking: 'enabled',
@@ -628,6 +632,158 @@ describe('ApiSettings 改名（两步提交）', () => {
     await nameInput.setValue('   ');
     expect(saveButton(wrapper).attributes('disabled')).toBeDefined();
     expect(wrapper.text()).toContain('名称不能为空');
+    wrapper.unmount();
+  });
+});
+
+// ── 模型清单（2026-12：一条配置 = 一个供应商，模型是它下面的维度）──────
+//
+// 这一组守的是本次重构的用户可见承诺：
+//  · 有清单 → 下拉；当前值不在清单里也要显示出来（不能让配置看起来是空的）；
+//  · 没清单 → 文本框（还没拉过 / 这家不提供列表接口，不是错误）；
+//  · 「刷新模型列表」只发 RefreshApiModels，不碰当前模型、不碰密钥。
+
+describe('ApiSettings 模型清单', () => {
+  beforeEach(() => {
+    vi.mocked(sendCommand).mockClear();
+    seedApi();
+    seedProfiles();
+    state.apiModelRefreshes = {};
+  });
+
+  /** 模型那一格的输入控件（下拉或文本框）。 */
+  function modelControl(wrapper: ReturnType<typeof mount>) {
+    return wrapper.find('.api-form-section select, .api-form-section input');
+  }
+
+  it('清单非空 → 模型那格从文本框变成下拉', async () => {
+    // 先量一遍"没清单"时的下拉数量：表单里恒有三个（思考 / 推理 / 代理）。
+    state.api!.profiles[0]!.models = [];
+    const bare = mount(ApiSettings);
+    await nextTick();
+    await openFirstEdit(bare);
+    await nextTick();
+    const selectsWithoutList = bare.findAll('.api-form-section .nm-select').length;
+    bare.unmount();
+
+    // 有清单：多出**恰好一个**下拉——就是模型那一格。
+    state.api!.profiles[0]!.models = ['deepseek-v4-flash', 'deepseek-v4-pro'];
+    const wrapper = mount(ApiSettings);
+    await nextTick();
+    await openFirstEdit(wrapper);
+    await nextTick();
+
+    expect(wrapper.text()).toContain('可用 2 个模型');
+    expect(wrapper.findAll('.api-form-section .nm-select').length).toBe(selectsWithoutList + 1);
+    wrapper.unmount();
+  });
+
+  it('当前值不在清单里 → 补一项显示它（不能让配置看起来是空的）', async () => {
+    state.api!.profiles[0]!.models = ['deepseek-v4-pro', 'deepseek-v4-mini'];
+    // 当前模型是 deepseek-v4-flash，不在上面的清单里（上游刚下线 / 手填的）。
+    const wrapper = mount(ApiSettings);
+    await nextTick();
+    await openFirstEdit(wrapper);
+    await nextTick();
+
+    // 下拉控件本身仍显示当前值（不是空），提示行也照常。
+    expect(wrapper.text()).toContain('可用 2 个模型');
+    // 表单里的下拉顺序：Provider → **Model** → 思考 → 推理 → 代理。
+    const modelBox = wrapper.findAll('.api-form-section .nm-select')[1]!;
+    expect(modelBox.text()).toContain('deepseek-v4-flash');
+    wrapper.unmount();
+  });
+
+  it('清单为空 → 保持文本框（不是错误状态）', async () => {
+    state.api!.profiles[0]!.models = [];
+    const wrapper = mount(ApiSettings);
+    await nextTick();
+    await openFirstEdit(wrapper);
+    await nextTick();
+
+    expect(wrapper.text()).not.toContain('可用 0 个模型');
+    // 文本框仍在（placeholder 来自通道表）
+    expect(modelControl(wrapper).exists()).toBe(true);
+    wrapper.unmount();
+  });
+
+  it('刷新模型列表 → 发 RefreshApiModels，且不改动当前模型', async () => {
+    const wrapper = mount(ApiSettings);
+    await nextTick();
+    await openFirstEdit(wrapper);
+    await nextTick();
+
+    const refresh = wrapper.findAll('button').find((b) => b.text().includes('刷新模型列表'));
+    expect(refresh, '刷新按钮必须存在').toBeTruthy();
+    await refresh!.trigger('click');
+
+    const calls = vi.mocked(sendCommand).mock.calls.map((c) => c[0] as never);
+    const refreshCall = calls.find((c) => commandName(c) === 'RefreshApiModels') as
+      | { RefreshApiModels: { name: string } }
+      | undefined;
+    expect(refreshCall?.RefreshApiModels.name).toBe('deepseek');
+    // 刷新 ≠ 换模型：不允许顺手发一条 UpdateApiConfig。
+    expect(calls.some((c) => commandName(c) === 'UpdateApiConfig')).toBe(false);
+    wrapper.unmount();
+  });
+
+  it('刷新失败 → 表单里原位显示原因（不弹 toast、不清空清单）', async () => {
+    state.api!.profiles[0]!.models = ['deepseek-v4-flash'];
+    state.apiModelRefreshes = {
+      deepseek: { models: [], error: '还没配置 API Key——先填密钥再刷新模型列表', at: Date.now() },
+    };
+    const wrapper = mount(ApiSettings);
+    await nextTick();
+    await openFirstEdit(wrapper);
+    await nextTick();
+
+    expect(wrapper.text()).toContain('还没配置 API Key');
+    wrapper.unmount();
+  });
+
+  it('通道不提供模型列表（ChatGPT 订阅）→ 不给刷新按钮', async () => {
+    seedProfiles();
+    state.api!.profiles.push({
+      name: 'chatgpt-sub',
+      provider: 'openai-chatgpt',
+      model: 'gpt-5-codex',
+      models: [],
+      base_url: '',
+      api_key_set: false,
+      thinking: 'enabled',
+      reasoning_effort: 'high',
+      proxy: 'auto',
+    });
+    const wrapper = mount(ApiSettings);
+    await nextTick();
+    // 打开 chatgpt-sub 那张卡（它是第三张）。
+    const card = wrapper.findAll('.profile-card')[2]!;
+    const editBtn = card.findAll('button').find((b) => b.text().includes('编辑'))!;
+    await editBtn.trigger('click');
+    await nextTick();
+
+    const refresh = wrapper.findAll('button').find((b) => b.text().includes('刷新模型列表'));
+    expect(refresh, '订阅通道没有列表接口：不该出现一个点了必报错的按钮').toBeFalsy();
+    wrapper.unmount();
+  });
+
+  it('手动输入：切换后回到文本框，切回来仍能从清单选', async () => {
+    state.api!.profiles[0]!.models = ['deepseek-v4-flash', 'deepseek-v4-pro'];
+    const wrapper = mount(ApiSettings);
+    await nextTick();
+    await openFirstEdit(wrapper);
+    await nextTick();
+
+    const manual = wrapper.findAll('button').find((b) => b.text() === '手动输入');
+    expect(manual, '有清单时必须提供手动输入出口').toBeTruthy();
+    await manual!.trigger('click');
+    await nextTick();
+    expect(wrapper.text()).toContain('从清单选');
+
+    const back = wrapper.findAll('button').find((b) => b.text() === '从清单选');
+    await back!.trigger('click');
+    await nextTick();
+    expect(wrapper.text()).toContain('可用 2 个模型');
     wrapper.unmount();
   });
 });

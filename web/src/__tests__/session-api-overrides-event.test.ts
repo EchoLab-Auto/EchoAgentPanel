@@ -21,6 +21,8 @@ import type { AppState } from '../state';
 import type { BackendEvent } from '../protocol';
 import {
   effectiveSessionApi,
+  parseApiRef,
+  profileMissing,
   sessionOverrideOf,
   setSessionOverrideOptimistic,
 } from '../session-api';
@@ -261,5 +263,118 @@ describe('供应商池按 Core 分桶（2026-12）', () => {
     expect(onCore.model).toBe('deepseek-v4.1-flash');
     expect(onDocker.model).toBe('other-model');
     expect(onCore.name).toBe(onDocker.name);
+  });
+});
+
+// ── 引用里的 `供应商:模型` 段（2026-12：一条配置 = 一个供应商）──────────
+//
+// Core 的 `active_api` / `teams[].api_profile` / 会话覆盖都可能写成
+// `kimi:k3`。面板要把它解析成"哪条配置 + 哪个模型"，规则必须与 Core 的
+// `echo_defs::api_profile::parse_ref` 逐条一致——不一致的后果是"面板显示
+// kimi:k3、实际路由 kimi"，正是最难查的那类偏差。
+
+describe('供应商:模型 引用', () => {
+  it('parseApiRef 与 Core 同规则（只在第一个冒号处切）', () => {
+    expect(parseApiRef('kimi')).toEqual({ name: 'kimi', model: '' });
+    expect(parseApiRef(' kimi ')).toEqual({ name: 'kimi', model: '' });
+    expect(parseApiRef('kimi:k3')).toEqual({ name: 'kimi', model: 'k3' });
+    expect(parseApiRef('kimi:')).toEqual({ name: 'kimi', model: '' });
+    expect(parseApiRef('')).toEqual({ name: '', model: '' });
+    // Ollama 标签自带冒号：只在第一个冒号处切，模型名保留剩下的部分。
+    expect(parseApiRef('ollama:llama3:8b')).toEqual({ name: 'ollama', model: 'llama3:8b' });
+  });
+
+  it('全局激活到模型级：显示用的模型来自引用而不是配置条目', () => {
+    state.api = {
+      provider: 'deepseek',
+      model: 'deepseek-v4-flash',
+      models: [],
+      base_url: '',
+      api_key_set: false,
+      thinking: 'enabled',
+      reasoning_effort: 'max',
+      system_prompt: '',
+      active_api: 'kimi:k3-turbo',
+      profiles: [
+        {
+          name: 'kimi',
+          provider: 'kimi',
+          model: 'k3',
+          models: ['k3', 'k3-turbo'],
+          base_url: '',
+          api_key_set: true,
+          thinking: 'enabled',
+          reasoning_effort: 'max',
+          proxy: 'auto',
+        },
+      ],
+    };
+
+    const effective = effectiveSessionApi(state, null, null, null);
+    expect(effective.name).toBe('kimi:k3-turbo');
+    expect(effective.provider).toBe('kimi');
+    expect(effective.model, '引用里的 :模型 段优先于配置当前值').toBe('k3-turbo');
+  });
+
+  it('引用不带模型段 → 用配置里当前选中的模型', () => {
+    state.api = {
+      provider: 'deepseek',
+      model: 'deepseek-v4-flash',
+      models: [],
+      base_url: '',
+      api_key_set: false,
+      thinking: 'enabled',
+      reasoning_effort: 'max',
+      system_prompt: '',
+      active_api: 'kimi',
+      profiles: [
+        {
+          name: 'kimi',
+          provider: 'kimi',
+          model: 'k3',
+          models: ['k3'],
+          base_url: '',
+          api_key_set: true,
+          thinking: 'enabled',
+          reasoning_effort: 'max',
+          proxy: 'auto',
+        },
+      ],
+    };
+
+    const effective = effectiveSessionApi(state, null, null, null);
+    expect(effective.model).toBe('k3');
+  });
+
+  it('悬空判定只看供应商那一段（模型名对不上不算悬空）', () => {
+    state.api = {
+      provider: 'deepseek',
+      model: 'm',
+      models: [],
+      base_url: '',
+      api_key_set: false,
+      thinking: 'enabled',
+      reasoning_effort: 'max',
+      system_prompt: '',
+      active_api: '',
+      profiles: [
+        {
+          name: 'kimi',
+          provider: 'kimi',
+          model: 'k3',
+          models: ['k3'],
+          base_url: '',
+          api_key_set: true,
+          thinking: 'enabled',
+          reasoning_effort: 'max',
+          proxy: 'auto',
+        },
+      ],
+    };
+
+    // 供应商在、模型是新的 → 不是悬空（上游可能刚上线，清单还没刷新）。
+    expect(profileMissing(state, 'kimi:k9-new')).toBe(false);
+    // 供应商本身不存在 → 悬空。
+    expect(profileMissing(state, 'gone:k3')).toBe(true);
   });
 });

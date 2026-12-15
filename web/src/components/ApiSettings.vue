@@ -46,7 +46,15 @@ type ProxyMode = 'auto' | 'always' | 'never';
 interface ApiProfile {
   name: string;
   provider: string;
+  /** 当前选中的模型（这条供应商配置此刻用哪个）。 */
   model: string;
+  /**
+   * 该供应商**可用的模型清单**（Core 拉取或用户手填）。
+   *
+   * 空 = 还没拉过、也没手填过——此时模型那一格退化成文本框。这不是异常状态：
+   * 离线部署与不提供列表接口的网关永远是空的。
+   */
+  models?: string[];
   base_url: string;
   api_key_set: boolean;
   thinking: 'enabled' | 'disabled';
@@ -382,6 +390,8 @@ function openEdit(profile: ApiProfile) {
   editingProfile.value = profile.name;
   editName.value = profile.name;
   profileName.value = '';
+  // 有清单就直接给下拉（这就是我们做这次重构的理由）；没有就退回文本框。
+  modelManual.value = (profile.models ?? []).length === 0;
   fillForm(profile);
   apiKey.value = '';
   resetFormResults();
@@ -401,6 +411,8 @@ function openAdd() {
   const defaultChannel = specsInCategory(channelTable.value, 'gateway')[0];
   provider.value = defaultChannel?.provider ?? '';
   category.value = defaultChannel?.category ?? 'gateway';
+  // 新建的配置还没有清单（供应商刚填，还没拉过），所以是文本框。
+  modelManual.value = true;
   model.value = '';
   baseUrl.value = '';
   thinking.value = 'enabled';
@@ -435,6 +447,8 @@ function closeForm() {
 function selectSpec(spec: ApiChannelInfo) {
   category.value = spec.category;
   provider.value = spec.provider;
+  // 换了通道 = 换了清单来源，旧清单不再适用 → 回到文本框 + 模板默认名。
+  modelManual.value = true;
   model.value = spec.defaults.model;
   baseUrl.value = spec.defaults.base_url;
   thinking.value = spec.defaults.thinking;
@@ -673,6 +687,123 @@ function formResultOf() {
   const name = formTarget.value;
   if (!formTested.value[name]) return null;
   return state.apiTests[name] ?? null;
+}
+
+// ── 模型清单（2026-12：一条配置 = 一个供应商，模型是它下面的维度）──
+//
+// ## 为什么不是"模型输入框旁边加个下拉"
+//
+// 用户报障是"换模型要复制整条配置"，所以模型这一格必须能**在不碰密钥/端点的
+// 前提下**换掉。清单来自 Core（`RefreshApiModels` → `ApiModels` / 池里的
+// `profiles[].models`），面板不认识任何模型名。
+//
+// ## 三种状态
+//
+// | 清单 | 当前值在清单里 | 界面 |
+// |---|---|---|
+// | 空 | — | 文本框（还没拉过 / 这家没有列表接口） |
+// | 非空 | 在 | 下拉 |
+// | 非空 | 不在 | 下拉 + 首项「当前值（不在清单里）」——不能让配置值显示成空 |
+//
+// 手动输入永远可选（下拉里第一项「手动输入…」）：上游可能刚上线一个还没进
+// 列表的型号，硬拦会把用户锁死在自己配过的旧清单里。
+
+/** 正在编辑的 profile 的原始条目（清单来源）。 */
+const editingEntry = computed<ApiProfile | null>(() => {
+  if (formMode.value !== 'edit' || !editingProfile.value) return null;
+  return (api.value?.profiles ?? []).find((p) => p.name === editingProfile.value) ?? null;
+});
+
+/** 这一格可用的模型清单（空 = 退化成文本框）。 */
+const formModelOptions = computed<string[]>(() => editingEntry.value?.models ?? []);
+
+/** 用户主动切到「手动输入」；换一个 profile 编辑时重置。 */
+const modelManual = ref(false);
+
+/** 是否用下拉（有清单 + 没切到手动）。 */
+const modelUseList = computed(() => !modelManual.value && formModelOptions.value.length > 0);
+
+/** 下拉选项：当前值不在清单里时补一项（否则控件显示空，像配置丢了）。 */
+const modelSelectOptions = computed(() => {
+  const list = formModelOptions.value;
+  const options = list.map((m) => ({ label: m, value: m }));
+  const current = model.value.trim();
+  if (current && !list.includes(current)) {
+    options.unshift({ label: `${current}（当前值，不在清单里）`, value: current });
+  }
+  return options;
+});
+
+/** 正在刷新模型清单的目标；null = 空闲。 */
+const refreshingModels = ref<string | null>(null);
+
+/** 最近一次刷新失败的原因（成功清空）。 */
+const modelRefreshError = computed(() => {
+  const target = formTarget.value;
+  return state.apiModelRefreshes[target]?.error ?? '';
+});
+
+/**
+ * 要不要显示「刷新模型」。
+ *
+ * 两个条件：
+ * - 目标必须是**已存在**的配置（新建的还没落盘，没有名字可刷）；
+ * - 这条通道必须**提供列表接口**（来自 Core 的通道能力表）：ChatGPT 订阅的
+ *   模型由订阅档位决定，让人点了再看到一句报错，不如一开始就不给按钮。
+ *
+ * 表还没到（老 Core）时按"支持"处理——那时按钮点了会拿到 Core 的一句说明，
+ * 与引入这个标志位之前的行为一致。
+ */
+const canRefreshModels = computed(() => {
+  if (formMode.value !== 'edit' || !editingProfile.value) return false;
+  const spec = specFor(channelTable.value, provider.value);
+  // `!== false` 而不是 `=== true`：缺字段（老 Core / 老帧）按"支持"处理。
+  // 反过来会让标志位一漏就给不出入口，而"支持列模型"是绝大多数通道的事实。
+  return spec ? spec.supports_model_list !== false : true;
+});
+
+/**
+ * 请 Core 重新拉一次这家供应商的模型清单。
+ *
+ * 只发命令，等 `ApiModels` 事件回来解除 loading——**不在前端自己拼请求**：
+ * 每种通道的列表端点、认证头、响应形状都在 Core 里（`providers::models`），
+ * 面板抄一份就是第二份真相（此前"通道能力表"已经因此搬过一次）。
+ */
+function refreshModels() {
+  if (!canRefreshModels.value || refreshingModels.value !== null) return;
+  const name = editingProfile.value ?? '';
+  refreshingModels.value = name;
+  modelRefreshError.value; // 触碰一下让 lint 知道它在模板里被读
+  sendCommand({ RefreshApiModels: { name } });
+}
+
+// 结果到达（无论成败）→ 解除 loading。成功时清单已随 `ApiProfilesUpdated`
+// 进池，`formModelOptions` 会自动变成新值（无需在这里拷贝）。
+watch(
+  () => (refreshingModels.value !== null ? state.apiModelRefreshes[refreshingModels.value] : undefined),
+  (record, previous) => {
+    if (refreshingModels.value === null) return;
+    // 成功是「删掉记录」，所以 previous 存在而 record 消失也算到达。
+    if (record !== previous) refreshingModels.value = null;
+  },
+);
+
+// 兜底：离线 / Core 不回事件时不能永远转圈（与 `runTest` 同一约定）。
+watch(refreshingModels, (target) => {
+  if (target === null) return;
+  setTimeout(() => {
+    if (refreshingModels.value === target) refreshingModels.value = null;
+  }, 12000);
+});
+
+/** 切到手动输入（保留下拉里选中的值作为起点）。 */
+function useManualModel() {
+  modelManual.value = true;
+}
+
+/** 切回下拉（当前值若不在清单外，会被保留成补的那一项）。 */
+function useListedModel() {
+  modelManual.value = false;
 }
 
 function runTest(name: string) {
@@ -1225,11 +1356,43 @@ watch(
         </div>
       </div>
 
-      <label>Model</label>
+      <!-- 模型：一个供应商下的**可选维度**（2026-12 重构的核心）。
+           有清单 → 下拉（换模型不需要碰密钥/端点，也不必复制整条配置）；
+           没清单 → 文本框（还没拉过 / 这家不提供列表接口）；
+           两条路永远互通：「手动输入」兜住上游刚上线、还没进列表的型号。 -->
+      <label>
+        Model
+        <button
+          v-if="canRefreshModels"
+          class="model-refresh"
+          type="button"
+          :disabled="refreshingModels !== null"
+          :title="`向 ${provider || '该供应商'} 拉取可用模型清单（不影响当前模型与密钥）`"
+          @click="refreshModels"
+        >
+          {{ refreshingModels !== null ? '拉取中…' : '刷新模型列表' }}
+        </button>
+      </label>
+      <NeumorphismSelect
+        v-if="modelUseList"
+        v-model="model"
+        :options="modelSelectOptions"
+      />
       <NeumorphismInput
+        v-else
         v-model="model"
         :placeholder="currentSpec.model_placeholder || currentSpec.defaults.model || '模型名'"
       />
+      <div v-if="formModelOptions.length > 0" class="muted field-hint">
+        可用 {{ formModelOptions.length }} 个模型（来自 {{ provider || '该供应商' }}）。
+        <button v-if="!modelManual" class="model-link" type="button" @click="useManualModel">
+          手动输入
+        </button>
+        <button v-else class="model-link" type="button" @click="useListedModel">
+          从清单选
+        </button>
+      </div>
+      <div v-if="modelRefreshError" class="model-refresh-error">{{ modelRefreshError }}</div>
 
       <!-- Base URL / API Key / 思考模式 / 推理强度：**Core 不读的字段不渲染**。
            此前这四项恒定显示，ChatGPT 订阅（地址固定、凭据是登录态）与 Ollama
@@ -1781,6 +1944,42 @@ watch(
   color: var(--panel-err);
   white-space: pre-wrap;
   word-break: break-word;
+}
+
+/* 模型那一格的两个内联动作（刷新清单 / 手动输入）：
+   它们是**次要操作**，所以做成文字按钮而不是主按钮——主按钮是「保存」。 */
+.model-refresh,
+.model-link {
+  margin-left: 8px;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-size: 12px;
+  color: var(--nm-text-secondary);
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.model-refresh:hover,
+.model-link:hover {
+  color: var(--nm-text-primary);
+}
+
+.model-refresh:disabled {
+  cursor: default;
+  opacity: 0.6;
+  text-decoration: none;
+}
+
+/* 刷新失败：一句话说清原因（没 key / 这家没有列表接口 / 上游 404），
+   不弹 toast——它在表单里原位显示，用户改完再点一次就行。 */
+.model-refresh-error {
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--panel-err);
+  overflow-wrap: anywhere;
 }
 
 .profile-card {

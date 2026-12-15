@@ -218,6 +218,7 @@ describe('ApiSettings · ChatGPT 订阅额度', () => {
     state.api = {
       provider: 'openai-chatgpt',
       model: 'gpt-6.3-astra',
+      models: [],
       base_url: '',
       api_key_set: false,
       thinking: 'enabled',
@@ -229,6 +230,7 @@ describe('ApiSettings · ChatGPT 订阅额度', () => {
           name: 'openai',
           provider: 'openai-chatgpt',
           model: 'gpt-6.3-astra',
+          models: [],
           base_url: '',
           api_key_set: false,
           thinking: 'enabled',

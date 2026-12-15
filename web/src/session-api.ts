@@ -83,8 +83,38 @@ export function overridesForCore(
 export function poolForCore(
   state: AppState,
   core: string | null | undefined,
-): { active_api: string; profiles: { name: string; provider: string; model: string }[] } | null {
+): {
+  active_api: string;
+  profiles: { name: string; provider: string; model: string; models?: string[] }[];
+} | null {
   return state.apiPoolByCore?.[core ?? ''] ?? null;
+}
+
+/**
+ * 解析 `供应商[:模型]` 引用（与 Core 的 `echo_defs::api_profile::parse_ref`
+ * **同一套规则**，逐条对齐）：
+ *
+ * ```text
+ * "kimi"        → { name: "kimi", model: ""  }   用这条配置当前选中的模型
+ * "kimi:k3"     → { name: "kimi", model: "k3" }  临时指定模型，不改配置
+ * "kimi:"       → { name: "kimi", model: ""  }   尾部空段等于没写
+ * ```
+ *
+ * **只在第一个冒号处切**：模型名里可能带冒号（`llama3:8b` 这类 Ollama 标签），
+ * 而配置名里不会。两侧空白照旧忽略。
+ *
+ * 为什么要在这里复刻一遍：Core 的 `active_api` / `teams[].api_profile` /
+ * 会话覆盖都可能带 `:模型` 段，面板要把它们解析成"哪条配置 + 哪个模型"才能
+ * 显示。两边规则不一致的后果是"面板显示 kimi:k3、实际路由 kimi"。
+ */
+export function parseApiRef(reference: string | null | undefined): { name: string; model: string } {
+  const text = (reference ?? '').trim();
+  const at = text.indexOf(':');
+  if (at < 0) return { name: text, model: '' };
+  return {
+    name: text.slice(0, at).trim(),
+    model: text.slice(at + 1).trim(),
+  };
 }
 
 /**
@@ -191,7 +221,9 @@ export function effectiveSessionApi(
   // 池不同，用管理面那台会解析不到 profile 名、静默回落成错台的 provider/model。
   // 该 core 的池还没到时才回落 `state.api`（单上游与首屏是这条路径）。
   const profiles = poolForCore(state, core)?.profiles ?? api?.profiles;
-  const profile = name ? profiles?.find((item) => item.name === name) : undefined;
+  // 引用可能带 `:模型`（`kimi:k3`）——按**供应商名**找配置，模型单独解析。
+  const picked = parseApiRef(name);
+  const profile = picked.name ? profiles?.find((item) => item.name === picked.name) : undefined;
   if (!api && !profile) return { name, scope, label: '', provider: '', model: '', explicit };
   // profile 命中 → 它自己的 provider/model。没命中分两种情况，都取顶层配置：
   //  · `name` 为空 = 本来就跟随顶层默认；
@@ -199,7 +231,8 @@ export function effectiveSessionApi(
   //    `apply_named_profile` 失败后同样回落顶层，所以显示顶层就是实际路由的。
   //    悬空这件事由 `profileMissing` 单独用文案点出来。
   const provider = profile?.provider || api?.provider || '';
-  const model = profile?.model || api?.model || '';
+  // 模型优先级与 Core 一致：引用里的 `:模型` > 该配置的当前模型 > 顶层默认。
+  const model = picked.model || profile?.model || api?.model || '';
   const label = !provider && !model ? '' : !provider ? model : !model ? provider : `${provider} / ${model}`;
   return { name, scope, label, provider, model, explicit };
 }
@@ -212,11 +245,15 @@ export function effectiveSessionApi(
  */
 export function profileMissing(state: AppState, name: string, core?: string | null): boolean {
   if (!name) return false;
+  // 引用可能带 `:模型`；悬空判定只看**供应商那一段**（模型名对不上不算悬空：
+  // 上游可能刚上线一个新模型，而配置里的清单还没刷新）。
+  const supplier = parseApiRef(name).name;
+  if (!supplier) return false;
   // 有该 core 的池就以它为准（多上游下两台的 profile 列表不同，用管理面那台
   // 的池会把"在别台存在"的 profile 误判成悬空，或反过来）。
   const pool = poolForCore(state, core ?? null);
-  if (pool) return !pool.profiles?.some((item) => item.name === name);
-  return !!state.api && !state.api.profiles?.some((item) => item.name === name);
+  if (pool) return !pool.profiles?.some((item) => item.name === supplier);
+  return !!state.api && !state.api.profiles?.some((item) => item.name === supplier);
 }
 
 /** 会话级覆盖是否有持久化载体（Core 侧同判据：只有工作区通道）。 */

@@ -30,6 +30,7 @@ import {
   toolGroupLabel,
 } from '../capabilities';
 import { sendCommand, sendPending } from '../connection';
+import { parseApiRef } from '../session-api';
 import { releasePending, usePending } from '../pending';
 import LoadHint from './LoadHint.vue';
 import type { TeamInfo } from '../protocol';
@@ -92,6 +93,20 @@ const enabledTools = ref<string[]>([]);
 const enabledSkills = ref<string[]>([]);
 /** Persona 级 API 供应商引用（'' = 跟随全局默认配置） */
 const apiProfile = ref<string>('');
+/**
+ * 原引用里的 `:模型` 段（`kimi:k3` 的 `k3`）。
+ *
+ * ## 为什么要单独存
+ *
+ * 这个弹层的下拉只能选到**供应商**（选项来自池里的 `name`）。而 persona 的
+ * `api_profile` 允许写成 `供应商:模型`（临时指定模型，不复制配置）。回填时
+ * 如果只留供应商名，提交就会把用户的模型指定**静默抹掉**——那正是"我明明
+ * 设了 k3，保存后变成 kimi 的默认模型"这类报障。
+ *
+ * 所以：显示按供应商名匹配（下拉才认得出选中项），提交时把这一段原样带回去。
+ * 换了供应商就清空——`kimi` 的模型名写进 `deepseek` 没有意义。
+ */
+const apiProfileModel = ref<string>('');
 
 watch(
   () => props.team,
@@ -104,7 +119,10 @@ watch(
     enabledModules.value = t.enabled_modules ?? [];
     enabledTools.value = t.enabled_tools ?? [];
     enabledSkills.value = t.enabled_skills ?? [];
-    apiProfile.value = t.api_profile ?? '';
+    // 引用可能是 `供应商:模型`：下拉按供应商名匹配，模型段单独留着原样回传。
+    const reference = parseApiRef(t.api_profile);
+    apiProfile.value = reference.name;
+    apiProfileModel.value = reference.model;
   },
   // 打开即填：弹层按 `v-if` 重新挂载，首帧的 team 不会触发 watch 的"变化"。
   { immediate: true },
@@ -310,6 +328,17 @@ const apiProviderOptions = computed(() => {
   return opts;
 });
 
+/**
+ * persona 的 API 供应商选择变化。
+ *
+ * 清掉原引用里的 `:模型` 段：换到另一家供应商后，旧的模型名对它没有意义
+ * （`deepseek` 不会有 `k3`），带过去只会得到一句"模型不存在"。
+ */
+function onApiProfileChange(next: string) {
+  apiProfile.value = next;
+  apiProfileModel.value = '';
+}
+
 function save() {
   if (!name.value.trim()) return;
   // 按 (core, id) 定向：`SaveTeam` 的 payload 没有 team_id，`resolveTargetCore`
@@ -337,7 +366,13 @@ function save() {
         // "继承全局"（per-persona token 预算丢失）。
         memory_limit_tokens: props.team.memory_limit_tokens ?? null,
         context_window_tokens: props.team.context_window_tokens ?? null,
-        api_profile: apiProfile.value || null,
+        // 带上原有的 `:模型` 段（用户这次没改供应商时才有效）：
+        // `kimi` → `kimi:k3`，不把别人的模型指定吞掉。
+        api_profile: apiProfile.value
+          ? apiProfileModel.value
+            ? `${apiProfile.value}:${apiProfileModel.value}`
+            : apiProfile.value
+          : null,
       },
     },
     props.team.core ?? undefined,
@@ -400,7 +435,7 @@ function save() {
             :model-value="apiProfile"
             :options="apiProviderOptions"
             :size="36"
-            @update:model-value="apiProfile = String($event ?? '')"
+            @update:model-value="onApiProfileChange(String($event ?? ''))"
           />
         </div>
 

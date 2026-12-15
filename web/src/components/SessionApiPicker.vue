@@ -27,6 +27,7 @@ import { sendCommand } from '../connection';
 import { state } from '../store';
 import {
   effectiveSessionApi,
+  parseApiRef,
   profileMissing,
   sessionApiPersistent,
   sessionOverrideOf,
@@ -93,6 +94,15 @@ const current = computed(() => sessionOverrideOf(state, props.sessionId, props.c
 const explicitInherit = computed(
   () => current.value === '' && sessionOverrideOf(state, props.sessionId, props.core) === '',
 );
+
+/**
+ * 覆盖项里的**供应商名**（去掉可能的 `:模型` 段）。
+ *
+ * 覆盖值允许写成 `供应商:模型`（Core 的会话覆盖原样存这个字符串）。高亮与
+ * "已选中"判定都只能按供应商比——否则 `kimi:k3` 会让 `kimi` 那一行看起来
+ * 没被选中，用户以为自己的选择没生效。
+ */
+const currentSupplier = computed(() => parseApiRef(current.value).name);
 
 /** 选项：首项 = 清除覆盖。 */
 const options = computed(() => [
@@ -206,12 +216,12 @@ const triggerTitle = computed(() => {
             type="button"
             role="option"
             class="api-picker__option"
-            :class="{ 'api-picker__option--active': option.value === current }"
-            :aria-selected="option.value === current"
+            :class="{ 'api-picker__option--active': option.value === currentSupplier }"
+            :aria-selected="option.value === currentSupplier"
             @click="choose(option.value)"
           >
             <span class="api-picker__check" aria-hidden="true">
-              <PanelIcon v-if="option.value === current" name="check" size="xs" tone="accent" />
+              <PanelIcon v-if="option.value === currentSupplier" name="check" size="xs" tone="accent" />
             </span>
             <span class="api-picker__text">
               <span class="api-picker__name">{{ option.name }}</span>
