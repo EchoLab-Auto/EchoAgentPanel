@@ -187,6 +187,31 @@ async fn plain_media_request_stays_inline() {
         .is_none());
 }
 
+/// 流式响应：跨多个读块（> 256 KiB）的内容要原样送达，`Content-Length` 对得上。
+#[tokio::test]
+async fn streams_large_file_with_content_length() {
+    let dir = temp_dir("stream");
+    std::fs::create_dir_all(&dir).unwrap();
+    // 1 MiB + 7 字节：跨多个 256 KiB 的读块。
+    let payload: Vec<u8> = (0..(1024 * 1024 + 7)).map(|i| (i % 251) as u8).collect();
+    std::fs::write(dir.join("big.bin"), &payload).unwrap();
+    let base = spawn_panel(dir.to_string_lossy().into_owned()).await;
+    let resp = reqwest::get(format!("{base}/media/big.bin?name=big.bin"))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let expected_len = payload.len().to_string();
+    assert_eq!(
+        resp.headers()
+            .get(reqwest::header::CONTENT_LENGTH)
+            .and_then(|value| value.to_str().ok()),
+        Some(expected_len.as_str())
+    );
+    let body = resp.bytes().await.unwrap();
+    assert_eq!(body.len(), payload.len());
+    assert_eq!(body.as_ref(), payload.as_slice());
+}
+
 /// `?name=` 是**模型可控**输入：路径分隔符与引号必须在进响应头之前被削掉。
 #[test]
 fn download_name_is_sanitized() {

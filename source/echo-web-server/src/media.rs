@@ -18,9 +18,10 @@
 use std::path::{Path as FsPath, PathBuf};
 
 use axum::extract::{Path, Query, State};
-use axum::http::header::{CACHE_CONTROL, CONTENT_DISPOSITION, CONTENT_TYPE};
+use axum::http::header::{CACHE_CONTROL, CONTENT_DISPOSITION, CONTENT_LENGTH, CONTENT_TYPE};
 use axum::http::{HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
+use tokio::io::AsyncReadExt;
 
 use crate::proxy::AppState;
 
@@ -76,8 +77,7 @@ async fn read_local(root: &str, name: &str, download: Option<&str>) -> Option<Re
     if !file.starts_with(&root) {
         return None;
     }
-    let bytes = tokio::fs::read(&file).await.ok()?;
-    Some(serve_bytes(bytes, &file, download))
+    serve_file(&file, download).await
 }
 
 /// 经 SSH 隧道从远端上游拉取（按提示 core 优先，其余顺序兜底）。
@@ -102,8 +102,9 @@ async fn fetch_remote(
     for name in candidates {
         match state.tunnels.fetch_media(&name, id).await {
             Ok(path) => {
-                let bytes = tokio::fs::read(&path).await.ok()?;
-                return Some(serve_bytes(bytes, &path, download));
+                if let Some(response) = serve_file(&path, download).await {
+                    return Some(response);
+                }
             }
             Err(error) => {
                 // 远端没有/读取失败 → 试下一个上游（未配置 SSH 的上游
@@ -115,10 +116,15 @@ async fn fetch_remote(
     None
 }
 
-fn serve_bytes(bytes: Vec<u8>, file: &FsPath, download: Option<&str>) -> Response {
+/// 把媒体文件流式发给客户端：读一块发一块，不把整份文件读进内存
+/// （共享文件可到 3 GiB——整份 `tokio::fs::read` 进 Vec 会把面板进程撑爆）。
+async fn serve_file(file: &FsPath, download: Option<&str>) -> Option<Response> {
+    let handle = tokio::fs::File::open(file).await.ok()?;
+    let len = handle.metadata().await.ok()?.len();
     let mut builder = Response::builder()
         .header(CONTENT_TYPE, media_content_type(file))
-        .header(CACHE_CONTROL, "public, max-age=31536000, immutable");
+        .header(CACHE_CONTROL, "public, max-age=31536000, immutable")
+        .header(CONTENT_LENGTH, len);
     if let Some(name) = download {
         // `filename*` 带 UTF-8 编码（RFC 5987）：中文文件名靠它，`filename`
         // 那份是给只认 ASCII 的老客户端兜底（去掉非 ASCII）。
@@ -132,9 +138,18 @@ fn serve_bytes(bytes: Vec<u8>, file: &FsPath, download: Option<&str>) -> Respons
             format!("attachment; filename=\"{ascii}\"; filename*=UTF-8''{encoded}"),
         );
     }
-    builder
-        .body(axum::body::Body::from(bytes))
-        .unwrap_or_else(|_| not_found())
+    let stream = futures_util::stream::unfold(handle, |mut file| async move {
+        let mut buf = vec![0u8; 256 * 1024];
+        match file.read(&mut buf).await {
+            Ok(0) => None,
+            Ok(read) => {
+                buf.truncate(read);
+                Some((Ok::<_, std::io::Error>(axum::body::Bytes::from(buf)), file))
+            }
+            Err(error) => Some((Err(error), file)),
+        }
+    });
+    builder.body(axum::body::Body::from_stream(stream)).ok()
 }
 
 /// 下载文件名的净化：只留最后一段、去控制字符、限长。
