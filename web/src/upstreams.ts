@@ -10,6 +10,7 @@ import { dropCoreInstanceChannel } from './instanceOps';
 import { evaluateFailover } from './failover';
 import { pruneDiscovered, runDiscovery } from './federation-directory';
 import type { UpstreamStatus } from './state';
+import { loadPanelExtensions } from './extension-loader';
 
 /**
 /** 上一帧上游快照：`name → connectivity`（diff 基准）。
@@ -101,6 +102,10 @@ async function doRefreshUpstreams(): Promise<boolean> {
         // 首次发现不重复补拉：connection.onopen 已广播 RequestState。
         if (upstream.connectivity === 'online' && lastUpstreams.get(upstream.name) !== 'online') {
           sendCommand('RequestState', upstream.name);
+          // 离线时被跳过的那台上游的模块 UI（清单只在在线时问，见
+          // extension-loader::fetchManifests）在它恢复后补拉一次；已加载的
+          // 扩展按 id 去重，重复调无害。
+          if (state.connected) void loadPanelExtensions();
         }
       }
     }

@@ -130,8 +130,8 @@ describe('extension-loader：清单与版本', () => {
    */
   it('多台上游时版本不符只废那一台', async () => {
     state.upstreams = [
-      { name: 'old-box' } as never,
-      { name: 'new-box' } as never,
+      { name: 'old-box', connectivity: 'online' } as never,
+      { name: 'new-box', connectivity: 'online' } as never,
     ];
     serviceResultByCore = {
       'old-box': { sdk_version: '2', extensions: [contribution('legacy')] },
@@ -146,6 +146,50 @@ describe('extension-loader：清单与版本', () => {
     expect(panelUiStatus.value.loaded).not.toContain('legacy');
     expect(panelUiStatus.value.failed.map((f) => f.id)).toContain('old-box / legacy');
     expect(panelUiStatus.value.phase).toBe('partial');
+  });
+
+  /**
+   * 离线上游**不问**：定向命令在中继要等 LINK_READY_WAIT（2s）才被丢弃，
+   * 前端收不到回执 → invokeService 等满 15s 超时。此前逐台串行问，6 台里
+   * 有 1 台离线时，刷新后入口要 15.4s 才出来（实测）。只问在线的。
+   */
+  it('离线上游不问清单（只问在线的）', async () => {
+    state.upstreams = [
+      { name: 'live', connectivity: 'online' } as never,
+      { name: 'dead', connectivity: 'offline' } as never,
+    ];
+    serviceResultByCore = { live: { sdk_version: '1', extensions: [contribution('from-live')] } };
+    const count = await loadPanelExtensions({ load: loader });
+    state.upstreams = [];
+    serviceResultByCore = null;
+    expect(calls.map((c) => c.core)).toEqual(['live']);
+    expect(count).toBe(1);
+    expect(panelUiStatus.value.loaded).toContain('from-live');
+  });
+
+  /**
+   * 多台上游**并行**问：串行的话总耗时是各台之和，一台慢就拖住全部。
+   */
+  it('多台上游并行问清单（不等前一台回话就发第二条）', async () => {
+    state.upstreams = [
+      { name: 'a', connectivity: 'online' } as never,
+      { name: 'b', connectivity: 'online' } as never,
+    ];
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    serviceResultByCore = {
+      a: gate.then(() => ({ sdk_version: '1', extensions: [] })),
+      b: { sdk_version: '1', extensions: [] },
+    };
+    const pending = loadPanelExtensions({ load: loader });
+    // 同步就已发出两条：串行实现里第二条要等 `a` 的回话之后才会发。
+    expect(calls.map((c) => c.core).sort()).toEqual(['a', 'b']);
+    release();
+    await pending;
+    state.upstreams = [];
+    serviceResultByCore = null;
   });
 
   /**

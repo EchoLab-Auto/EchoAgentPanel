@@ -141,24 +141,42 @@ async function fetchManifests(): Promise<{
 }> {
   // `?? []` 是给"store 还没初始化"（测试替身 / 极早期调用）兜底：多上游清单
   // 是增强，不该因为一个可选字段缺失把整条加载路径抛成未捕获异常。
-  const cores = (state.upstreams ?? []).map((u) => u.name).filter(Boolean);
-  const targets: Array<string | null> = cores.length > 1 ? cores : [null];
+  const upstreams = state.upstreams ?? [];
+  // **只问在线上的那几台**：离线的上游问了也没人回——中继对定向命令要等
+  // LINK_READY_WAIT（2s）才丢弃，而前端收不到回执，`invokeService` 只能等满
+  // 15s 超时。此前逐台串行问，6 台上游里有 1 台离线（A100-40g）时，刷新后
+  // 入口要 15.4s 才出来（实测：离线的那台恰好排在第三）。
+  const online = upstreams.filter((u) => Boolean(u.name) && u.connectivity === 'online');
+  const cores = online.map((u) => u.name);
+  // 一台在线的都没有（首屏 /api/upstreams 还没回来、或全都离线）→ 退回无壳
+  // 直发：单上游部署没有 upstreams 快照，仍要能问得到。
+  const targets: Array<string | null> = cores.length ? cores : [null];
+  // 并行问：总耗时 = 最慢的那台，而不是各台之和。
+  const results = await Promise.all(
+    targets.map(async (core) => {
+      try {
+        const data = (await invokeService(PANEL_UI_SERVICE, 'list', {}, null, core)) as
+          | PanelUiListData
+          | null;
+        return { core, data };
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        return { core, message };
+      }
+    }),
+  );
   const manifests: FetchedManifest[] = [];
   const failures: PanelUiStatus['failed'] = [];
   const errors: string[] = [];
-  for (const core of targets) {
-    try {
-      const data = (await invokeService(PANEL_UI_SERVICE, 'list', {}, null, core)) as
-        | PanelUiListData
-        | null;
-      manifests.push({ core, data });
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      errors.push(`${label(core)}${message}`.trim());
+  for (const result of results) {
+    if ('message' in result) {
+      errors.push(`${label(result.core)}${result.message}`.trim());
       // 多上游时某台拉不到，只是那台的界面缺；单上游时它最终会走 unavailable。
       if (targets.length > 1) {
-        failures.push({ id: tag(core, '清单'), reason: `清单拉取失败：${message}` });
+        failures.push({ id: tag(result.core, '清单'), reason: `清单拉取失败：${result.message}` });
       }
+    } else {
+      manifests.push({ core: result.core, data: result.data });
     }
   }
   unavailableReason.value = errors.join('；') || 'Core 未提供清单服务（echo-agent.panel-ui）';
