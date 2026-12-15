@@ -427,6 +427,15 @@ onMounted(() => {
         <div class="up-item__head">
           <NeumorphismStatusDot :status="connectivityMeta(u).status" :size="8" />
           <span class="up-item__name" :title="u.name">{{ u.name }}</span>
+          <!-- Core 版本：握手响应头自报（`x-echo-agent-version`）。
+               多台上游时用来分辨"谁是哪一版"（滚动升级期间两台可能不同）。
+               旧版 Core 不报这个头 → 不显示这一枚，不是错误。 -->
+          <NeumorphismTag
+            v-if="u.core_version"
+            variant="default"
+            :size="11"
+            :title="`Core 版本 ${u.core_version}（管理 WS 握手时自报）`"
+          >v{{ u.core_version }}</NeumorphismTag>
           <NeumorphismTag v-if="u.access === 'ssh'" variant="default" :size="11">SSH</NeumorphismTag>
           <!-- 自动发现（P2）：由联邦节点目录派生，不是人工配置。
                标签的意义是"我知道它从哪来"——删掉它不影响真实节点，

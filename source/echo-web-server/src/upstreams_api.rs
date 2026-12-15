@@ -49,6 +49,11 @@ pub struct UpstreamStatus {
     /// 来源（P2 自动发现）：`manual`（人工配置）/ `discovered`（目录派生）。
     /// 前端据此打「自动」徽标，并在删除时区分确认文案。
     pub source: String,
+    /// 上游自报的 Core 版本（管理 WS 握手响应头 `x-echo-agent-version`）。
+    ///
+    /// `None` = 未知：还没连上过，或对端是旧版 Core（不报这个头）。
+    /// 前端据此在卡片上显示 `v0.3.8`——多台上游时用来分辨谁是哪一版。
+    pub core_version: Option<String>,
 }
 
 /// SSH 接入的状态视图（脱敏）。
@@ -119,6 +124,8 @@ pub async fn list_upstreams(State(state): State<AppState>) -> impl IntoResponse 
             }
             None => None,
         };
+        // `u.name` 在下面被移进结构体，先取版本（读的是握手学到的表）。
+        let core_version = state.core_version(&u.name);
         out.push(UpstreamStatus {
             online: connectivity == "online",
             connectivity,
@@ -139,6 +146,7 @@ pub async fn list_upstreams(State(state): State<AppState>) -> impl IntoResponse 
             name: u.name,
             url: sanitize_url(&u.url),
             ssh,
+            core_version,
         });
     }
     Json(out)

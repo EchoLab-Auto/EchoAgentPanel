@@ -1122,6 +1122,9 @@ export interface UpstreamStatus {
   /// 来源（P2 自动发现）：`manual` = 人工配置，`discovered` = 由联邦节点
   /// 目录派生（删除后若仍在联邦中会被下一个巡检周期重新发现）。
   source?: 'manual' | 'discovered';
+  /// 该上游自报的 Core 版本（管理 WS 握手响应头 `x-echo-agent-version`）。
+  /// 缺省 / null = 未知：还没连上过，或对端是旧版 Core（不报这个头）。
+  core_version?: string | null;
 }
 
 /// SSH 接入的运行状态（面板「Core 连接」页展示隧道阶段与失败原因）。

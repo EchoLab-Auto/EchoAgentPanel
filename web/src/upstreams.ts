@@ -61,7 +61,7 @@ export function refreshUpstreams(): Promise<boolean> {
 }
 
 /**
- * 上游快照的**实质状态签名**（`name:connectivity:auth:last_error`）。
+ * 上游快照的**实质状态签名**（`name:connectivity:auth:last_error:core_version`）。
  *
  * 刻意**排除 `last_checked`**：后端每次探活都会更新它，把它算进来等于每轮
  * 都"有变化"，自适应退避永远不会生效。排序是为了让列表顺序不影响签名。
@@ -70,7 +70,10 @@ export function refreshUpstreams(): Promise<boolean> {
  */
 export function upstreamSignature(list: UpstreamStatus[]): string {
   return list
-    .map((u) => `${u.name}:${u.connectivity}:${u.auth}:${u.last_error ?? ''}`)
+    .map(
+      (u) =>
+        `${u.name}:${u.connectivity}:${u.auth}:${u.last_error ?? ''}:${u.core_version ?? ''}`,
+    )
     .sort()
     .join('|');
 }

@@ -231,6 +231,22 @@ describe('上游列表 · 紧凑网格布局', () => {
     expect(withErr.find('.up-item__err').text()).toContain('WS handshake failed');
     withErr.unmount();
   });
+
+  it('卡片显示 Core 自报的版本号；旧 Core 不报就没有这一枚', async () => {
+    payload.list = [
+      directUpstream('core', { core_version: '0.3.8' }),
+      directUpstream('old-core', { core_version: null }),
+      directUpstream('fresh-core'),
+    ];
+    const wrapper = mount(UpstreamsSettings);
+    await flushPromises();
+    const [core, old, fresh] = wrapper.findAll('.up-item');
+    expect(core.text()).toContain('v0.3.8');
+    // 未知（旧 Core 不报版本头 / 还没连上）不占位：不显示空标签
+    expect(old.text()).not.toContain('v0.3.8');
+    expect(fresh.text()).not.toContain('v0.3.8');
+    wrapper.unmount();
+  });
 });
 
 afterEach(() => {

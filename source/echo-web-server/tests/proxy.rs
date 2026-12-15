@@ -38,6 +38,48 @@ async fn fake_core(listener: TcpListener) {
     }
 }
 
+/// 假 Core（带版本头）：与 `fake_core` 一样回显文本帧，但握手响应里多一个
+/// `x-echo-agent-version` 头——这正是真 Core 自报版本的方式。
+async fn versioned_core(listener: TcpListener, version: &'static str) {
+    use tokio_tungstenite::tungstenite::handshake::server::{Request, Response};
+
+    while let Ok((stream, _)) = listener.accept().await {
+        tokio::spawn(async move {
+            let Ok(ws) = tokio_tungstenite::accept_hdr_async(
+                stream,
+                move |_request: &Request, mut response: Response| {
+                    response.headers_mut().insert(
+                        "x-echo-agent-version",
+                        tokio_tungstenite::tungstenite::http::HeaderValue::from_static(version),
+                    );
+                    Ok(response)
+                },
+            )
+            .await
+            else {
+                return;
+            };
+            let (mut tx, mut rx) = ws.split();
+            while let Some(Ok(message)) = rx.next().await {
+                match message {
+                    WsMessage::Text(text) => {
+                        if tx.send(WsMessage::Text(text)).await.is_err() {
+                            break;
+                        }
+                    }
+                    WsMessage::Ping(payload) => {
+                        if tx.send(WsMessage::Pong(payload)).await.is_err() {
+                            break;
+                        }
+                    }
+                    WsMessage::Close(_) => break,
+                    _ => {}
+                }
+            }
+        });
+    }
+}
+
 async fn spawn_panel_multi(upstreams: Vec<(&str, String)>) -> String {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
@@ -654,6 +696,63 @@ async fn silent_handshake_close_reports_actionable_hint() {
         tokio::time::sleep(std::time::Duration::from_millis(20)).await;
     }
     keepalive.abort();
+}
+
+/// 上游 Core 在自己那个 WS 握手响应里报了版本号 → 面板要学到它（并且：
+/// 没有这个头的旧 Core → `None`，不是错误）。
+///
+/// 面板的「上游 Core」卡片就是靠这条数据分辨"哪台 Core 是哪一版"——
+/// 多上游时两台机器的版本可能不同（滚动升级期间尤其）。
+#[tokio::test]
+async fn upstream_core_version_is_learned_from_the_handshake() {
+    let core_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let core_url = format!("ws://{}", core_listener.local_addr().unwrap());
+    tokio::spawn(versioned_core(core_listener, "0.3.8"));
+
+    let (panel_ws, state) = spawn_panel_with_state(vec![("core", core_url)]).await;
+    let (ws, _) = tokio_tungstenite::connect_async(&panel_ws).await.unwrap();
+
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(8);
+    loop {
+        if state.core_version("core").as_deref() == Some("0.3.8") {
+            break;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "握手响应里的版本号应被学到（实际：{:?}）",
+            state.core_version("core")
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    drop(ws);
+}
+
+/// 旧版 Core 不报版本头：`core_version` 为 `None`（界面不显示版本，不是报错）。
+#[tokio::test]
+async fn old_core_without_version_header_reports_none() {
+    let core_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let core_addr = core_listener.local_addr().unwrap();
+    let core_url = format!("ws://{core_addr}");
+    tokio::spawn(fake_core(core_listener));
+
+    let (panel_ws, state) = spawn_panel_with_state(vec![("core", core_url)]).await;
+    let (ws, _) = tokio_tungstenite::connect_async(&panel_ws).await.unwrap();
+
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(8);
+    loop {
+        if state
+            .upstream_health()
+            .get("core")
+            .map(|h| h.connectivity == "online")
+            .unwrap_or(false)
+        {
+            break;
+        }
+        assert!(tokio::time::Instant::now() < deadline, "上游未在超时内连通");
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    assert_eq!(state.core_version("core"), None);
+    drop(ws);
 }
 
 /// 带运行期安全状态的 Panel（`/ws` + `/api/security`，与 runtime 同一挂法）。
