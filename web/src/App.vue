@@ -693,13 +693,15 @@ watch(
 );
 
 // ── Toast 桥：state.toasts 只是转发队列，立刻泵进库 ToastProvider 并排空 ──
+// 停留时长 3000ms（原 6000）：用户嫌 6 秒太久；与库默认一致。
+const TOAST_DURATION_MS = 3000;
 const toastProvider = ref<InstanceType<typeof NeumorphismToastProvider> | null>(null);
 watch(
   () => state.toasts.length,
   () => {
     if (!state.toasts.length) return;
     for (const t of state.toasts) {
-      toastProvider.value?.addToast({ message: t.text, type: t.kind, duration: 6000 });
+      toastProvider.value?.addToast({ message: t.text, type: t.kind, duration: TOAST_DURATION_MS });
     }
     state.toasts.length = 0; // 排空；重触发 watcher 后因 length 0 直接返回
   },
