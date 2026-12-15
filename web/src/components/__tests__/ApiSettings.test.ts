@@ -412,6 +412,53 @@ describe('ApiSettings 快捷模板', () => {
     expect(labels.some((t) => t.includes('推理强度'))).toBe(true);
   });
 
+  // ── 推理强度档位来自 Core 的通道能力表（2026-12：GPT 要完整六档）──
+
+  /** 表单里的「推理强度」下拉（按选项值含 'max' 认，不按位置）。 */
+  function reasoningSelect(wrapper: ReturnType<typeof mount>) {
+    const found = wrapper
+      .findAllComponents({ name: 'NeumorphismSelect' })
+      .find((c) => (c.props('options') as Array<{ value: string }>).some((o) => o.value === 'max'));
+    expect(found, '缺少「推理强度」下拉').toBeTruthy();
+    return found!;
+  }
+
+  it('推理强度选项按通道给：GPT 系完整六档、DeepSeek 只有三档', async () => {
+    const wrapper = mount(ApiSettings);
+    await wrapper.find('.profile-add-row button').trigger('click');
+
+    await clickTemplate(wrapper, 'ChatGPT 订阅');
+    expect(
+      (reasoningSelect(wrapper).props('options') as Array<{ value: string }>).map((o) => o.value),
+    ).toEqual(['none', 'minimal', 'low', 'medium', 'high', 'max']);
+
+    await clickTemplate(wrapper, 'DeepSeek');
+    expect(
+      (reasoningSelect(wrapper).props('options') as Array<{ value: string }>).map((o) => o.value),
+    ).toEqual(['low', 'high', 'max']);
+
+    await clickTemplate(wrapper, 'Anthropic');
+    expect(
+      (reasoningSelect(wrapper).props('options') as Array<{ value: string }>).map((o) => o.value),
+    ).toEqual(['low', 'medium', 'high', 'max']);
+  });
+
+  it('旧配置的档位不在该通道清单里 → 补一项「（当前）」，不被静默改掉', async () => {
+    seedProfiles();
+    // 旧配置里写了个 DeepSeek 三档之外的档位（如手工改过 core.toml）
+    state.api!.profiles[0]!.reasoning_effort = 'medium';
+    const wrapper = mount(ApiSettings);
+    await openFirstEdit(wrapper);
+
+    const sel = reasoningSelect(wrapper);
+    const options = sel.props('options') as Array<{ value: string; label: string }>;
+    const current = options.find((o) => o.value === 'medium');
+    expect(current, '未知档位必须还在选项里').toBeTruthy();
+    expect(current!.label).toContain('当前');
+    expect(sel.props('modelValue')).toBe('medium');
+    wrapper.unmount();
+  });
+
   // ── 余额入口按能力出现（用户报障的另一半：订阅时查余额用不了）──
 
   it('ChatGPT 订阅卡：显示「查额度」而不是没有入口', async () => {

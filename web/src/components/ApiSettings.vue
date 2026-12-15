@@ -38,7 +38,7 @@ import {
   specsInCategory,
 } from '../api-providers';
 import type { ApiChannelTable, BalanceKind } from '../api-providers';
-import type { ApiChannelInfo, ApiQuota } from '../protocol';
+import type { ApiChannelInfo, ApiQuota, ReasoningEffort } from '../protocol';
 
 /** 一个 provider 通道要不要走出口代理（与 Core 的 `ProxyMode` 同名三态）。 */
 type ProxyMode = 'auto' | 'always' | 'never';
@@ -58,7 +58,7 @@ interface ApiProfile {
   base_url: string;
   api_key_set: boolean;
   thinking: 'enabled' | 'disabled';
-  reasoning_effort: 'low' | 'high' | 'max';
+  reasoning_effort: ReasoningEffort;
   /** 缺省（老 Core）当 `auto` 看——与 Core 侧 `#[serde(default)]` 同口径。 */
   proxy?: ProxyMode;
 }
@@ -108,11 +108,13 @@ const THINKING_OPTIONS = [
   { label: '禁用', value: 'disabled' },
 ];
 
-const REASONING_OPTIONS = [
-  { label: 'low', value: 'low' },
-  { label: 'high', value: 'high' },
-  { label: 'max', value: 'max' },
-];
+/**
+ * 老 Core 的兜底档位：`ApiChannelInfo.reasoning_options` 没下发时用它。
+ *
+ * 新 Core 会按通道下发各自能接受的档位（OpenAI 系完整六档 / Anthropic 四档 /
+ * DeepSeek 三档）——面板不再自己假设"所有通道都一样"。
+ */
+const REASONING_FALLBACK: ReasoningEffort[] = ['low', 'high', 'max'];
 
 const api = computed(() => state.api);
 
@@ -204,7 +206,7 @@ const model = ref('');
 const baseUrl = ref('');
 const apiKey = ref('');
 const thinking = ref<'enabled' | 'disabled'>('enabled');
-const reasoning = ref<'low' | 'high' | 'max'>('max');
+const reasoning = ref<ReasoningEffort>('max');
 /** 这一家走不走代理（默认 auto = 与引入这个开关之前完全一致）。 */
 const proxyMode = ref<ProxyMode>('auto');
 
@@ -223,6 +225,29 @@ const currentCategory = computed(
 const currentSpec = computed<ApiChannelInfo>(() =>
   specForOrFallback(channelTable.value, provider.value),
 );
+
+/**
+ * 当前通道可选的推理强度档位。
+ *
+ * 真值在 Core：`ApiChannelInfo.reasoning_options`。OpenAI 系是完整六档
+ * （none / minimal / low / medium / high / max→xhigh）、Anthropic 系四档、
+ * DeepSeek 三档。老 Core 不下发该字段时回落到原来的三档。
+ */
+const reasoningSelectOptions = computed(() => {
+  const list: ReasoningEffort[] = currentSpec.value.reasoning_options?.length
+    ? currentSpec.value.reasoning_options
+    : REASONING_FALLBACK;
+  const options: Array<{ label: string; value: ReasoningEffort }> = list.map((value) => ({
+    label: value,
+    value,
+  }));
+  // 当前值不在清单里（旧配置写了个该通道不支持的档）→ 补一项，否则受控下拉
+  // 会显示成第一个选项，用户看到的和将要保存的不是同一个值。
+  if (reasoning.value && !options.some((o) => o.value === reasoning.value)) {
+    options.push({ label: `${reasoning.value}（当前）`, value: reasoning.value });
+  }
+  return options;
+});
 
 /**
  * 当前通道的余额能力。
@@ -268,7 +293,7 @@ let pendingFields: {
   base_url: string;
   api_key: string;
   thinking: 'enabled' | 'disabled';
-  reasoning_effort: 'low' | 'high' | 'max';
+  reasoning_effort: ReasoningEffort;
   proxy: ProxyMode;
 } | null = null;
 /** 改名确认超时计时器（失败/无响应时还原表单，避免卡死） */
@@ -352,7 +377,7 @@ function fillForm(p: Partial<{
   model: string;
   base_url: string;
   thinking: 'enabled' | 'disabled';
-  reasoning_effort: 'low' | 'high' | 'max';
+  reasoning_effort: ReasoningEffort;
   proxy?: ProxyMode;
 }>) {
   if (p.provider !== undefined) {
@@ -503,8 +528,7 @@ function importFromRemote(entry: import('../protocol').RemoteApiProfileEntry) {
     model: entry.model,
     base_url: entry.base_url,
     thinking: (entry as { thinking?: 'enabled' | 'disabled' }).thinking,
-    reasoning_effort: (entry as { reasoning_effort?: 'low' | 'high' | 'max' })
-      .reasoning_effort,
+    reasoning_effort: (entry as { reasoning_effort?: ReasoningEffort }).reasoning_effort,
   });
   // 提示 key 需本机补填（远端只回了 key_set 布尔）
   if (!entry.key_set) {
@@ -1433,7 +1457,7 @@ watch(
         </div>
         <div v-if="currentSpec.reasoning.used">
           <label>推理强度</label>
-          <NeumorphismSelect v-model="reasoning" :options="REASONING_OPTIONS" />
+          <NeumorphismSelect v-model="reasoning" :options="reasoningSelectOptions" />
         </div>
       </div>
       <!-- 语义偏差与"不生效"同一条渲染规则：有 note 就显示一句（内容全由 Core 给） -->

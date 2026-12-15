@@ -34,6 +34,8 @@ export function channel(partial: Partial<ApiChannelInfo> & { provider: string })
     api_key: { used: true, note: '' },
     thinking: { used: true, note: '' },
     reasoning: { used: true, note: '' },
+    // 缺省空数组（= 让消费方回落旧三档）；要断言档位清单的用例自己写。
+    reasoning_options: [],
     balance: 'none',
     balance_domains: [],
     login: null,
@@ -67,6 +69,7 @@ export const CHANNELS: ApiChannelInfo[] = [
       thinking: 'enabled',
       reasoning_effort: 'max',
     },
+    reasoning_options: ['low', 'high', 'max'],
     balance: 'money',
     balance_domains: ['deepseek.com'],
   }),
@@ -82,6 +85,7 @@ export const CHANNELS: ApiChannelInfo[] = [
       reasoning_effort: 'low',
     },
     thinking: { used: true, note: '仅作推理强度总开关（不发 thinking 字段）' },
+    reasoning_options: ['none', 'minimal', 'low', 'medium', 'high', 'max'],
   }),
   channel({
     provider: 'anthropic',
@@ -95,6 +99,7 @@ export const CHANNELS: ApiChannelInfo[] = [
       thinking: 'enabled',
       reasoning_effort: 'max',
     },
+    reasoning_options: ['low', 'medium', 'high', 'max'],
   }),
   channel({
     provider: 'kimi',
@@ -108,6 +113,7 @@ export const CHANNELS: ApiChannelInfo[] = [
       thinking: 'enabled',
       reasoning_effort: 'high',
     },
+    reasoning_options: ['low', 'medium', 'high', 'max'],
   }),
   channel({
     provider: 'opencode-go',
@@ -120,6 +126,7 @@ export const CHANNELS: ApiChannelInfo[] = [
       thinking: 'enabled',
       reasoning_effort: 'max',
     },
+    reasoning_options: ['none', 'minimal', 'low', 'medium', 'high', 'max'],
   }),
   channel({
     provider: 'openai-chatgpt',
@@ -140,6 +147,7 @@ export const CHANNELS: ApiChannelInfo[] = [
     thinking: { used: false, note: '这条通道只用推理强度，没有思考模式开关。' },
     balance: 'quota',
     login: 'chatgpt',
+    reasoning_options: ['none', 'minimal', 'low', 'medium', 'high', 'max'],
   }),
   channel({
     provider: 'third-party',
@@ -151,6 +159,7 @@ export const CHANNELS: ApiChannelInfo[] = [
     thinking: { used: true, note: '仅作推理强度总开关（/anthropic 端点则作为思考开��）' },
     model_placeholder: '中转站模型名（如 gpt-4o / claude-sonnet-4）',
     base_url_placeholder: 'https://你的网关/v1（OpenAI 兼容，如 one-api / new-api）',
+    reasoning_options: ['none', 'minimal', 'low', 'medium', 'high', 'max'],
   }),
   channel({
     provider: 'opencode',
@@ -163,6 +172,7 @@ export const CHANNELS: ApiChannelInfo[] = [
       thinking: 'enabled',
       reasoning_effort: 'max',
     },
+    reasoning_options: ['none', 'minimal', 'low', 'medium', 'high', 'max'],
   }),
   channel({
     provider: 'ollama',

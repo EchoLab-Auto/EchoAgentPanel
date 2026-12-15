@@ -64,6 +64,8 @@ const FALLBACK_CHANNEL: ApiChannelInfo = {
   api_key: { used: true, note: '' },
   thinking: { used: true, note: '' },
   reasoning: { used: true, note: '' },
+  // 老 Core 不下发档位清单：空数组 = 让消费方回落旧的固定三档。
+  reasoning_options: [],
   balance: 'none',
   balance_domains: ['deepseek.com'],
   login: null,

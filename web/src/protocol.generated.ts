@@ -1482,6 +1482,17 @@ model_placeholder: string,
  */
 base_url_placeholder: string, 
 /**
+ * 这条通道能接受的**推理强度档位**（顺序即下拉渲染顺序）。
+ *
+ * `reasoning.used = true` 只说明"这个字段会被读"，没有说明"哪些值算合法"：
+ * OpenAI 系的 Responses API 认完整的六档（none / minimal / low / medium /
+ * high / xhigh），Anthropic 系只认四档，DeepSeek 只有三档。把这份清单交给
+ * Core 下发，Panel 才不会把 `minimal` 渲染给一个会 400 的通道。
+ *
+ * 空数组 = 老 Core 不下发这个字段：Panel 按「全部档位」渲染。
+ */
+reasoning_options: Array<ReasoningEffort>, 
+/**
  * 这条通道能不能**列出可用模型**（`RefreshApiModels` 的可行性）。
  *
  * 面板据此决定要不要显示「刷新模型列表」按钮：ChatGPT 订阅的模型由订阅
@@ -1627,7 +1638,7 @@ calls: number,
  */
 est_cost?: number | null, };
 export type ThinkingMode = "enabled" | "disabled";
-export type ReasoningEffort = "low" | "high" | "max";
+export type ReasoningEffort = "none" | "minimal" | "low" | "medium" | "high" | "max";
 export type ProxyMode = "auto" | "always" | "never";
 export type CredentialFieldSpec = { 
 /**
