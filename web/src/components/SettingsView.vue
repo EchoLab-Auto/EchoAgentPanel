@@ -316,9 +316,9 @@ const toolbarSubtitle = computed(() => {
     const catalog = moduleCatalog.value;
     const gated = catalog.filter((p) => moduleSemantic(p) === 'gated').length;
     const modes = catalog.filter((p) => moduleSemantic(p) === 'mode').length;
-    const outside = catalog.filter((p) => moduleTag(p) === 'outside').length;
+    const outside = catalog.filter((p) => moduleBucket(p) === 'outside').length;
     const parts = [`共 ${c.all} 项`];
-    // 当前分组维度决定哪个维度更值得说：按 tag 分组时先说内部/外部。
+    // 当前分组维度决定哪个维度更值得说：按仓库归属分组时先说内部/外部。
     if (moduleGroupBy.value === 'tag') {
       if (outside) parts.push(`${outside} 外部模块`);
       if (c.all - outside) parts.push(`${c.all - outside} 内部模块`);
@@ -1127,7 +1127,7 @@ const MODULE_FILTERS: { key: ModuleFilter; label: string; hint: string }[] = [
 ];
 
 const MODULE_GROUP_OPTIONS = [
-  { label: '按 tag（内部 / 外部）', value: 'tag' },
+  { label: '按仓库（内部 / 外部）', value: 'tag' },
   { label: '按门控语义', value: 'semantic' },
   { label: '按 kind', value: 'kind' },
   { label: '平铺', value: 'flat' },
@@ -1151,45 +1151,40 @@ function moduleSemantic(p: ModuleInfo): 'gated' | 'channel' | 'mode' | 'other' {
 }
 
 /**
- * 模块的**来源分组**：内部 / 外部。
+ * 模块的**仓库归属分组**：内部 / 外部（2026-12 改口径：按代码在哪个仓库）。
  *
- * 判定按**实现跑在哪**，不按「manifest 是否编译进 Core」（2026-10-18 二次
- * 修正）——用户对「外部模块」的语义预期就是「不在 Core 进程内」：独立 PID、
- * 独立生命周期、崩了不带走 Core。
+ * 判据是 `ModuleInfo.repo_origin`（Core 下发）：
+ * - `self` → 内部组（本仓 EchoAgentCore 的代码：编译进 Core 的模块 + 本仓
+ *   stdio 模块 `echo-agent.mcp`——它的 `tag` 是 `outside`，但代码在本仓）；
+ * - `external` → 外部组（独立仓：git 依赖编入的 workspace / prodoc /
+ *   subagent、EchoAgentPanel 仓的 panel.web、平台实例、其余 stdio 条目）；
+ * - 旧 Core 没有 `repo_origin`（空串）→ 回落 `tag`（`inner` / `outside`）；
+ *   两者都没有 → `unknown`，单独归一组而不是猜一个。
  *
- * - `runtime === 'subprocess'` → 外部。QQ 实例即此类：门控 manifest 编译
- *   在 Core 里（`builtin = true`），但实例实现由独立进程
- *   `echo-instance-qq` 提供。早期按 `builtin` 判定会把它归到「内部模块」，
- *   而它自己的描述写着「独立进程」——分组与文案互相矛盾。
- * - 旧 Core 无 `runtime` 字段 → 回退按 `builtin` 推断（外部 manifest 一律是
- *   stdio 子进程）。
+ * 与 `runtime`（实现在不在本进程）/ `builtin`（manifest 是否编译进本二进制）
+ * 正交——分组只读 Core 下发的字段，Panel 不自己按 runtime 推。
  */
-/**
- * 模块的分类标签（`inner` / `outside`），**由 Core 计算下发**，Panel 不自己推。
- *
- * 为什么不按 `runtime` / `builtin` 推：那两个是**另外的维度**（实现在哪跑 /
- * 是不是编译进来的），重合度高但不是同一件事——外部仓编译进来的 workspace /
- * prodoc / subagent 三者都是"编译进二进制 + 进程内"，若按 runtime 推会落到
- * 内部组，若按 builtin 推也会落到内部组，恰好一致；但平台实例是"编译进来的
- * 门控壳 + 独立进程实现"，两个维度就打架了。分组语义只该有一处定义，而
- * Core 是唯一知道"从哪来"的地方。
- *
- * 旧 Core 没有该字段 → `unknown`，面板单独归一组而不是猜一个。
- */
-function moduleTag(p: ModuleInfo): 'inner' | 'outside' | 'unknown' {
+function moduleBucket(p: ModuleInfo): 'inner' | 'outside' | 'unknown' {
+  if (p.repo_origin === 'self') return 'inner';
+  if (p.repo_origin === 'external') return 'outside';
   if (p.tag === 'inner' || p.tag === 'outside') return p.tag;
   return 'unknown';
 }
-const MODULE_TAG_LABELS = {
+const MODULE_BUCKET_LABELS = {
   inner: '内部模块',
   outside: '外部模块',
   unknown: '未标注',
 } as const;
-const MODULE_TAG_HINTS: Record<string, string | undefined> = {
-  inner: '随二进制发布（编译进 Core；含外部仓以 git 依赖编译进来的模块）',
-  outside: '运行期装入：实现在独立进程，配置在 modules.toml',
-  unknown: '旧版 Core 未下发 tag 字段（升级 Core 后归位）',
+const MODULE_BUCKET_HINTS: Record<string, string | undefined> = {
+  inner: '本仓代码（EchoAgentCore）：编译进 Core 的模块 + 本仓 stdio 模块（echo-agent.mcp）',
+  outside: '仓库外（独立仓）：git 依赖编入的 workspace / prodoc / subagent、Panel 仓模块、平台实例、其余 stdio 条目',
+  unknown: '旧版 Core 未下发 repo_origin / tag 字段（升级 Core 后归位）',
 };
+
+/** 技术信息里的「Tag」行：Core 下发的**原始 tag**（`inner` / `outside` / 空）。 */
+function moduleRawTag(p: ModuleInfo): string {
+  return p.tag || '—';
+}
 
 /**
  * 模块**代码归属的仓库**（「外部来源」判据，2026-12 改口径）。
@@ -1402,8 +1397,8 @@ const moduleWorkbenchGroups = computed(() => {
     if (moduleGroupBy.value === 'flat') {
       push('__all__', '全部模块', undefined, p);
     } else if (moduleGroupBy.value === 'tag') {
-      const tag = moduleTag(p);
-      push(`tag:${tag}`, MODULE_TAG_LABELS[tag], MODULE_TAG_HINTS[tag], p);
+      const bucket = moduleBucket(p);
+      push(`tag:${bucket}`, MODULE_BUCKET_LABELS[bucket], MODULE_BUCKET_HINTS[bucket], p);
     } else if (moduleGroupBy.value === 'semantic') {
       const sem = moduleSemantic(p);
       push(`sem:${sem}`, MODULE_SEMANTIC_LABELS[sem], SEMANTIC_HINT[sem], p);
@@ -4158,7 +4153,7 @@ watch(
                 </div>
                 <div class="skill-source__row">
                   <span class="muted">Tag</span>
-                  <code>{{ MODULE_TAG_LABELS[moduleTag(selectedModule)] }}</code>
+                  <code>{{ moduleRawTag(selectedModule) }}</code>
                 </div>
                 <div class="skill-source__row">
                   <span class="muted">运行形态</span>

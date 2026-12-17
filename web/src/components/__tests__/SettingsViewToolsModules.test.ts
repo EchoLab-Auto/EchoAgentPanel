@@ -327,21 +327,62 @@ describe('SettingsView 模块工作台', () => {
     vi.mocked(sendCommand).mockClear();
   });
 
-  it('默认按 tag 分组（内部 / 外部）+ 副标题统计跟随分组维度', async () => {
+  it('默认按仓库归属分组（内部 / 外部）+ 副标题统计跟随分组维度', async () => {
     const wrapper = await openCategory('模块');
     const groups = wrapper.findAll('.caps-list-group__name').map((g) => g.text());
-    // seed 里 5 个模块都带 tag='inner'
+    // seed 里 5 个模块都带 tag='inner' 且无 repo_origin → 回落 tag → 内部组
     expect(groups).toEqual(['内部模块']);
     const subtitle = wrapper.find('.caps-toolbar-title .muted').text();
     expect(subtitle).toContain('共 5 项');
     expect(subtitle).toContain('5 内部模块');
-    // 分组头附提示：讲清 inner 的边界（含外部仓以 git 依赖编译进来的模块）
+    // 分组头附提示：讲清「内部」的边界（本仓代码：编译进 Core + 本仓 stdio）
     const hints = wrapper.findAll('.caps-list-group__hint').map((h) => h.text());
     expect(hints).toHaveLength(1);
-    expect(hints[0]).toContain('随二进制发布');
-    expect(hints[0]).toContain('git 依赖');
+    expect(hints[0]).toContain('本仓代码');
+    expect(hints[0]).toContain('echo-agent.mcp');
   });
 
+  it('分组按仓库归属：本仓 stdio 模块（repo_origin=self，tag=outside）进「内部模块」组', async () => {
+    // 2026-12 用户报障：MCP 客户端代码在本仓（source/modules/agent-module-mcp），
+    // 但走 stdio 条目（tag=outside）曾被分到「外部模块」组。
+    state.modules = [
+      ...state.modules,
+      mod({
+        id: 'echo-agent.mcp',
+        name: 'MCP 客户端',
+        tag: 'outside',
+        repo_origin: 'self',
+        builtin: false,
+        runtime: 'subprocess',
+        gating: 'process',
+      }),
+    ];
+    const wrapper = await openCategory('模块');
+    const groups = wrapper.findAll('.caps-list-group__name').map((g) => g.text());
+    expect(groups).toEqual(['内部模块']);
+    const mcpRow = wrapper.findAll('.caps-skill-item').find((r) => r.text().includes('MCP 客户端'))!;
+    expect(mcpRow.text()).not.toContain('外部来源');
+    expect(wrapper.find('.caps-toolbar-title .muted').text()).toContain('6 内部模块');
+  });
+
+  it('分组按仓库归属：独立仓模块（repo_origin=external，tag=inner）进「外部模块」组', async () => {
+    state.modules = [
+      ...state.modules,
+      mod({
+        id: 'echo-agent.workspace',
+        name: '工作区会话',
+        tag: 'inner',
+        repo_origin: 'external',
+        builtin: true,
+      }),
+    ];
+    const wrapper = await openCategory('模块');
+    const groups = wrapper.findAll('.caps-list-group__name').map((g) => g.text());
+    expect(groups).toEqual(['内部模块', '外部模块']);
+    const row = wrapper.findAll('.caps-skill-item').find((r) => r.text().includes('工作区会话'))!;
+    expect(row.text()).toContain('外部来源');
+    expect(wrapper.find('.caps-toolbar-title .muted').text()).toContain('1 外部模块');
+  });
   it('行首显示短 id：剥掉 echo-agent. 前缀，name 紧随其后', async () => {
     const wrapper = await openCategory('模块');
     const rows = wrapper.findAll('.caps-list-item__id');
@@ -629,7 +670,7 @@ describe('SettingsView 模块工作台', () => {
     expect(source.text()).toContain('base.toml · layer 0');
   });
 
-  it('来源维度：repo_origin=external 出「外部来源」徽标（与 tag 分组正交）', async () => {
+  it('来源维度：repo_origin=external 出「外部来源」徽标并归「外部模块」组', async () => {
     // 仓库外编译进来的模块（如 workspace / prodoc）：manifest 编译进二进制
     // （builtin=true）但代码在独立仓 → repo_origin=external → 外部来源。
     state.modules = [
@@ -644,7 +685,7 @@ describe('SettingsView 模块工作台', () => {
     ];
     const wrapper = await openCategory('模块');
     const groups = wrapper.findAll('.caps-list-group__name').map((g) => g.text());
-    expect(groups).toContain('内部模块'); // 分组看 tag，与来源维度正交
+    expect(groups).toEqual(['内部模块', '外部模块']); // 分组同样按仓库归属
     const row = wrapper.findAll('.caps-skill-item').find((r) => r.text().includes('工作区会话'))!;
     expect(row.text()).toContain('外部来源');
 
