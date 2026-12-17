@@ -440,11 +440,26 @@ cargo build --release --locked -p echo-web-server --manifest-path "$SOURCE_DIR/C
 # 加载。所以这里既不读 `PANEL_UI_EXTENSIONS`，也不写它。
 (
     cd "$SOURCE_DIR/web"
-    if [[ -f package-lock.json ]]; then
-        npm ci
-    else
-        npm install
+    # npm 12 的 allow-scripts 政策（npm/rfcs#868）：user .npmrc 里的
+    # `allow-scripts` 会被导出成 npm_config_allow_scripts 传给「git 依赖准备」
+    # 用的内层 npm。内层是 project-scoped install，在 cli/env 层看到这个配置
+    # 会直接 EALLOWSCRIPTS 退出（2026-12 实测：这里 `npm ci` 报
+    # "git dep preparation failed"，整个更新卡在构建阶段；原因是 ~/.npmrc 有
+    # allow-scripts=@parcel/watcher，而 ui-frame 是 git 依赖）。
+    # 给这次安装一份去掉了 allow-scripts 的 userconfig（其余配置保留）即可；
+    # 项目 package.json 的 allowScripts 照常生效。
+    npmrc_src="${NPM_CONFIG_USERCONFIG:-$HOME/.npmrc}"
+    npmrc_clean=$(mktemp)
+    if [[ -f "$npmrc_src" ]]; then
+        grep -vE '^[[:space:]]*allow-scripts([[:space:]]*=|[[:space:]]*$)' "$npmrc_src" \
+            >"$npmrc_clean" || true
     fi
+    if [[ -f package-lock.json ]]; then
+        NPM_CONFIG_USERCONFIG="$npmrc_clean" npm ci
+    else
+        NPM_CONFIG_USERCONFIG="$npmrc_clean" npm install
+    fi
+    rm -f "$npmrc_clean"
     npm run build
 )
 
