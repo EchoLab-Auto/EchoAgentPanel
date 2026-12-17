@@ -1192,19 +1192,25 @@ const MODULE_TAG_HINTS: Record<string, string | undefined> = {
 };
 
 /**
- * 模块的**来源**（manifest 从哪来），详情页技术信息区展示。
+ * 模块**代码归属的仓库**（「外部来源」判据，2026-12 改口径）。
  *
- * 分组看 `tag`（见 [`moduleTag`]），这里保留一个更细的二值：`builtin = false`
- * 的**数据模块**（模块目录里发现的 `module.toml`）可能是进程内的，分组会把它
- * 与随二进制发布的那批混在一起——详情页要能看出它其实不随二进制发布。
+ * - `self` = 本仓（EchoAgentCore，`source/modules/*` 的代码）——含走
+ *   `modules.toml` stdio 条目的本仓模块（`echo-agent.mcp`）；
+ * - `external` = 仓库外（独立仓）：以 git 依赖编译进来的 workspace / prodoc /
+ *   subagent / panel.web、实例模块的实现进程、其余 stdio 条目（checklist 等）。
+ *
+ * 判据由 Core 下发（`ModuleInfo.repo_origin`）——它才知道模块代码从哪来。
+ * 旧 Core 没有该字段（空串）→ 回落旧判据 `builtin`：`builtin = false`
+ * 即外部来源（那时把本仓的 mcp 也标成外部来源，升级 Core 后归位）。
  */
-function moduleOrigin(p: ModuleInfo): 'shipped' | 'configured' {
-  return p.builtin === false ? 'configured' : 'shipped';
+function moduleOrigin(p: ModuleInfo): 'self' | 'external' {
+  if (p.repo_origin === 'self' || p.repo_origin === 'external') return p.repo_origin;
+  return p.builtin === false ? 'external' : 'self';
 }
-const MODULE_ORIGIN_LABELS = { shipped: '随二进制发布', configured: '外部来源' } as const;
+const MODULE_ORIGIN_LABELS = { self: '本仓', external: '外部来源' } as const;
 /** 来源徽标（只在「外部来源」时显示——默认情况不必占视觉）。 */
 function moduleOriginBadge(p: ModuleInfo): string {
-  return moduleOrigin(p) === 'configured' ? MODULE_ORIGIN_LABELS.configured : '';
+  return moduleOrigin(p) === 'external' ? MODULE_ORIGIN_LABELS.external : '';
 }
 
 /** 实现是否跑在独立子进程（**与分组无关的独立维度**）。 */
@@ -3178,7 +3184,7 @@ watch(
                       <span
                         v-if="moduleOriginBadge(p)"
                         class="caps-mark caps-mark--git"
-                        title="来源：不是编译进本二进制的模块（modules.toml 条目或模块目录发现）"
+                        title="来源：模块代码在仓库外（独立仓，不在本仓 EchoAgentCore）"
                       >
                         {{ moduleOriginBadge(p) }}
                       </span>

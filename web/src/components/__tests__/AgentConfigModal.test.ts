@@ -69,6 +69,7 @@ function mod(partial: Partial<ModuleInfo> & { id: string }): ModuleInfo {
     author: '',
     builtin: true,
     runtime: 'in_process',
+    repo_origin: '',
     package: partial.id,
     gating: 'persona',
     config_origin: '',

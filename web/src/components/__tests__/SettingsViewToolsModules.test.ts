@@ -38,6 +38,8 @@ function mod(partial: Partial<ModuleInfo> & { id: string }): ModuleInfo {
     author: '',
     builtin: true,
     runtime: 'in_process',
+    // 缺省空串 = 「按旧 Core 兼容」：moduleOrigin 会回落 builtin 判据。
+    repo_origin: '',
     package: partial.id,
     gating: 'persona',
     config_origin: '',
@@ -627,51 +629,81 @@ describe('SettingsView 模块工作台', () => {
     expect(source.text()).toContain('base.toml · layer 0');
   });
 
-  it('来源维度：builtin=false 出「外部来源」徽标（与运行位置分组正交）', async () => {
-    // 数据模块：manifest 来自模块目录（builtin=false）但实现在进程内。
-    // 分组按运行位置 → 留在「内部模块」组；来源徽标要能看出它不随二进制发布。
+  it('来源维度：repo_origin=external 出「外部来源」徽标（与 tag 分组正交）', async () => {
+    // 仓库外编译进来的模块（如 workspace / prodoc）：manifest 编译进二进制
+    // （builtin=true）但代码在独立仓 → repo_origin=external → 外部来源。
     state.modules = [
       ...state.modules,
-      {
-        id: 'data.module',
-        name: '目录数据模块',
-        version: '1',
-        kind: 'tool',
-        description: '从 module.toml 发现',
+      mod({
+        id: 'echo-agent.workspace',
+        name: '工作区会话',
         tag: 'inner',
-        author: '',
-                builtin: false,
-        runtime: 'in_process',
-        package: 'data.module',
-        gating: 'process',
-      },
-    ] as typeof state.modules;
+        repo_origin: 'external',
+        builtin: true,
+      }),
+    ];
     const wrapper = await openCategory('模块');
     const groups = wrapper.findAll('.caps-list-group__name').map((g) => g.text());
-    expect(groups).toContain('内部模块'); // 分组仍按运行位置
-    const row = wrapper.findAll('.caps-skill-item').find((r) => r.text().includes('目录数据模块'))!;
-    expect(row.text()).toContain('外部来源'); // 但来源可见
+    expect(groups).toContain('内部模块'); // 分组看 tag，与来源维度正交
+    const row = wrapper.findAll('.caps-skill-item').find((r) => r.text().includes('工作区会话'))!;
+    expect(row.text()).toContain('外部来源');
 
     await row.trigger('click');
     const infoTitle = wrapper
       .findAll('.detail-section__title')
       .find((t) => t.text().includes('技术信息'))!;
     await infoTitle.trigger('click');
-    // 详情里同一维度也要能读到（builtin=false → 外部来源）。
     expect(wrapper.find('.skill-source').text()).toContain('外部来源');
   });
 
-  it('内置模块的技术信息显示「随二进制发布」', async () => {
+  it('来源维度：本仓 stdio 模块（repo_origin=self，builtin=false）不算外部来源', async () => {
+    // MCP 客户端：本仓代码（source/modules/agent-module-mcp），但走
+    // modules.toml 的 stdio 条目（builtin=false）——旧判据按 builtin 会把它
+    // 标成「外部来源」（2026-12 用户报障）。
+    state.modules = [
+      ...state.modules,
+      mod({
+        id: 'echo-agent.mcp',
+        name: 'MCP 客户端',
+        tag: 'outside',
+        repo_origin: 'self',
+        builtin: false,
+        runtime: 'subprocess',
+      }),
+    ];
     const wrapper = await openCategory('模块');
-    const row = wrapper.findAll('.caps-skill-item').find((r) => r.text().includes('QQ 实例'))!;
+    const row = wrapper.findAll('.caps-skill-item').find((r) => r.text().includes('MCP 客户端'))!;
+    expect(row.text()).not.toContain('外部来源');
+
+    await row.trigger('click');
+    const infoTitle = wrapper
+      .findAll('.detail-section__title')
+      .find((t) => t.text().includes('技术信息'))!;
+    await infoTitle.trigger('click');
+    expect(wrapper.find('.skill-source').text()).toContain('本仓');
+  });
+
+  it('来源维度：旧 Core 无 repo_origin（空串）时回落 builtin 判据', async () => {
+    state.modules = [
+      ...state.modules,
+      mod({ id: 'legacy.stdio', name: '旧版外部条目', repo_origin: '', builtin: false }),
+    ];
+    const wrapper = await openCategory('模块');
+    const row = wrapper.findAll('.caps-skill-item').find((r) => r.text().includes('旧版外部条目'))!;
+    expect(row.text()).toContain('外部来源');
+  });
+
+  it('本仓模块的技术信息显示「本仓」', async () => {
+    const wrapper = await openCategory('模块');
+    const row = wrapper.findAll('.caps-skill-item').find((r) => r.text().includes('内置工具集'))!;
     await row.trigger('click');
     const infoTitle = wrapper
       .findAll('.detail-section__title')
       .find((t) => t.text().includes('技术信息'))!;
     await infoTitle.trigger('click');
     const text = wrapper.find('.skill-source').text();
-    expect(text).toContain('随二进制发布');
-    // 内置模块不出「外部来源」徽标（不占视觉）。
+    expect(text).toContain('本仓');
+    // 本仓模块不出「外部来源」徽标（不占视觉）。
     expect(row.text()).not.toContain('外部来源');
   });
 

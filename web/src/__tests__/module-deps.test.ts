@@ -14,6 +14,7 @@ function module(partial: Partial<ModuleInfo>): ModuleInfo {
     author: '',
     builtin: false,
     runtime: 'in_process',
+    repo_origin: '',
     package: 'x',
     gating: 'persona',
     config_origin: '',
