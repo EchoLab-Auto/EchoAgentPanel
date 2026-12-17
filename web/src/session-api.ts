@@ -83,10 +83,7 @@ export function overridesForCore(
 export function poolForCore(
   state: AppState,
   core: string | null | undefined,
-): {
-  active_api: string;
-  profiles: { name: string; provider: string; model: string; models?: string[] }[];
-} | null {
+) {
   return state.apiPoolByCore?.[core ?? ''] ?? null;
 }
 
@@ -157,10 +154,16 @@ export function setSessionOverrideOptimistic(
  */
 export function coreOfSession(state: AppState, sessionId: string | null | undefined): string | null {
   if (!sessionId) return null;
-  const found = state.sessions.find((item) => item.id === sessionId) as
-    | { core?: string | null }
-    | undefined;
-  return found?.core ?? null;
+  const matches = state.sessions.filter((item) => item.id === sessionId);
+  return (matches.find((item) => item.core === state.activeRegion) ?? matches[0])?.core ?? null;
+}
+
+/** 输入区、入口卡片和配置弹层按同一组 (Core, Agent) 定位。 */
+export function sessionTeam(state: AppState, teamId: string | null | undefined, core?: string | null) {
+  const id = teamId ?? state.activeTeamId ?? state.teams[0]?.id;
+  const region = core ?? state.activeRegion ?? null;
+  return state.teams.find(t => t.id === id && (t.core ?? null) === region)
+    ?? state.teams.find(t => t.id === id) ?? null;
 }
 
 /**
@@ -181,13 +184,7 @@ export function effectiveSessionApi(
   core: string | null | undefined,
 ): EffectiveSessionApi {
   const api = state.api;
-  const resolvedTeamId = teamId ?? state.activeTeamId ?? state.teams[0]?.id ?? null;
-  const team =
-    state.teams.find(
-      (item) => item.id === resolvedTeamId && (item.core ?? null) === (state.activeRegion ?? null),
-    ) ??
-    state.teams.find((item) => item.id === resolvedTeamId) ??
-    null;
+  const team = sessionTeam(state, teamId, core);
 
   // 会话级条目的三态（2026-12）：键不存在 = 从未设过；
   // `Some('')` = 用户明确选择跟随 agent 默认（显式继承）；`Some(p)` = 覆盖 p。

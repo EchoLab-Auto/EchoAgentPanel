@@ -338,3 +338,22 @@ describe('AgentConfigModal 工具清单：联邦来源的展示', () => {
     expect(wrapper.text()).toContain('无匹配工具');
   });
 });
+
+it('配置显示 Agent 指定型号，并单独注明会话覆盖', () => {
+  const previous = state.apiPoolByCore;
+  state.apiPoolByCore = { b: { active_api: '', profiles: [
+    { name: 'vendor', provider: 'remote', model: 'default', api_key_set: true },
+  ] } } as never;
+  try {
+    const wrapper = mount(AgentConfigModal, { props: {
+      team: { ...team, core: 'b', api_profile: 'vendor:llama3:8b' },
+      effectiveApi: { label: 'remote / custom', scope: '本会话覆盖' },
+    } });
+    expect(wrapper.text()).toContain('remote / llama3:8b');
+    expect(wrapper.text()).toContain('当前会话 · remote / custom');
+    expect(wrapper.text()).toContain('本会话覆盖');
+    wrapper.unmount();
+  } finally {
+    state.apiPoolByCore = previous;
+  }
+});

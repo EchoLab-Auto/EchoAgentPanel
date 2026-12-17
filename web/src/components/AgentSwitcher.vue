@@ -10,7 +10,7 @@ import PanelPopover from './PanelPopover.vue';
 import { state } from '../store';
 import { coreDisplay } from '../state';
 import {
-  parseApiRef, effectiveSessionApi } from '../session-api';
+  parseApiRef, effectiveSessionApi, coreOfSession, sessionTeam } from '../session-api';
 
 const props = defineProps<{
   activeTeamId: string | null;
@@ -35,27 +35,11 @@ const open = ref(false);
 /** 卡片按钮 = 弹层锚点（PanelPopover 按它的 rect 定位，移动端则贴底全宽）。 */
 const cardRef = ref<HTMLButtonElement | null>(null);
 
-// 当前展示的 Agent：优先 (activeTeamId, activeRegion) 匹配；为空时取
-// 第一个 team（默认）。同名 team 跨 core 时用 core 消歧。
-const current = computed(() => {
-  const teams = state.teams;
-  if (!teams.length) return null;
-  const active = props.activeTeamId
-    ? teams.find(
-        (t) =>
-          t.id === props.activeTeamId &&
-          (state.activeRegion == null || (t.core ?? null) === state.activeRegion),
-      ) ?? teams.find((t) => t.id === props.activeTeamId)
-    : undefined;
-  return active ?? teams[0];
-});
+const sessionCore = computed(() => coreOfSession(state, props.sessionId));
+const current = computed(() => sessionTeam(state, props.activeTeamId, sessionCore.value));
 
-/** 选中高亮：同名 team 跨 core 时只高亮 activeRegion 那一条。 */
 function isActive(team: { id: string; core?: string | null }): boolean {
-  const activeId = props.activeTeamId ?? state.teams[0]?.id ?? null;
-  if (team.id !== activeId) return false;
-  if (state.activeRegion == null) return true;
-  return (team.core ?? null) === state.activeRegion;
+  return current.value === team;
 }
 
 /** 多区域时才展示「运行区域」徽标（单区域零变化）。 */
@@ -108,10 +92,7 @@ const currentApi = computed(() =>
     state,
     props.sessionId ?? null,
     props.activeTeamId ?? current.value?.id ?? null,
-    // 这张卡片显示的是"切到这个人格后，当前会话会用哪个 API"。目标人格的
-    // core 才是覆盖表的归属——用 activeRegion 会在"人格属于 A、选中项还是
-    // B 的旧值"这一瞬间读到 B 的表。
-    current.value?.core ?? null,
+    sessionCore.value ?? current.value?.core ?? null,
   ),
 );
 

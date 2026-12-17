@@ -5,8 +5,10 @@
 //! 本测试锁定该契约，防止回归为 absolute/padding hack。
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { enableAutoUnmount, mount } from '@vue/test-utils';
+import { enableAutoUnmount, mount, flushPromises } from '@vue/test-utils';
 import { defineComponent, h, nextTick } from 'vue';
+import AgentConfigModal from '../AgentConfigModal.vue';
+import SessionApiPicker from '../SessionApiPicker.vue';
 import ChatView from '../ChatView.vue';
 import { state, dispatch } from '../../store';
 import { displayContentOf } from '../../state_domains/timeline';
@@ -511,6 +513,32 @@ describe('状态行（2026-10：从入口行浮条搬进输入区）', () => {
     expect(wrapper.find('.chat-status__api').text()).toBe('deepseek / top-level-model');
     expect(wrapper.find('.chat-status__api').attributes('title')).toContain('顶层默认配置');
     wrapper.unmount();
+  });
+
+  it('配置中清除本会话覆盖，回推后输入区、入口卡片与侧栏同步跟随', async () => {
+    state.teams = [{ id: 'EchoCode', name: 'EchoCode', core: 'core', api_profile: 'deepseek' }] as never;
+    state.api = { profiles: [
+      { name: 'deepseek', provider: 'deepseek', model: 'deepseek-flash' },
+      { name: 'openai', provider: 'openai-chatgpt', model: 'gpt-6.3-astra' },
+    ] } as never;
+    setSessionOverrideOptimistic(state, SESSION, 'core', 'openai');
+    const props = { sessionId: SESSION, teamId: 'EchoCode', core: 'core' };
+    const sidebar = mount(SessionApiPicker, { props });
+    const view = mount(ChatView, { props: { sessionId: SESSION, activeTeamId: 'EchoCode' },
+      global: { stubs: { AgentConfigModal } } });
+    await view.get('[title^="配置当前 Agent"]').trigger('click');
+    await flushPromises();
+    await view.get('.agent-config__follow').trigger('click');
+    expect(sendCommand).toHaveBeenCalledWith({ ClearSessionApi: { team_id: 'EchoCode', session_id: SESSION } }, 'core');
+    expect(view.get('.chat-status__api').text()).toContain('gpt-6.3-astra');
+    dispatch({ SessionApiOverrides: { core: 'core', overrides: [{ session_id: SESSION, profile: '' }] } } as never);
+    await nextTick();
+    expect(view.get('.chat-status__api').text()).toContain('deepseek-flash');
+    expect(view.get('.agent-card__model').text()).toBe('deepseek-flash');
+    expect(sidebar.get('.api-picker__label').text()).toContain('deepseek-flash');
+    expect(view.find('.agent-config__follow').exists()).toBe(false);
+    view.unmount();
+    sidebar.unmount();
   });
 
   // ── 回归：徽标漏掉 agent 级 api_profile（2026-10 用户报「API 徽标有 bug」）──

@@ -259,3 +259,17 @@ describe('sessionApiPersistent', () => {
     expect(sessionApiPersistent('local:tui:alix:local_user')).toBe(false);
   });
 });
+
+it('同名 Agent 按会话 Core 取指定型号，而非管理面 Core', () => {
+  const state = makeState({
+    activeRegion: 'a',
+    teams: [
+      { ...persona('Echo', 'vendor:wrong'), core: 'a' },
+      { ...persona('Echo', 'vendor:llama3:8b'), core: 'b' },
+    ] as never,
+    apiPoolByCore: { b: { active_api: '', profiles: [
+      { name: 'vendor', provider: 'remote', model: 'default' },
+    ] } } as never,
+  });
+  expect(effectiveSessionApi(state, SESSION, 'Echo', 'b').label).toBe('remote / llama3:8b');
+});

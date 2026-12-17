@@ -30,7 +30,7 @@ import {
   toolGroupLabel,
 } from '../capabilities';
 import { sendCommand, sendPending } from '../connection';
-import { parseApiRef } from '../session-api';
+import { parseApiRef, poolForCore, sessionOverrideOf } from '../session-api';
 import { releasePending, usePending } from '../pending';
 import LoadHint from './LoadHint.vue';
 import type { TeamInfo } from '../protocol';
@@ -40,6 +40,8 @@ import type { TeamInfo } from '../protocol';
 const props = withDefaults(
   defineProps<{
     team: TeamInfo;
+    sessionId?: string;
+    effectiveApi?: { label: string; scope: string };
     /**
      * 相对会话视图容器的矩形（px）。2026-10 统一：外壳（玻璃 / 几何 / 关闭）
      * 由 `SessionOverlay` 提供，本组件只渲染内容。缺省（null）= 贴满父容器，
@@ -315,13 +317,14 @@ const openSections = ref<string[]>(CAP_SECTIONS.map((s) => s.key));
 
 /** API 供应商选项（全局供应商池 + 跟随全局默认） */
 const apiProviderOptions = computed(() => {
-  const profiles = state.api?.profiles ?? [];
+  const profiles = poolForCore(state, props.team.core)?.profiles ?? state.api?.profiles ?? [];
   const opts: Array<{ label: string; value: string }> = [
     { label: '跟随全局默认配置', value: '' },
   ];
   for (const p of profiles) {
+    const model = (p.name === apiProfile.value && apiProfileModel.value) || p.model;
     opts.push({
-      label: `${p.name}（${p.provider} / ${p.model}${p.api_key_set ? '' : ' · 无 key'}）`,
+      label: `${p.name}（${p.provider} / ${model}${p.api_key_set ? '' : ' · 无 key'}）`,
       value: p.name,
     });
   }
@@ -335,8 +338,20 @@ const apiProviderOptions = computed(() => {
  * （`deepseek` 不会有 `k3`），带过去只会得到一句"模型不存在"。
  */
 function onApiProfileChange(next: string) {
+  if (next === apiProfile.value) return;
   apiProfile.value = next;
   apiProfileModel.value = '';
+}
+
+// 单独提交会话命令，不保存表单草稿；等待 Core 回推后再显示新模型。
+const hasOverride = computed(() => !!sessionOverrideOf(state, props.sessionId, props.team.core));
+const clearFailed = ref(false);
+function followAgent() {
+  if (!props.sessionId || !hasOverride.value) return;
+  clearFailed.value = !sendCommand(
+    { ClearSessionApi: { team_id: props.team.id, session_id: props.sessionId } },
+    props.team.core ?? undefined,
+  );
 }
 
 function save() {
@@ -427,10 +442,19 @@ function save() {
         <NeumorphismDivider dashed inset />
 
         <div class="agent-config__group">
-          <div class="agent-config__group-title">API 供应商</div>
-          <p class="muted agent-config__hint">
-            选择本 Agent 使用的模型供应商；「跟随全局默认配置」使用设置页 API 中的全局默认。
-          </p>
+          <template v-if="effectiveApi?.label">
+            <div class="agent-config__group-title">当前会话 · {{ effectiveApi.label }}</div>
+            <p class="agent-config__hint">{{ effectiveApi.scope }}</p>
+            <template v-if="hasOverride">
+              <NeumorphismButton class="agent-config__follow" variant="glass" :size="30" @click="followAgent">
+                立即跟随 Agent 默认模型
+              </NeumorphismButton>
+              <p v-if="clearFailed" role="alert">切换请求未发送，请检查连接后重试。</p>
+              <p class="muted agent-config__hint">仅清除本会话的覆盖，使用已保存的默认模型，无需点保存。</p>
+            </template>
+          </template>
+          <div class="agent-config__group-title">Agent 默认 API 供应商</div>
+          <p class="muted agent-config__hint">保存后影响所有跟随此 Agent 的会话，不改变单独指定的模型。</p>
           <NeumorphismSelect
             :model-value="apiProfile"
             :options="apiProviderOptions"
