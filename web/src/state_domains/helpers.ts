@@ -8,18 +8,86 @@ export function truncate(text: string, max: number): string {
   return text.length <= max ? text : text.slice(0, max) + '…';
 }
 
+/** 工具入参进时间线的字符上限（与 Core `timeline_text.rs` 的 `TOOL_INPUT_MAX_CHARS` 对齐）。 */
+export const TOOL_INPUT_MAX_CHARS = 2000;
+/** 工具出参进时间线的字符上限（与 Core `TOOL_OUTPUT_MAX_CHARS` 对齐）。 */
+export const TOOL_OUTPUT_MAX_CHARS = 4000;
+
+/** 按码点截断、保留换行（`truncate` 按 UTF-16 单元且不保换行）。 */
+export function truncateKeepLines(text: string, max: number): string {
+  const normalized = text.replace(/\r\n/g, '\n').replace(/\s+$/, '');
+  const chars = Array.from(normalized);
+  return chars.length <= max ? normalized : chars.slice(0, max).join('') + '…';
+}
+
+/** 折叠空白 + 按码点截断（等价于 Core 的 `truncate_one_line`）。 */
+function truncateOneLine(text: string, max: number): string {
+  const collapsed = oneLine(text);
+  const chars = Array.from(collapsed);
+  return chars.length <= max ? collapsed : chars.slice(0, max).join('') + '…';
+}
+
+/** 敏感键（与 Core `is_sensitive_timeline_key` 同口径）：这些键的值不显示。 */
+const SENSITIVE_TIMELINE_KEYS = [
+  'api_key',
+  'apikey',
+  'token',
+  'password',
+  'secret',
+  'authorization',
+  'access_key',
+  'private_key',
+];
+
+function isSensitiveTimelineKey(key: string): boolean {
+  const lowered = key.toLowerCase();
+  return SENSITIVE_TIMELINE_KEYS.some((needle) => lowered.includes(needle));
+}
+
+/** JSON 叶子值的显示文本（与 Core `summarize_json_leaf` 同口径）。 */
+function summarizeJsonLeaf(value: unknown): string {
+  if (typeof value === 'string') return truncateOneLine(value, 80);
+  if (value === null) return 'null';
+  if (typeof value === 'boolean' || typeof value === 'number') return String(value);
+  if (Array.isArray(value)) return `[${value.length} 项]`;
+  if (typeof value === 'object') return `{${Object.keys(value as object).length} 项}`;
+  return String(value);
+}
+
+/** 对象入参的摘要：`{k=v · k=v}`（最多 8 个字段，与 Core 同口径）。 */
+function summarizeToolObject(entries: [string, unknown][], max: number): string {
+  const body = entries
+    .slice(0, 8)
+    .map(([key, value]) => `${key}=${isSensitiveTimelineKey(key) ? '[已隐藏]' : summarizeJsonLeaf(value)}`)
+    .join(' · ');
+  const compact = `{${body}}`;
+  const chars = Array.from(compact);
+  return chars.length <= max ? compact : chars.slice(0, max).join('') + '…';
+}
+
+/**
+ * 工具入参摘要（与 Core 的 `summarize_tool_input` 同口径——实时事件与历史
+ * 回放必须长得一样，否则刷新一下同一次调用就换了措辞）。
+ *
+ * - 带字符串 `command` 字段（bash / bash-exec 等 shell 命令）：直接给命令
+ *   原文、保留换行——`{command=…}` 摘要会把多行命令压成一行、截到 120 字，
+ *   展开卡里读不出命令长什么样；
+ * - 其余对象：`{k=v · k=v}` 短摘要；
+ * - 不是 JSON：保留换行的原文。
+ */
 export function summarizeArguments(argumentsJson: string): string {
   try {
-    const value = JSON.parse(argumentsJson) as Record<string, unknown>;
-    if (typeof value !== 'object' || value === null) return '';
-    return Object.entries(value)
-      .map(([key, val]) => {
-        const text = typeof val === 'string' ? val : JSON.stringify(val);
-        return `${key}=${truncate(oneLine(text), 120)}`;
-      })
-      .join(' ');
+    const value = JSON.parse(argumentsJson) as unknown;
+    if (typeof value === 'object' && value !== null && !Array.isArray(value)) {
+      const record = value as Record<string, unknown>;
+      if (typeof record['command'] === 'string') {
+        return truncateKeepLines(record['command'], TOOL_INPUT_MAX_CHARS);
+      }
+      return summarizeToolObject(Object.entries(record), TOOL_INPUT_MAX_CHARS);
+    }
+    return truncateKeepLines(argumentsJson, TOOL_INPUT_MAX_CHARS);
   } catch {
-    return truncate(oneLine(argumentsJson), 200);
+    return truncateKeepLines(argumentsJson, TOOL_INPUT_MAX_CHARS);
   }
 }
 

@@ -621,4 +621,71 @@ describe('WorkRunGroup', () => {
     expect(wrapper.find('.work-run-group__download').exists()).toBe(true);
     wrapper.unmount();
   });
+
+  // ── 入参 / 出参块（2026-12 可读性）────────────────────────────────────
+
+  it('bash 出参剥掉与入参重复的 $ 命令回显；命令与输出分块、保留换行', async () => {
+    const command = 'cd /tmp && ls\n echo done';
+    const wrapper = mount(WorkRunGroup, {
+      props: {
+        items: [
+          tool({
+            key: 'b1',
+            input: command,
+            output: `$ ${command}\nfile-a\nfile-b\n`,
+          }),
+        ],
+      },
+    });
+    await wrapper.find('.work-run-group__chip--tool').trigger('click');
+    const blocks = wrapper.findAll('.tool-text-block');
+    expect(blocks).toHaveLength(2);
+    // 入参块：命令原文（多行，不压成一行）
+    expect(blocks[0].text()).toBe(command);
+    // 出参块：剥掉回显，只剩真正的输出
+    expect(blocks[1].text()).toBe('file-a\nfile-b');
+    expect(blocks[1].text()).not.toContain('$ cd /tmp');
+    wrapper.unmount();
+  });
+
+  it('旧历史的 {command=…} 摘要对不上回显时原样显示（不猜）', async () => {
+    const wrapper = mount(WorkRunGroup, {
+      props: { items: [tool({ input: '{command=ls}', output: '$ ls\nfile-a' })] },
+    });
+    await wrapper.find('.work-run-group__chip--tool').trigger('click');
+    const blocks = wrapper.findAll('.tool-text-block');
+    expect(blocks[1].text()).toContain('$ ls');
+    wrapper.unmount();
+  });
+
+  it('悬停提示带入参首行（label 缺省时），同一排的 bash chip 分得清', () => {
+    const wrapper = mount(WorkRunGroup, {
+      props: {
+        items: [
+          tool({ key: 'a', input: 'git status' }),
+          tool({ key: 'b', input: 'git log --oneline -3' }),
+        ],
+      },
+    });
+    const chips = wrapper.findAll('.work-run-group__chip');
+    expect(chips[0].attributes('title')).toContain('git status');
+    expect(chips[1].attributes('title')).toContain('git log --oneline -3');
+    wrapper.unmount();
+  });
+
+  it('长输出折叠：默认只显示前 20 行，展开后显示全文', async () => {
+    const out = Array.from({ length: 30 }, (_, i) => `o-${i + 1}`).join('\n');
+    const wrapper = mount(WorkRunGroup, {
+      props: { items: [tool({ name: 'read_file', input: '/tmp/x', output: out })] },
+    });
+    await wrapper.find('.work-run-group__chip--tool').trigger('click');
+    const blocks = wrapper.findAll('.tool-text-block');
+    const outBlock = blocks[blocks.length - 1];
+    expect(outBlock.find('.tool-text-block__pre').text()).toBe(
+      Array.from({ length: 20 }, (_, i) => `o-${i + 1}`).join('\n'),
+    );
+    await outBlock.find('.tool-text-block__more').trigger('click');
+    expect(outBlock.find('.tool-text-block__pre').text()).toBe(out);
+    wrapper.unmount();
+  });
 });

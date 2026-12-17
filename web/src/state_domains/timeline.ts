@@ -1,6 +1,6 @@
 import type { AppState, DisplayMessage, MsgRole } from '../state';
 import type { TimelineMessage } from '../protocol';
-import { bounded } from './helpers';
+import { bounded, TOOL_OUTPUT_MAX_CHARS } from './helpers';
 // ── timeline helpers ───────────────────────────────────────────────────────
 
 export function pushMessage(state: AppState, msg: DisplayMessage) {
@@ -456,7 +456,7 @@ export function finishToolMessage(
     target = findRunningTool(state.trunk, toolName, toolCallId);
   }
   if (target && target.tool) {
-    target.tool.output = bounded(result, 4000);
+    target.tool.output = bounded(result, TOOL_OUTPUT_MAX_CHARS);
     target.tool.status = failed ? 'failed' : 'succeeded';
     // 总耗时：core 随 ToolResult 上报（毫秒）。
     target.tool.elapsedMs = elapsedMs;
@@ -470,7 +470,7 @@ export function finishToolMessage(
     tool: {
       name: toolName,
       input: '',
-      output: bounded(result, 4000),
+      output: bounded(result, TOOL_OUTPUT_MAX_CHARS),
       status: failed ? 'failed' : 'succeeded',
       toolCallId: toolCallId || undefined,
       elapsedMs: typeof elapsedMs === 'number' ? elapsedMs : undefined,

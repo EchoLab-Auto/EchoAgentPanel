@@ -2,8 +2,8 @@
 //! 连续工作条目条（2026-10 一般化；前身 ToolRunGroup 仅处理工具调用）：
 //! **工具调用与思考（推理）统一为一排小圆角矩形 chip**——同一套通用排布，
 //! 横向扩展、空间不足自动换行；点击 chip 在其下方浮现具体内容卡片：
-//! - 工具：名称 / 状态 / 耗时 + 入参出参（原 ToolRunGroup 行为不变）；
-//! - 思考：正文由 `ReasoningText` 播放（打字机 / 真流式钉底 + 字数）。
+//! - 工具：名称 / 状态 / 耗时 + 入参出参（`ToolTextBlock`：换行保留、复制、
+//!   长文本折叠、bash 高亮；bash 出参剥掉 `$ <命令>` 回显）；
 //!
 //! 自动开合策略（原两组件的语义在此合流，单一"打开项"）：
 //! - 工具运行中不自动展开（行保持紧凑）；全部结束且有失败 → 自动展开首个失败项；
@@ -16,7 +16,7 @@ import ToolIcon from './ToolIcon.vue';
 import PanelIcon from './PanelIcon.vue';
 import ReasoningText from './ReasoningText.vue';
 import ElapsedText from './ElapsedText.vue';
-
+import ToolTextBlock from './ToolTextBlock.vue';
 /** 工具调用条目（原 ToolRunItem，字段不变）。 */
 export interface ToolWorkItem {
   kind: 'tool';
@@ -342,7 +342,47 @@ function durationVisible(item: ToolWorkItem | null): boolean {
   if (!item) return false;
   return typeof item.elapsedMs === 'number' || typeof item.startedAtMs === 'number';
 }
-// ── 子代理：文案与状态 ───────────────────────────────────────────────
+
+// ── 入参 / 出参块（2026-12 可读性）：bash 的显示规整 ──────────────────
+/** 入参块折叠阈值（行）：多数命令 1 行，超 12 行的长脚本默认折起来。 */
+const TOOL_INPUT_MAX_LINES = 12;
+/** 出参块折叠阈值（行）：超 20 行的输出默认折叠（此前是 220px 小滚动框）。 */
+const TOOL_OUTPUT_MAX_LINES = 20;
+
+/**
+ * 入参块的高亮语言：只有 `bash` 会给命令原文（其它工具是 `{k=v}` 摘要，高亮
+ * 没意义）。`bash-exec` 的入参仍是摘要（带 session_id），不在此列。
+ */
+function toolInputLang(item: ToolWorkItem): string {
+  return item.name === 'bash' ? 'bash' : '';
+}
+
+/**
+ * 出参块显示的文本：**剥掉 bash 开头的 `$ <命令>` 回显**。
+ *
+ * Core 的 bash 工具把 `$ {cmd}\n` 放在结果最前面（`coding.rs`），命令本身
+ * 已经在入参块里原样展示——不剥就变成同一条命令看两遍、真输出被挤下去。
+ * 只在回显与入参**逐字一致**时剥（旧历史里的入参是 `{command=…}` 摘要，对不
+ * 上就保持原样，不猜）。
+ */
+function toolOutputText(item: ToolWorkItem): string {
+  const out = item.output ?? '';
+  if (item.name !== 'bash' || !item.input) return out;
+  const echo = `$ ${item.input}\n`;
+  return out.startsWith(echo) ? out.slice(echo.length) : out;
+}
+
+/** 当前展开的工具的出参文本（剥回显 + 去尾空白）；空 = 不渲染出参块。 */
+const openToolOutputText = computed(() => {
+  const item = openToolItem.value;
+  return item ? toolOutputText(item).replace(/\s+$/, '') : '';
+});
+
+/** 悬停提示里的入参预览：第一行最多 60 字（同一行里多个 bash 才分得清）。 */
+function inputPreview(item: ToolWorkItem): string {
+  const first = (item.input ?? '').split('\n')[0]?.trim() ?? '';
+  return first.length > 60 ? `${first.slice(0, 59)}…` : first;
+}
 /** 运行/成功/失败 状态文案。 */
 function subagentLabel(item: SubagentWorkItem): string {
   if (item.running) return '子代理运行中';
@@ -381,6 +421,12 @@ function chipActive(item: WorkRunItem): boolean {
 function titleOf(item: WorkRunItem): string {
   if (item.kind === 'tool') {
     const parts = [item.label ?? item.name];
+    // 没有显式 label 的工具（bash / read_file …）：悬停补一段入参首行，
+    // 同一排多个同类 chip 才分得清哪次是哪次（label 已带任务摘要的不重复）。
+    if (!item.label) {
+      const preview = inputPreview(item);
+      if (preview) parts.push(preview);
+    }
     if (item.status) parts.push(STATUS_LABEL[item.status] ?? item.status);
     // 悬停文案只写**终值**耗时：运行中的读秒在 chip 角标与详情头（`ElapsedText`），
     // 若这里也读秒，title 属性会随 50ms tick 反复改写（父组件已不 tick）。
@@ -519,8 +565,20 @@ function ariaOf(item: WorkRunItem): string {
             {{ STATUS_LABEL[openToolItem.status] ?? openToolItem.status }}
           </span>
         </div>
-        <pre v-if="openToolItem.input" class="work-run-group__pre work-run-group__pre--input">{{ openToolItem.input }}</pre>
-        <pre v-if="openToolItem.output" class="work-run-group__pre work-run-group__pre--output">{{ openToolItem.output }}</pre>
+        <ToolTextBlock
+          v-if="openToolItem.input"
+          :text="openToolItem.input"
+          variant="input"
+          :lang="toolInputLang(openToolItem)"
+          :max-lines="TOOL_INPUT_MAX_LINES"
+        />
+        <ToolTextBlock
+          v-if="openToolOutputText"
+          :text="openToolOutputText"
+          variant="output"
+          :failed="openToolItem.status === 'failed'"
+          :max-lines="TOOL_OUTPUT_MAX_LINES"
+        />
         <!-- 出参里的媒体链接（`share_file`）：`<pre>` 不会渲染 Markdown，
              所以这里给一排可点的下载项，别让用户对着裸 URL 干瞪眼。 -->
         <div
