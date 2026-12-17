@@ -102,6 +102,21 @@ function toolCall(opts: { session?: string; branch?: string } = {}) {
   } as unknown as BackendEvent;
 }
 
+function agentNarration(
+  content: string,
+  opts: { session?: string; branch?: string; timestamp?: number } = {},
+) {
+  return {
+    AgentNarration: {
+      session_id: opts.session ?? SID,
+      branch_id: opts.branch ?? BRANCH,
+      content,
+      timestamp: opts.timestamp ?? 1_700_000_000,
+      team_id: 'Alice',
+    },
+  } as unknown as BackendEvent;
+}
+
 const outputs = (): DisplayMessage[] => state.trunk.filter((m) => m.role === 'backend');
 const reasonings = (): DisplayMessage[] => state.trunk.filter((m) => m.role === 'reasoning');
 
@@ -265,5 +280,44 @@ describe('取消/错误冻结', () => {
       Notice: { session_id: 'local:workspace:other', ok: true, message: '已压缩 120 条事件' },
     } as unknown as BackendEvent);
     expect(state.toasts.length).toBe(before);
+  });
+});
+
+describe('中间叙述（AgentContentDelta → AgentNarration 对账）', () => {
+  // 2026-12 根治：同一步里「正文 + 工具调用」的正文到达全量终值
+  //（AgentNarration）后要收敛成普通 backend 行；Core 同时把它落盘
+  //（SessionEvent::Narration）并进时间线投影，刷新后派生历史里才仍有这一条。
+  it('全量到达按 entry 收敛流式行（不建重复行、不改活动相位）', () => {
+    dispatch(contentDelta('接下来重写 '), null, 'backend:s:b:1');
+    dispatch(contentDelta('actor.py'), null, 'backend:s:b:1');
+    expect(outputs()).toHaveLength(1);
+    expect(outputs()[0].streamState).toBe('streaming');
+
+    dispatch(agentNarration('接下来重写 actor.py'), null, 'backend:s:b:1');
+    expect(outputs()).toHaveLength(1);
+    expect(outputs()[0].content).toBe('接下来重写 actor.py');
+    expect(outputs()[0].streamState).toBeUndefined();
+  });
+
+  it('叙述之后工具调用不会把它再冻结；下一步增量新建一行', () => {
+    dispatch(contentDelta('接下来重写 actor.py'), null, 'backend:s:b:1');
+    dispatch(agentNarration('接下来重写 actor.py'), null, 'backend:s:b:1');
+    dispatch(toolCall());
+    // 已收敛为终值（streamState 清空），ToolCall 的 freezeStreams 不会再改它。
+    expect(outputs()).toHaveLength(1);
+    expect(outputs()[0].streamState).toBeUndefined();
+    expect(outputs()[0].content).toBe('接下来重写 actor.py');
+
+    dispatch(contentDelta('接下来修改 env_isaac.py'), null, 'backend:s:b:2');
+    expect(outputs()).toHaveLength(2);
+    expect(outputs()[1].content).toBe('接下来修改 env_isaac.py');
+    expect(outputs()[1].streamState).toBe('streaming');
+  });
+
+  it('无流式行（非流式路径）时整段插入，时间取事件自带的时间戳', () => {
+    dispatch(agentNarration('整段中间叙述', { timestamp: 1_700_000_123 }));
+    expect(outputs()).toHaveLength(1);
+    expect(outputs()[0].content).toBe('整段中间叙述');
+    expect(outputs()[0].time).toBe(1_700_000_123);
   });
 });

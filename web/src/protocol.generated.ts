@@ -266,7 +266,20 @@ branch_id: string,
 /**
  * 本段增量文本（上游已脱敏）。
  */
-delta: string, } } | { "AgentReasoningDelta": { session_id: string, team_id?: string | null, branch_id: string, delta: string, } } | { "AgentOutput": { session_id: string, team_id?: string | null, content: string, branch_id?: string | null, } } | { "AgentCompleted": { session_id: string, } } | { "SessionUpdated": { session: SessionInfo, } } | { "ActiveTurnsSnapshot": { 
+delta: string, } } | { "AgentReasoningDelta": { session_id: string, team_id?: string | null, branch_id: string, delta: string, } } | { "AgentNarration": { session_id: string, team_id?: string | null, 
+/**
+ * 归属分支（与本 turn 的 `AgentReasoning` 同值）。
+ */
+branch_id: string, 
+/**
+ * 全量正文（= 该步模型输出的 text content）。
+ */
+content: string, 
+/**
+ * 产出时刻（Unix 秒）：时间线投影与历史派生共用同一值，保证两侧
+ * `(role, time)` 一致（面板据此把两条认成同一条、不重复显示）。
+ */
+timestamp: number, } } | { "AgentOutput": { session_id: string, team_id?: string | null, content: string, branch_id?: string | null, } } | { "AgentCompleted": { session_id: string, } } | { "SessionUpdated": { session: SessionInfo, } } | { "ActiveTurnsSnapshot": { 
 /**
  * 当前正在执行 turn 的会话 id 列表。
  */

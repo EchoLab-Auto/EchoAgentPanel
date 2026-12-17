@@ -2101,6 +2101,26 @@ export function reduce(state: AppState, event: BackendEvent, entry?: string): Ap
       pruneSessionHistory(state, key);
       return state;
     }
+    case 'AgentNarration': {
+      const e = (event as { AgentNarration: { session_id: string; branch_id: string; content: string; timestamp?: number; team_id?: string | null } }).AgentNarration;
+      // 一步的「中间叙述」全量（同一步里「正文 + 工具调用」的那段正文）。
+      //
+      // 与 `AgentOutput` 同构，但**不改活动相位**：回合还在继续（最终回答还
+      // 没到）。先按 entry 对账把流式行换成全量文本；无流式行（非流式路径）
+      // 则整段插入。Core 侧把它落盘（`SessionEvent::Narration`）并进时间线
+      // 投影，所以刷新后派生历史里仍有这一条——此前它只活在实时流式窗口，
+      // 刷新后气泡消失、原先被它隔开的工作行连成大组并被折叠（2026-12 根治）。
+      if (belongsToActiveTeam(state, e.team_id, evtCore(e))) {
+        if (!settleStream(state, 'backend', e.session_id, e.branch_id ?? null, e.content, entry)) {
+          const time = e.timestamp && e.timestamp > 0 ? e.timestamp : Math.floor(Date.now() / 1000);
+          pushTo(state, 'backend', e.content, time, {
+            sessionId: e.session_id,
+            animate: true,
+          });
+        }
+      }
+      return state;
+    }
     case 'AgentOutput': {
       const e = (event as { AgentOutput: { session_id: string; content: string; branch_id: string | null; team_id?: string | null } }).AgentOutput;
       // 正式回答仅当属于当前 team 时进主时间线（跨 agent 不串显）。
