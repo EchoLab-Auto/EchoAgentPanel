@@ -2297,6 +2297,16 @@ function quickRestartModule(p: ModuleInfo) {
 }
 
 /**
+ * 运行期**重载模块配置**（`ReloadModules`）：重读 `modules.toml` 并与当前
+ * 模块集对账——新增的起、删掉的停、只改配置的热替换、改了启动形态的停旧
+ * 起新（不重启 Core）。结果由 Core 以 `Notice` 回执（全局 toast）+ 重发
+ * `ModulesList`（清单随之刷新）。
+ */
+function reloadModules() {
+  sendCommand('ReloadModules', moduleCoreEffective.value ?? undefined);
+}
+
+/**
  * 模块的**配置来源层**（`modules.toml` / `base.toml · layer 0`）。
  *
  * 空串 = 配置未提及（编译内置的缺省行为）。这条信息来自 Core 的分层合成，
@@ -2822,6 +2832,14 @@ watch(
           :size="26"
           aria-label="展示形态"
         />
+        <button
+          type="button"
+          class="caps-chip"
+          title="重读 modules.toml 并与当前模块集对账：新增的起、删掉的停、只改配置的热替换、改了启动形态的停旧起新（不重启 Core）"
+          @click="reloadModules"
+        >
+          重载模块配置
+        </button>
       </div>
 
       <!-- 面板分类的二级菜单（2026-11）：概览 / 外观 / 安全。

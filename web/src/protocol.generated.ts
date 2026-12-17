@@ -66,7 +66,7 @@ context_window_tokens?: number | null,
  * Some(name) = 使用全局供应商池 `[agent].api_profiles` 中的该 profile）。
  * 保存在 `[agent.teams.{id}].api_profile`，运行期即时重建该 persona 的 provider。
  */
-api_profile?: string | null, } } | { "DeleteTeam": { id: string, } } | { "RestartModule": { id: string, } } | { "RequestContext": { team_id?: string | null, session_id?: string | null, } } | { "CancelRequestedWork": { session_id: string, all: boolean, 
+api_profile?: string | null, } } | { "DeleteTeam": { id: string, } } | { "RestartModule": { id: string, } } | "ReloadModules" | { "RequestContext": { team_id?: string | null, session_id?: string | null, } } | { "CancelRequestedWork": { session_id: string, all: boolean, 
 /**
  * 目标 agent（None/未指定 = 默认 agent）。
  * 取消必须路由到 turn 实际所在的 agent：self-coding 的 turn 在

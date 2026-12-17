@@ -626,6 +626,14 @@ describe('SettingsView 模块工作台', () => {
     expect(mgmtRow.find('.module-restart-btn').exists()).toBe(false);
   });
 
+  it('「重载模块配置」按钮：发 ReloadModules（运行期对账 modules.toml，不重启 Core）', async () => {
+    const wrapper = await openCategory('模块');
+    const btn = wrapper.findAll('.caps-chip').find((c) => c.text() === '重载模块配置');
+    expect(btn).toBeTruthy();
+    await btn!.trigger('click');
+    expect(vi.mocked(sendCommand).mock.calls.map((c) => c[0])).toContain('ReloadModules');
+  });
+
   it('装配失败的模块不给行内重启按钮（没有可重载的实例）', async () => {
     state.modules = state.modules.map((p) =>
       p.id === 'echo-agent.adapter.qq' ? { ...p, state: 'failed' } : p,
