@@ -99,6 +99,8 @@ registerPanelExtension(definePanelExtension({
     badge: ({ sessionId }) => 0,
   }],
   overlays: [{ id: 'manage', label: '示例管理', component: ExamplePanel }],
+  // 对话内嵌卡片：按工具调用接管渲染（见下）
+  inlineTools: [{ id: 'ask', matches: (tool) => tool.name === 'ask_me', component: ExamplePanel }],
   railCards(teamId) { /* 返回动态卡片、门控、标题、计数 */ return []; },
   hooks: {
     setup(context) { /* 安装响应式 watcher */ },
@@ -127,6 +129,13 @@ registerPanelExtension(definePanelExtension({
 `extension:<id>:<itemId>`，mainViews 是 `ext:<id>:<viewId>`。扩展复用 Panel 的 Vue、
 ui-frame、弹层互斥、卡片拖动/折叠和布局持久化；数据请求与业务能力门控由扩展自己
 负责。
+
+`inlineTools` 是第五个插槽（**对话内嵌卡片**）：扩展用 `matches(tool)` 认领某类
+工具调用，被认领的那条**不进「工作条目」chip 组**，而是在它在对话流里的位置直接
+渲染 `component`（壳把 `tool` / `sessionId` / `teamId` / `core` 作为 props 传入）。
+适合"模型在等你做决定"这类交互——问题属于对话本身，回答之后也该留在原处，
+而不是弹一个关掉就找不到的覆盖层。壳只问「这次工具调用你领吗」，不认识任何
+业务词汇：组件自己从模块投影里取细粒度状态、自己发回答命令。
 
 
 ## 数据通路与门控

@@ -6,6 +6,7 @@ import {
   overlayId,
   ownsInstanceUi,
   panelEntryActions,
+  panelInlineTool,
   panelOverlays,
   panelRailCardIds,
   panelRailCards,
@@ -94,6 +95,34 @@ describe('Panel UI 扩展注册表', () => {
     const context = { teamId: 'alix', sessionId: 'local:tui::local_user', core: null };
     expect(panelEntryActions(context)).toEqual([]);
     expect(panelOverlays()).toHaveLength(1);
+  });
+
+  it('对话内嵌卡片：inlineTools 认领工具调用（第一个认领的赢）', () => {
+    registerPanelExtension({
+      id: 'example.ask',
+      inlineTools: [
+        {
+          id: 'broken',
+          matches: () => {
+            throw new Error('boom');
+          },
+          component,
+        },
+        { id: 'ask', matches: (tool) => tool.name === 'ask_me', component },
+      ],
+    });
+    expect(panelInlineTool({ name: 'other_tool' })).toBeNull();
+    const hit = panelInlineTool({ name: 'ask_me', status: 'running', input: '{}' });
+    expect(hit?.extensionId).toBe('example.ask');
+    expect(hit?.renderer.id).toBe('ask');
+    expect(hit?.renderer.component).toBe(component);
+    // 第一个扩展认领后不再问后面的
+    registerPanelExtension({
+      id: 'example.ask2',
+      inlineTools: [{ id: 'ask', matches: () => true, component }],
+    });
+    expect(panelInlineTool({ name: 'ask_me' })?.extensionId).toBe('example.ask');
+    expect(panelInlineTool({ name: 'something_else' })?.extensionId).toBe('example.ask2');
   });
 
   it('拒绝重复或非法扩展 id', () => {

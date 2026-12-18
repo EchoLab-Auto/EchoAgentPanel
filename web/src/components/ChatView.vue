@@ -18,6 +18,7 @@ import {
   onMounted,
   ref,
   watch,
+  type Component,
 } from 'vue';
 import { lazy, preloadLazy } from '../lazy';
 import NeumorphismButton from '@echolab-auto/ui-frame/components/NeumorphismButton';
@@ -41,7 +42,13 @@ import { formatTime, toChatMessage, type ChatMessageWithImages } from '../chat-a
 import AgentSwitcher from './AgentSwitcher.vue';
 import { sessionScopedKey, teamKey } from '../keys';
 import { isInstanceModuleKind, teamModuleEnabled, teamToolAvailable } from '../capabilities';
-import { ownsInstanceUi, panelLinkAction, panelToolPresentation } from '../extensions/registry';
+import {
+  ownsInstanceUi,
+  panelInlineTool,
+  panelLinkAction,
+  panelToolPresentation,
+  type PanelInlineTool,
+} from '../extensions/registry';
 import MessageItem from './MessageItem.vue';
 import { composerCornerSpan, composerOutline, toClipPath } from '../utils/squircle';
 import WorkRunGroup, { type WorkRunItem } from './WorkRunGroup.vue';
@@ -1737,6 +1744,14 @@ watch(
 // 自动展开首个失败项；思考播放中自动展开、播完自动收起（见 WorkRunGroup）。
 type ChatRow =
   | { kind: 'single'; message: ChatMessage }
+  | {
+      /** 内嵌工具卡片（2026-12）：扩展认领的工具调用整条在对话流里渲染成卡片。 */
+      kind: 'inline-tool';
+      key: string;
+      message: ChatMessageWithImages;
+      tool: PanelInlineTool;
+      component: Component;
+    }
   | { kind: 'work-group'; key: string; items: WorkRunItem[] };
 
 /**
@@ -1810,6 +1825,41 @@ const buildWorkRow = (m: ChatMessageWithImages): WorkRunItem | null => {
 };
 
 /**
+ * 内嵌工具卡片（2026-12）：这次工具调用有没有被某个扩展**认领**成对话流里
+ * 的一张内嵌卡片（而不是并入工作 chip 组）。
+ *
+ * 与 `workRowOf` 同样的 WeakMap 缓存口径：未变消息复用渲染对象 → 只对真正
+ * 变化的工具行重新问一次扩展。
+ */
+const inlineRowCache = new WeakMap<
+  ChatMessageWithImages,
+  { tool: PanelInlineTool; component: Component } | null
+>();
+
+const inlineRowOf = (
+  m: ChatMessageWithImages,
+): { tool: PanelInlineTool; component: Component } | null => {
+  const cached = inlineRowCache.get(m);
+  if (cached !== undefined) return cached;
+  const tool = m.tool;
+  let built: { tool: PanelInlineTool; component: Component } | null = null;
+  if (m.role === 'tool' && tool) {
+    const view: PanelInlineTool = {
+      name: tool.name,
+      input: tool.input,
+      output: tool.output,
+      status: tool.status,
+      elapsedMs: tool.elapsedMs,
+      time: m.time ? formatTime(m.time) : undefined,
+    };
+    const hit = panelInlineTool(view);
+    if (hit) built = { tool: view, component: hit.renderer.component };
+  }
+  inlineRowCache.set(m, built);
+  return built;
+};
+
+/**
  * 行对象缓存（2026-10 性能修复，P0 第二步）：**让没变化的行保持引用恒等**。
  *
  * 上一步（`workRowOf` 的 WeakMap）只稳住了**条目**（`WorkRunItem`），但
@@ -1840,9 +1890,21 @@ const messageRows = computed<ChatRow[]>(() => {
   // 可比。
   type Segment =
     | { kind: 'single'; message: ChatMessageWithImages }
+    | {
+        kind: 'inline';
+        message: ChatMessageWithImages;
+        tool: PanelInlineTool;
+        component: Component;
+      }
     | { kind: 'work'; items: WorkRunItem[] };
   const segments: Segment[] = [];
   for (const m of messages.value) {
+    // 扩展认领的内嵌工具卡片：独立成行（**不**并入工作 chip 组）。
+    const inline = inlineRowOf(m);
+    if (inline) {
+      segments.push({ kind: 'inline', message: m, tool: inline.tool, component: inline.component });
+      continue;
+    }
     const item = workRowOf(m);
     if (!item) {
       segments.push({ kind: 'single', message: m });
@@ -1856,6 +1918,25 @@ const messageRows = computed<ChatRow[]>(() => {
   const rows: ChatRow[] = [];
   const seen = new Set<string>();
   for (const seg of segments) {
+    if (seg.kind === 'inline') {
+      const key = `inline:${String(seg.message.id)}`;
+      seen.add(key);
+      const prev = rowCache.get(key);
+      if (prev && prev.kind === 'inline-tool' && prev.message === seg.message) {
+        rows.push(prev);
+      } else {
+        const row: ChatRow = {
+          kind: 'inline-tool',
+          key,
+          message: seg.message,
+          tool: seg.tool,
+          component: seg.component,
+        };
+        rowCache.set(key, row);
+        rows.push(row);
+      }
+      continue;
+    }
     if (seg.kind === 'single') {
       const key = String(seg.message.id);
       seen.add(key);
@@ -1888,7 +1969,7 @@ const messageRows = computed<ChatRow[]>(() => {
 });
 
 function rowKey(row: ChatRow): string {
-  return row.kind === 'work-group' ? row.key : String(row.message.id);
+  return row.kind === 'single' ? String(row.message.id) : row.key;
 }
 
 /**
@@ -2401,6 +2482,24 @@ function mediaSrc(img: string): string {
           class="chat-view__item"
           @download="downloadMedia"
         />
+        <!-- 内嵌工具卡片（2026-12）：扩展认领的工具调用在对话流里直接渲染成
+             一张卡片（不弹覆盖层）。壳只传"这次工具调用 + 身份上下文"，内容
+             由扩展组件自己画。 -->
+        <template v-else-if="row.kind === 'inline-tool'">
+          <div
+            v-memo="[row]"
+            class="chat-view__item chat-view__item--inline"
+            :class="{ 'chat-view__item--enter': row.message.animate }"
+          >
+            <component
+              :is="row.component"
+              :tool="row.tool"
+              :session-id="props.sessionId"
+              :team-id="props.activeTeamId ?? null"
+              :core="state.activeRegion ?? null"
+            />
+          </div>
+        </template>
         <template v-else-if="row.kind === 'single'">
           <div
             v-memo="[row]"
@@ -3002,6 +3101,17 @@ function mediaSrc(img: string): string {
      （2026-09-30 修复：此前为 block，对齐失效导致全部左对齐固定宽）。 */
   display: flex;
   flex-direction: column;
+}
+
+/* 内嵌工具卡片（2026-12）：扩展认领的工具调用在对话流里直接成为一张卡片。
+   与 agent 消息同侧（靠左）、宽度随内容（上限 = 消息列的 88%，与气泡同口径）——
+   它不是气泡所以宽度由内容决定，短卡片不该被拉满整列。 */
+.chat-view__item--inline {
+  margin: 3px 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  max-width: 88%;
 }
 
 /* 空态占位（行模型自组后由面板提供）；加载三态：转圈 + 文案垂直堆叠 */

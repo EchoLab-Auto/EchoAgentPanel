@@ -114,6 +114,45 @@ export interface PanelRailCard {
   componentProps?: Record<string, unknown>;
 }
 
+/**
+ * 一次工具调用的展示信息（壳从时间线消息里取出，**不含任何业务词汇**）。
+ *
+ * 壳只给"这段时间线里发生过一次叫 X 的工具、入参/出参/状态是什么"——
+ * 认不认识 X、要不要接管渲染，是扩展的回答。
+ */
+export interface PanelInlineTool {
+  name: string;
+  input?: string;
+  output?: string | null;
+  /** 工具状态（`running` / `succeeded` / `failed` / `unknown`）。 */
+  status?: string;
+  elapsedMs?: number;
+  time?: string;
+}
+
+/**
+ * 对话内嵌卡片（2026-12）：**某类工具调用的展示形态**由扩展接管。
+ *
+ * ## 为什么是"接管渲染"而不是"弹覆盖层"
+ *
+ * 覆盖层（`overlays`）是浮在会话之上的弹窗——适合"看一眼就关"的列表/表单；
+ * 而"模型在等你回答"这件事本身是对话的一部分：问题在对话流里什么位置出现、
+ * 回答之后长什么样，都该留在原处（而不是弹窗、关掉就找不到）。所以这类工具
+ * 不进「工作条目」chip 组，而是在它那条工具消息的位置上直接渲染一张卡片。
+ *
+ * 壳只问一句「这次工具调用你领吗」（`matches`），领了就渲染 `component`，
+ * 并把 `tool` / `sessionId` / `teamId` / `core` 作为 props 交给它。组件自己
+ * 从模块的投影（`ModuleEvent` / `ModuleInvokeResult`）里拿细粒度状态、自己
+ * 发回答命令——壳不认识提问、选项、答案任何一个词。
+ */
+export interface PanelInlineToolRenderer {
+  /** 扩展内稳定 id。 */
+  id: string;
+  /** 返 true = 这次工具调用由本扩展的 `component` 内嵌渲染。 */
+  matches(tool: PanelInlineTool): boolean;
+  component: Component;
+}
+
 export interface PanelExtensionHooks {
   /** 在 App 建立活动 team/session ref 后执行，可安装 watcher。 */
   setup?(context: PanelAppContext): void;
@@ -189,6 +228,8 @@ export interface PanelExtension {
   overlays?: PanelOverlay[];
   /** 主区视图：顶栏可切换的一级视图（见 [`PanelMainView`]）。 */
   mainViews?: PanelMainView[];
+  /** 对话内嵌卡片：按工具调用接管渲染（见 [`PanelInlineToolRenderer`]）。 */
+  inlineTools?: PanelInlineToolRenderer[];
   /** 扩展提供的稳定卡片槽位，用于即使用户暂无数据也保留布局。 */
   railCardSlots?: string[];
   /** 动态卡片：可用于按 team/session 计算门控、标题和计数。 */
@@ -446,6 +487,28 @@ export function acceptPanelEvent(event: unknown): boolean {
     }
   }
   return true;
+}
+
+/**
+ * 问扩展"这次工具调用要不要内嵌卡片渲染"（第一个认领的赢；`null` = 没人领，
+ * 调用方按普通工具行 / 工作 chip 组渲染）。
+ *
+ * 与 [`panelToolPresentation`] 的分工：那个是"工具行的标签与图标"（呈现），
+ * 这个是"整条工具调用的展示形态"（接管渲染）。
+ */
+export function panelInlineTool(
+  tool: PanelInlineTool,
+): { extensionId: string; renderer: PanelInlineToolRenderer } | null {
+  for (const extension of extensions.value) {
+    for (const renderer of extension.inlineTools ?? []) {
+      try {
+        if (renderer.matches(tool)) return { extensionId: extension.id, renderer };
+      } catch (error) {
+        console.error(`[panel-extension:${extension.id}] inlineTools.matches failed`, error);
+      }
+    }
+  }
+  return null;
 }
 
 export function overlayId(extensionId: string, id: string): string {
