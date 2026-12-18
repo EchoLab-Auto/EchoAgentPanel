@@ -245,3 +245,94 @@ describe('设置 → 模块：卸载', () => {
     expect(uninstall).toBeUndefined();
   });
 });
+
+describe('设置 → 模块：安装方式', () => {
+  beforeEach(() => {
+    state.modulesByCore = {};
+    state.moduleInstall = null;
+    state.modules = [
+      mod({
+        id: 'echo-agent.checklist',
+        name: '任务清单',
+        tag: 'outside',
+        builtin: false,
+        runtime: 'subprocess',
+        repo_origin: 'external',
+        state: 'ready',
+        install: {
+          kind: 'git',
+          detail: 'https://github.com/EchoLab-Auto/agent-module-checklist.git',
+          branch: 'main',
+          installed_at: 1_700_000_000,
+        },
+      }),
+      mod({ id: 'echo-agent.tools.builtin', name: '内置工具集', builtin: true }),
+    ];
+    state.teams = [
+      { id: 'alix', name: 'Alix', enabled: true, sessions: 0, enabled_modules: [] },
+    ] as unknown as typeof state.teams;
+    vi.mocked(sendCommand).mockClear();
+  });
+
+  it('面板安装的模块：详情头部直接显示安装方式（Git 仓库 + URL + 分支）', async () => {
+    const wrapper = await openModules();
+    const row = wrapper.findAll('.caps-skill-item').find((r) => r.text().includes('任务清单'))!;
+    await row.trigger('click');
+    await wrapper.vm.$nextTick();
+
+    const meta = wrapper.find('.module-install-meta');
+    expect(meta.exists()).toBe(true);
+    expect(meta.text()).toContain('安装方式');
+    expect(meta.text()).toContain('Git 仓库');
+    expect(meta.text()).toContain('https://github.com/EchoLab-Auto/agent-module-checklist.git');
+    expect(meta.text()).toContain('分支 main');
+  });
+
+  it('技术信息里的「安装方式」行：面板安装的有来源，内置模块写未通过面板安装', async () => {
+    const wrapper = await openModules();
+
+    // 面板安装的模块
+    let row = wrapper.findAll('.caps-skill-item').find((r) => r.text().includes('任务清单'))!;
+    await row.trigger('click');
+    await wrapper.vm.$nextTick();
+    let infoTitle = wrapper
+      .findAll('.detail-section__title')
+      .find((t) => t.text().includes('技术信息'))!;
+    await infoTitle.trigger('click');
+    const rowsGit = wrapper.findAll('.skill-source__row').map((r) => r.text());
+    expect(rowsGit.some((t) => t.includes('安装方式') && t.includes('Git 仓库'))).toBe(true);
+
+    // 内置模块：没有 install 字段
+    row = wrapper.findAll('.caps-skill-item').find((r) => r.text().includes('内置工具集'))!;
+    await row.trigger('click');
+    await wrapper.vm.$nextTick();
+    infoTitle = wrapper
+      .findAll('.detail-section__title')
+      .find((t) => t.text().includes('技术信息'))!;
+    if (!wrapper.find('.skill-source').exists()) await infoTitle.trigger('click');
+    const rowsBuiltin = wrapper.findAll('.skill-source__row').map((r) => r.text());
+    expect(rowsBuiltin.some((t) => t.includes('安装方式') && t.includes('未通过面板安装'))).toBe(true);
+    expect(wrapper.find('.module-install-meta').exists()).toBe(false);
+  });
+
+  it('安装方式文案：本地文件夹 / 二进制包 / 上传 各有标签', async () => {
+    state.modules = [
+      mod({
+        id: 'echo-agent.a',
+        name: 'A 模块',
+        tag: 'outside',
+        builtin: false,
+        runtime: 'subprocess',
+        repo_origin: 'external',
+        state: 'ready',
+        install: { kind: 'dir', detail: '/root/src/agent-module-a', branch: null, installed_at: 1_700_000_100 },
+      }),
+    ];
+    const wrapper = await openModules();
+    const row = wrapper.findAll('.caps-skill-item').find((r) => r.text().includes('A 模块'))!;
+    await row.trigger('click');
+    await wrapper.vm.$nextTick();
+    expect(wrapper.find('.module-install-meta').text()).toContain('本地文件夹');
+    expect(wrapper.find('.module-install-meta').text()).toContain('/root/src/agent-module-a');
+  });
+});

@@ -2340,6 +2340,50 @@ async function uninstallModule(p: ModuleInfo) {
   sendCommand({ UninstallModule: { id: p.id } }, moduleCoreEffective.value ?? undefined);
 }
 
+// ── 模块安装方式（`ModuleInfo.install`：面板「添加模块」的安装记录）──
+/**
+ * 安装方式的人读标签（`ModuleInfo.install.kind`）。
+ *
+ * 未知值原样返回——新 Core 加了安装方式时，界面宁可显示原始码也不要变成空白。
+ */
+const MODULE_INSTALL_KIND_LABELS: Record<string, string> = {
+  dir: '本地文件夹',
+  git: 'Git 仓库',
+  package: '二进制包',
+  upload: '上传的二进制包',
+};
+function moduleInstallKindLabel(kind: string): string {
+  return MODULE_INSTALL_KIND_LABELS[kind] ?? (kind || '未知方式');
+}
+
+/**
+ * 安装方式一句话：「本地文件夹 · /path」「Git 仓库 · https://…（分支 main）」
+ * 「二进制包 · /path.tar.gz」「上传的二进制包 · x.tar.gz」。
+ *
+ * 空串 = 不是经面板安装的（内置模块 / 手写 modules.toml 的条目；旧 Core 也不
+ * 发 `install` 字段）。
+ */
+function moduleInstallSummary(p: ModuleInfo): string {
+  const install = p.install;
+  if (!install) return '';
+  const label = moduleInstallKindLabel(install.kind ?? '');
+  const detail = (install.detail ?? '').trim();
+  const branch = (install.branch ?? '').trim();
+  const head = detail ? `${label} · ${detail}` : label;
+  return branch ? `${head}（分支 ${branch}）` : head;
+}
+
+/** 安装时间（unix 秒 → 本地时间字符串；0 / 缺失 = 空串）。 */
+function moduleInstalledAt(p: ModuleInfo): string {
+  const seconds = p.install?.installed_at ?? 0;
+  if (!seconds) return '';
+  try {
+    return new Date(seconds * 1000).toLocaleString(undefined, { hour12: false });
+  } catch {
+    return '';
+  }
+}
+
 /**
  * 模块的**配置来源层**（`modules.toml` / `base.toml · layer 0`）。
  *
@@ -4117,6 +4161,13 @@ watch(
 
             <p class="skill-detail__desc">{{ selectedModule.description || '（无描述）' }}</p>
 
+            <!-- 安装方式（只有面板「添加模块」装的才有）：直接摆在详情头部，不必展开技术信息 -->
+            <div v-if="selectedModule.install" class="module-install-meta">
+              <span class="muted">安装方式</span>
+              <code class="module-def-path" :title="moduleInstallSummary(selectedModule)">{{ moduleInstallSummary(selectedModule) }}</code>
+              <span v-if="moduleInstalledAt(selectedModule)" class="muted">· {{ moduleInstalledAt(selectedModule) }}</span>
+            </div>
+
             <!-- 装配失败：与「用户主动禁用」区分开（两者 enabled 都是 false） -->
             <div v-if="moduleMountError(selectedModule)" class="module-mount-error">
               <PanelIcon name="warning" size="sm" tone="err" />
@@ -4233,6 +4284,20 @@ watch(
                 <div class="skill-source__row">
                   <span class="muted">来源</span>
                   <code>{{ MODULE_ORIGIN_LABELS[moduleOrigin(selectedModule)] }}</code>
+                </div>
+                <!-- 安装方式：面板「添加模块」装的显示方式 + 详情 + 时间；否则如实说没有记录 -->
+                <div class="skill-source__row">
+                  <span class="muted">安装方式</span>
+                  <code
+                    v-if="moduleInstallSummary(selectedModule)"
+                    class="module-def-path"
+                    :title="moduleInstallSummary(selectedModule)"
+                  >{{ moduleInstallSummary(selectedModule) }}</code>
+                  <code v-else class="muted">未通过面板安装（内置或手写 modules.toml）</code>
+                </div>
+                <div v-if="moduleInstalledAt(selectedModule)" class="skill-source__row">
+                  <span class="muted">安装时间</span>
+                  <code>{{ moduleInstalledAt(selectedModule) }}</code>
                 </div>
                 <!-- 运行态：**总是**给一行。空 state（进程内）写「未观测」而不是
                      省略——省略会被读成"正常"，而实际情况是面板没证据。 -->
@@ -5202,6 +5267,16 @@ watch(
 /* 定义文件 / 启动命令：长路径允许折行（不撑破详情栏） */
 .module-def-path {
   word-break: break-all;
+}
+/* 详情头部：安装方式（只有面板「添加模块」装的模块才有这一行） */
+.module-install-meta {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 4px 0 2px;
+  font-size: 12px;
+  line-height: 1.5;
 }
 .module-mount-error strong {
   display: block;

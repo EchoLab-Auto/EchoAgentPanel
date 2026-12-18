@@ -1293,7 +1293,32 @@ pending_services: Array<string>,
 /**
  * 订阅的事件名（`Contribution::Events` 的进程内等价物；空 = 不订阅）。
  */
-subscribed_events: Array<string>, };
+subscribed_events: Array<string>, 
+/**
+ * **面板安装信息**（`InstallModule` 的记录）：只有经面板「添加模块」安装的
+ * 模块才有；内置模块与手写 `modules.toml` 的条目 = `None`。
+ *
+ * 旧 Core 不发该字段 → `None`，Panel 显示「未通过面板安装」。
+ */
+install?: ModuleInstallInfo | null, };
+export type ModuleInstallInfo = { 
+/**
+ * 安装方式：`dir`（本地文件夹）/ `git`（Git 仓库）/ `package`（二进制包
+ * 路径）/ `upload`（上传的二进制包）。
+ */
+kind: string, 
+/**
+ * 来源详情：本地路径 / 仓库 URL / 包路径 / 上传文件名。
+ */
+detail: string, 
+/**
+ * git 分支 / 标签（仅 `kind = "git"` 有值）。
+ */
+branch?: string | null, 
+/**
+ * 安装时间（unix 秒）。
+ */
+installed_at: number, };
 export type WorkspaceConversationInfo = { 
 /**
  * 稳定 id（slug；工作区内唯一，不含 `/`）。
