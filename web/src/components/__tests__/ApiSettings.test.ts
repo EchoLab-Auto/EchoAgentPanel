@@ -833,4 +833,46 @@ describe('ApiSettings 模型清单', () => {
     expect(wrapper.text()).toContain('可用 2 个模型');
     wrapper.unmount();
   });
+
+  it('进设置页自动拉一次：有密钥的 profile 各发一条 RefreshApiModels', async () => {
+    const wrapper = mount(ApiSettings);
+    await nextTick();
+    const names = vi
+      .mocked(sendCommand)
+      .mock.calls.map((c) => c[0] as unknown)
+      .filter((c) => commandName(c) === 'RefreshApiModels')
+      .map((c) => (c as { RefreshApiModels: { name: string } }).RefreshApiModels.name);
+    expect(names).toContain('deepseek');
+    // openai 那条 api_key_set=false → 不发（发了只会拿到「还没配置 API Key」）
+    expect(names).not.toContain('openai');
+    wrapper.unmount();
+  });
+
+  it('保存配置后自动拉一次模型清单（等 ApiConfigUpdated 回播后再发）', async () => {
+    const wrapper = mount(ApiSettings);
+    await nextTick();
+    vi.mocked(sendCommand).mockClear();
+
+    await openFirstEdit(wrapper);
+    await saveButton(wrapper).trigger('click');
+
+    // 还没回播：刷新不能抢在 Core 落盘之前发
+    const before = vi.mocked(sendCommand).mock.calls.map((c) => commandName(c[0]));
+    expect(before).toContain('UpdateApiConfig');
+    expect(before).not.toContain('RefreshApiModels');
+
+    // Core 回播 ApiConfigUpdated（测试里等价于替换 state.api 引用）
+    state.api = { ...state.api! };
+    await nextTick();
+    await nextTick();
+
+    const refresh = vi
+      .mocked(sendCommand)
+      .mock.calls.map((c) => c[0] as unknown)
+      .find((c) => commandName(c) === 'RefreshApiModels') as
+      | { RefreshApiModels: { name: string } }
+      | undefined;
+    expect(refresh?.RefreshApiModels.name).toBe('deepseek');
+    wrapper.unmount();
+  });
 });

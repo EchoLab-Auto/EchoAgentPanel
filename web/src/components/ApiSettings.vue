@@ -300,9 +300,16 @@ let pendingFields: {
 let renameTimer: ReturnType<typeof setTimeout> | null = null;
 /** 改名的本地错误提示（超时等；Core 失败会回 Error 事件自行展示） */
 const renameError = ref('');
-/** 表单打开时的字段基线（判断"有无字段改动"；不含 apiKey——空=保持） */
 let formBaseline = '';
 
+/**
+ * 保存成功后要自动拉一次模型清单的目标名（null = 无）。
+ *
+ * 保存点击时记下，等 Core 的 `ApiConfigUpdated` 回播（= 配置已落盘）后再在
+ * `watch(api)` 里发 `RefreshApiModels`：提前发的话 Core 的池还没更新，拉到的
+ * 可能仍是旧配置。
+ */
+let pendingModelRefresh: string | null = null;
 /** 当前表单字段值（提交载荷）。 */
 function currentFormPayload() {
   return {
@@ -423,6 +430,7 @@ function openEdit(profile: ApiProfile) {
   formBaseline = baselineKey(currentFormPayload());
   renameError.value = '';
   clearRenamePending();
+  pendingModelRefresh = null;
 }
 
 function openAdd() {
@@ -450,6 +458,7 @@ function openAdd() {
   formBaseline = baselineKey(currentFormPayload());
   renameError.value = '';
   clearRenamePending();
+  pendingModelRefresh = null;
 }
 
 function closeForm() {
@@ -667,6 +676,8 @@ onMounted(() => {
   requestChatGptStatus();
   // 通道能力表：设置页一打开就拉一次（Core 的静态知识，只在打开时取）。
   sendCommand('QueryApiChannels');
+  // 模型清单：进设置页自动给每条可刷新的 profile 拉一次（2026-12 用户要求）。
+  autoRefreshModels();
 });
 watch(isChatGptProvider, (chatgpt) => {
   if (chatgpt) requestChatGptStatus();
@@ -799,6 +810,36 @@ function refreshModels() {
   refreshingModels.value = name;
   modelRefreshError.value; // 触碰一下让 lint 知道它在模板里被读
   sendCommand({ RefreshApiModels: { name } });
+}
+
+/**
+ * 这条 profile 能不能拉模型清单（与「刷新模型列表」按钮同口径）。
+ *
+ * 两个条件：通道提供列表接口（Core 的通道能力表），以及需要密钥的通道已填
+ * 密钥。表还没到（老 Core / 首帧）按"支持"处理，与 `canRefreshModels` 一致。
+ */
+function canListModelsFor(profile: { provider: string; api_key_set: boolean }): boolean {
+  const spec = specFor(channelTable.value, profile.provider);
+  if (spec && spec.supports_model_list === false) return false;
+  if (spec && spec.api_key?.used === false) return true; // 不需要密钥（如 Ollama）
+  return profile.api_key_set;
+}
+
+/**
+ * 自动拉一次模型清单（2026-12 用户要求）：进设置页时给每条可刷新的 profile
+ * 各拉一次；保存某条配置后也给它拉一次。
+ *
+ * 只发命令、不在这里等结果：成功随 `ApiProfilesUpdated` 进池，失败落
+ * `ApiModels.error`（与手动刷新同一条路）。
+ */
+function autoRefreshModels(names?: string[]) {
+  const profiles = state.api?.profiles ?? [];
+  const targets = names ?? profiles.map((p) => p.name);
+  for (const name of targets) {
+    const profile = profiles.find((p) => p.name === name);
+    if (!profile || !canListModelsFor(profile)) continue;
+    sendCommand({ RefreshApiModels: { name } });
+  }
 }
 
 // 结果到达（无论成败）→ 解除 loading。成功时清单已随 `ApiProfilesUpdated`
@@ -1117,6 +1158,7 @@ function saveForm() {
   if (formMode.value === 'add') {
     const name = profileName.value.trim();
     if (!name) return;
+    pendingModelRefresh = name;
     sendUpdate(name, currentFormPayload());
     apiKey.value = '';
     // 保存成功（core 回推 ApiConfigUpdated）后由下方 watch 收起表单
@@ -1129,6 +1171,7 @@ function saveForm() {
   if (!to) return;
   if (to === from) {
     // 未改名：原单步保存语义。
+    pendingModelRefresh = from;
     sendUpdate(from, currentFormPayload());
     apiKey.value = '';
     return;
@@ -1157,6 +1200,10 @@ watch(api, () => {
   if (formMode.value === 'none') return;
   if (pendingRename.value) return;
   closeForm();
+  // 保存成功（配置已落盘）→ 自动拉一次这条配置的模型清单（2026-12 用户要求）。
+  const target = pendingModelRefresh;
+  pendingModelRefresh = null;
+  if (target !== null) autoRefreshModels([target]);
 });
 
 // profiles 列表变化：
@@ -1174,6 +1221,7 @@ watch(
       editingProfile.value = pending.to;
       editName.value = pending.to;
       if (fieldsChangedSinceOpen() && fields) {
+        pendingModelRefresh = pending.to;
         sendUpdate(pending.to, fields);
         apiKey.value = '';
       } else {
