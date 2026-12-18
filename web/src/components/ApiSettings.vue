@@ -2149,29 +2149,8 @@ watch(
   width: 100%;
 }
 /* 测试结果中的复制按钮（失败时附带的复制入口） */
-.api-summary-result-copy,
 .profile-test-copy {
   flex: 0 0 auto;
-}
-/* 摘要卡余额行 */
-.api-summary-balance {
-  margin-top: 6px;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-.api-summary-balance__amount {
-  font-size: 14px;
-  font-weight: 700;
-  font-variant-numeric: tabular-nums;
-}
-.api-summary-balance.ok .api-summary-balance__amount {
-  color: var(--panel-ok);
-}
-.api-summary-balance.fail .api-summary-balance__amount {
-  color: var(--panel-err);
-  font-size: 12px;
-  font-weight: 400;
 }
 .api-remote-import {
   margin: 8px 0;

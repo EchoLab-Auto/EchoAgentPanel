@@ -50,10 +50,6 @@ export function resetFailoverState(): void {
   if (typeof window !== 'undefined') window.localStorage.removeItem(ENABLE_KEY);
 }
 
-export function failoverSwitchingTo(): string | null {
-  return switchingTo;
-}
-
 /** 是否启用自动转移（UI 设置可关；默认 true）。 */
 export function failoverEnabled(): boolean {
   // Vue 的响应式依赖：读写都走响应式 state（设置页改动立即生效）。
@@ -65,12 +61,6 @@ export function setFailoverEnabled(enabled: boolean): void {
   state.failoverEnabled = enabled;
   if (typeof window === 'undefined') return;
   window.localStorage.setItem(ENABLE_KEY, enabled ? '1' : '0');
-}
-
-/** 从 localStorage 恢复开关（`store` 初始值调用一次）。 */
-export function loadFailoverEnabled(): boolean {
-  if (typeof window === 'undefined') return true;
-  return window.localStorage.getItem(ENABLE_KEY) !== '0';
 }
 
 export function primaryFailedTimes(primary: string): number {

@@ -5667,14 +5667,6 @@ watch(
   background: var(--panel-err);
 }
 
-/* 受保护项：行内锁标记占位（与开关同宽，保持行对齐） */
-.caps-lock {
-  display: inline-flex;
-  align-items: center;
-  opacity: 0.7;
-  cursor: help;
-}
-
 /* 模块详情：成员 chips（点击跳转到工具/技能分类并选中） */
 .module-members {
   display: flex;

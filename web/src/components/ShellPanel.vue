@@ -220,15 +220,6 @@ watch(shellTailSignature, () => {
 }
 .shell-head__sub { margin: 2px 0 0; font-size: 11px; color: var(--nm-text-secondary); }
 .shell-head__actions { display: flex; align-items: center; gap: 8px; }
-.shell-workdir {
-  background: var(--nm-bg-color);
-  border: 1px solid var(--nm-border-color);
-  border-radius: 8px;
-  color: var(--nm-text-primary);
-  padding: 6px 10px;
-  font-size: 12px;
-  width: 240px;
-}
 .shell-empty { color: var(--nm-text-secondary); font-size: 13px; padding: 20px 0; }
 
 /* 会话卡片 */
@@ -241,20 +232,6 @@ watch(shellTailSignature, () => {
   background: var(--nm-surface-raised);
   padding: 12px;
 }
-.shell-card__head {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 12px;
-}
-.shell-dot {
-  width: 8px; height: 8px; border-radius: 50%;
-  background: var(--panel-ok);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--panel-ok) 18%, transparent);
-}
-.shell-card__id { font-weight: 700; font-family: var(--nm-font-mono, monospace); }
-.shell-card__meta { color: var(--nm-text-secondary); font-size: 11px; }
-.shell-card__spacer { flex: 1; }
 
 /* 终端 */
 .shell-terminal {

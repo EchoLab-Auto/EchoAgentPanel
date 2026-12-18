@@ -114,12 +114,6 @@ export async function panelIsEmbedded(): Promise<boolean> {
   return (await panelIdentity()).embedded === true;
 }
 
-/** 测试注入：清空能力缓存与节流表。 */
-export function resetDiscoveryState(): void {
-  identityCache = null;
-  lastAttempt.clear();
-}
-
 /** 规范化地址：`ws://host:port` 去掉尾部斜杠，便于去重。 */
 export function normalizeUrl(url: string | null | undefined): string {
   if (!url) return '';

@@ -437,10 +437,6 @@ export function panelLinkAction(href: string, context: PanelSlotContext): boolea
   return false;
 }
 
-export function panelCanConfigureSessionApi(session: SessionInfo): boolean {
-  return extensions.value.some((extension) => extension.hooks?.canConfigureSessionApi?.(session));
-}
-
 export function acceptPanelEvent(event: unknown): boolean {
   for (const extension of extensions.value) {
     try {

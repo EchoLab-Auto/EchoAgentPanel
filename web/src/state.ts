@@ -37,8 +37,6 @@ import { scopedKey, sessionKey, sessionScopedKey, teamKey } from './keys';
 export type { SessionInfo } from './protocol';
 import { acceptPanelEvent, panelCancelSessionWork, panelCoreRemoved, panelSessionBusy, panelToolPresentation } from './extensions/registry';
 
-export const TRUNK_SESSION_ID = 'trunk';
-
 /** 运行区域的展示名（缺省回落上游名）。 */
 /** failover 初始值（见 `failoverEnabled` 字段注释；放这里避免
  *  `store` ↔ `failover` 循环 import）。 */
@@ -95,16 +93,6 @@ export function coreDisplay(
   };
 }
 
-/** 某 team id 出现在哪些 core 上（去重；null = 单上游/未标注）。 */
-export function teamCores(state: AppState, teamId: string): Array<string | null> {
-  const out: Array<string | null> = [];
-  for (const t of state.teams) {
-    if (t.id !== teamId) continue;
-    const c = t.core ?? null;
-    if (!out.includes(c)) out.push(c);
-  }
-  return out;
-}
 export function coreForTeam(
   state: AppState,
   teamId: string,
@@ -2937,7 +2925,3 @@ export function pushToast(state: AppState, text: string, kind: Toast['kind']) {
   }
 }
 
-export function dismissToast(state: AppState, id: number) {
-  const index = state.toasts.findIndex((toast) => toast.id === id);
-  if (index >= 0) state.toasts.splice(index, 1);
-}

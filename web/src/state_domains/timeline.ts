@@ -713,7 +713,3 @@ export function patchToolMessageAt(
     tool: tool.toolCallId ? { ...tool } : { ...tool, toolCallId: existing.tool?.toolCallId },
   };
 }
-
-export function loadTimeline(state: AppState, messages: TimelineMessage[]) {
-  state.trunk = toDisplayMessages(messages);
-}

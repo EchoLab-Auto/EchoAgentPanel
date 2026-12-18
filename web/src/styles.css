@@ -251,46 +251,11 @@ html[data-panel-bg='on'] .chat-view__list {
 .app { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; }
 
 /* ── top bar ── */
-.topbar {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 8px 14px;
-  background: var(--nm-surface-raised);
-  border-bottom: 1px solid var(--nm-border-subtle);
-  flex: 0 0 auto;
-}
 .brand { font-weight: 700; }
 .topbar-actions { margin-left: auto; display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
 
 /* ── layout ── */
 .layout { position: relative; display: flex; flex: 1 1 auto; min-height: 0; }
-
-/* ── ui-frame 凸起卡片的头部与内容辅助样式 ── */
-.sidebar-card { flex: 0 0 auto; }
-.sidebar-card-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 12px 14px;
-  cursor: pointer;
-  user-select: none;
-}
-.sidebar-card-head:hover { background: var(--panel-hover); }
-.sidebar-card-title {
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--nm-text-secondary);
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-/* 尺寸由 PanelIcon 的 `:size` 决定（12 档），这里只管颜色与不收缩——
-   原来写的是 font-size: 11px（管 ▾/▸ 这个字符的，换成图标后没有意义）。 */
-.sidebar-card-caret { color: var(--nm-text-secondary); flex: 0 0 auto; }
-.sidebar-card-body { padding: 4px 12px 12px; }
 
 .main {
   flex: 1 1 auto;
@@ -319,65 +284,7 @@ html[data-panel-bg='on'] .chat-view__list {
   overflow: hidden;
 }
 
-/* ── 实例 ── */
-.instance-item {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 6px 8px;
-  border-radius: 6px;
-  margin-bottom: 2px;
-}
-.instance-item:hover { background: var(--panel-hover); }
-.instance-name { font-weight: 600; }
-.instance-id { color: var(--nm-text-secondary); font-size: 12px; }
-.instance-actions { margin-left: auto; display: flex; gap: 4px; }
-
-/* ── 会话分组与 tag ── */
-.session-group { margin-bottom: 6px; }
-.session-group-title {
-  font-size: 11px;
-  font-weight: 600;
-  color: var(--nm-text-secondary);
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  padding: 4px 0 2px;
-}
-.session-item {
-  display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  gap: 2px;
-  padding: 6px 8px;
-  border-radius: 6px;
-  margin-bottom: 2px;
-  border-left: 3px solid transparent;
-  cursor: pointer;
-}
-.session-item:hover { background: var(--panel-hover); }
-.session-item.active {
-  border-left-color: var(--panel-accent);
-  background: var(--panel-accent-soft);
-}
-.session-title { font-weight: 600; display: flex; justify-content: space-between; align-items: center; }
-.session-preview {
-  color: var(--nm-text-secondary);
-  font-size: 12px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.session-busy { color: var(--panel-accent); }
-.session-tag {
-  display: inline-block;
-  font-size: 10px;
-  padding: 0 5px;
-  border-radius: 8px;
-  margin-right: 6px;
-  font-weight: 600;
-  color: #fff;
-  vertical-align: 1px;
-}
+/* ── 会话 tag（SessionSwitcher 动态类名 `tag-<key>` 使用）── */
 .tag-global { background: #64748b; }
 .tag-local { background: #0ea5e9; }
 .tag-other { background: #8b5cf6; }
@@ -391,41 +298,10 @@ html[data-panel-bg='on'] .chat-view__list {
   font-size: 10px;
   margin-left: 6px;
 }
-.branch-tab-list { padding: 4px 0; }
-.branch-tab {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 5px 8px;
-  margin: 3px 0;
-  border: 1px solid var(--nm-border-color);
-  border-radius: 6px;
-  cursor: pointer;
-  font-size: 12px;
-}
-.branch-tab:hover { border-color: var(--panel-accent); }
-.branch-tab.active { border-color: var(--panel-accent); background: var(--panel-accent-soft); }
-.branch-tab-spinner {
-  flex: 0 0 auto;
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--panel-warn);
-  animation: branch-pulse 1s ease-in-out infinite;
-}
-@keyframes branch-pulse {
-  0%, 100% { opacity: 1; }
-  50% { opacity: 0.35; }
-}
-.branch-tab-task { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-
 /* ── panels ── */
 .panel { flex: 1 1 auto; overflow-y: auto; padding: 14px 18px; }
 .panel-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
 .panel-head h2, .panel h3 { margin: 6px 0; }
-.panel-section { margin-bottom: 18px; }
-.panel-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
-
 /* ── 任务卡片 ── */
 .task-card {
   border: 1px solid var(--nm-border-color);
@@ -458,95 +334,6 @@ html[data-panel-bg='on'] .chat-view__list {
   word-break: break-word;
   margin: 4px 0;
 }
-
-/* ── 悬浮清单（左侧边栏底部，不随滚动） ── */
-.checklist-float {
-  position: sticky;
-  bottom: 0;
-  margin-top: 0;
-  z-index: 3;
-}
-.checklist-float-head {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 12px 14px;
-  cursor: pointer;
-  user-select: none;
-}
-.checklist-float-head:hover { background: var(--panel-hover); }
-.checklist-float-title {
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--nm-text-secondary);
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-}
-.checklist-float-count {
-  background: var(--panel-accent);
-  color: #fff;
-  border-radius: 9px;
-  padding: 0 6px;
-  font-size: 10px;
-  margin-left: 2px;
-}
-.checklist-float-caret { margin-left: auto; color: var(--nm-text-secondary); font-size: 11px; }
-.checklist-float-body {
-  /* 两行写法：新版浏览器用 dvh（跟随地址栏收展，不会比可见区高一个工具条），
-     旧浏览器落到 vh。与外壳的 `var(--app-h, 100dvh)` 是同一套口径。 */
-  max-height: 40vh;
-  max-height: 40dvh;
-  overflow-y: auto;
-  padding: 4px 12px 12px;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-.checklist-float-empty { font-size: 12px; padding: 4px 0; }
-.checklist-card {
-  border: 1px solid var(--nm-border-color);
-  border-radius: 8px;
-  padding: 10px 12px;
-  background: var(--nm-surface-raised);
-}
-.checklist-head { display: flex; justify-content: space-between; }
-.checklist-name { font-weight: 700; }
-.checklist-progress { color: var(--nm-text-secondary); }
-/* global 聚合视图的来源标签（core · 人格 · 会话）：同名清单可辨归属。 */
-.checklist-source {
-  font-size: 11px;
-  color: var(--nm-text-secondary);
-  margin-top: 2px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-/* 未同步标记（旧 Core 无权威快照协议）：只声明、不伪装——数据仍展示。 */
-.checklist-unsynced {
-  align-self: flex-start;
-  font-size: 11px;
-  padding: 1px 8px;
-  border-radius: 999px;
-  color: var(--nm-text-secondary);
-  border: 1px dashed var(--nm-border-color);
-}
-.checklist-name.archived { color: var(--nm-text-secondary); }
-.checklist-archived-tag { font-size: 11px; font-weight: 400; }
-.checklist-bar { height: 6px; background: var(--panel-hover); border-radius: 3px; margin: 6px 0; }
-.checklist-bar-fill { height: 100%; background: var(--panel-ok); border-radius: 3px; }
-/* 清单行：图标列 + 文本（图标基线对齐，替代 ☑/☐ 字符） */
-.checklist-item {
-  padding: 2px 0;
-  display: flex;
-  align-items: flex-start;
-  gap: var(--nm-icon-size-xs);
-}
-.checklist-item__icon { margin-top: 1px; }
-.checklist-item__text { min-width: 0; }
-/* 完成态：color 由父级传播，删除线必须落在**文本**元素上——
-   text-decoration 不会穿透 flex 子项的块级格式化上下文（图标不该被划掉）。 */
-.checklist-item.done { color: var(--nm-text-secondary); }
-.checklist-item.done .checklist-item__text { text-decoration: line-through; }
 
 /* ── 设置表单 ── */
 .settings-form label {
@@ -631,17 +418,6 @@ html[data-panel-bg='on'] .chat-view__list {
   font-weight: 600;
 }
 .field-hint { margin-top: 4px; font-size: 12px; line-height: 1.4; }
-.profile-item {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 6px 0;
-  border-bottom: 1px solid var(--nm-border-subtle);
-}
-.profile-name { font-weight: 600; display: flex; align-items: center; gap: 6px; }
-.profile-actions { margin-left: auto; display: flex; gap: 4px; }
-.profile-new { margin-top: 10px; }
-
 /* ── 上下文分块可视化 ── */
 .ctx-summary { margin-bottom: 10px; }
 .ctx-summary-stats {
@@ -759,16 +535,6 @@ html[data-panel-bg='on'] .chat-view__list {
   word-break: break-all;
 }
 
-/* ── 帮助表 ── */
-.help-table { width: 100%; border-collapse: collapse; }
-.help-table th, .help-table td {
-  text-align: left;
-  padding: 6px 8px;
-  border-bottom: 1px solid var(--nm-border-subtle);
-  font-size: 13px;
-}
-.help-table code { background: var(--panel-hover); padding: 1px 6px; border-radius: 4px; }
-
 /* ── 杂项 ── */
 .muted { color: var(--nm-text-secondary); }
 hr { border: none; border-top: 1px solid var(--nm-border-subtle); margin: 14px 0; }
@@ -781,47 +547,6 @@ hr { border: none; border-top: 1px solid var(--nm-border-subtle); margin: 14px 0
    这里用 html 前缀提到 0,2,1 更稳，顺序无关）。 */
 html[data-panel-bg='on'] .panel-layout.nm-layout {
   background: transparent;
-}
-/* ── API 设置：编辑上下文横幅 ── */
-.edit-banner {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 8px 12px;
-  border: 1px solid var(--nm-border-subtle);
-  border-radius: 10px;
-  background: var(--nm-bg-color);
-  margin-bottom: 12px;
-}
-.edit-banner.editing {
-  border-color: var(--panel-accent);
-  background: var(--panel-accent-soft);
-}
-.edit-banner-label {
-  font-size: 11px;
-  color: var(--nm-text-secondary);
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-}
-.edit-banner-target {
-  font-weight: 600;
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.edit-banner-cancel {
-  flex: 0 0 auto;
-}
-.profiles-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin: 6px 0;
-}
-.profiles-head h3 {
-  margin: 0;
 }
 
 /* ── API 连通性测试 ── */
@@ -863,9 +588,6 @@ html[data-panel-bg='on'] .panel-layout.nm-layout {
   font-variant-numeric: tabular-nums;
   opacity: 0.8;
 }
-.profile-item {
-  flex-wrap: wrap;
-}
 .profile-test {
   flex-basis: 100%;
   font-size: 11px;
@@ -888,15 +610,6 @@ html[data-panel-bg='on'] .panel-layout.nm-layout {
   text-overflow: ellipsis;
   white-space: nowrap;
   flex: 1;
-}
-
-/* 减少动态效果（全局兜底）：边栏卡片的无限脉冲等装饰性动画停用——
-   逐组件过渡的降级写在各组件 scoped 样式内（styles.css 的全局规则
-   会被 scoped 选择器压过），这里只处理全局可见的循环动画。 */
-@media (prefers-reduced-motion: reduce) {
-  .branch-tab-spinner {
-    animation: none;
-  }
 }
 
 /* ═══════════════════════════════════════════════════════════════════════

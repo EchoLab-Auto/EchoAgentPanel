@@ -1547,13 +1547,6 @@ button.fed-btn:not(.nm-button) {
   font-family: inherit;
   font-size: 12px;
 }
-/* 本页没有裸的主按钮 —— 主按钮一律 NeumorphismButton variant="primary"。
-   保留这条只为未来加裸按钮时不至于没有强调档。 */
-button.fed-btn:not(.nm-button).fed-btn--primary {
-  background: var(--panel-accent);
-  color: var(--nm-text-on-primary, #fff);
-  border-color: transparent;
-}
 .fed-btn--danger {
   color: var(--panel-err);
 }
@@ -1650,12 +1643,6 @@ button.fed-btn:not(.nm-button).fed-btn--primary {
   height: 8px;
   border-radius: 50%;
   flex-shrink: 0;
-}
-.fed-dot--online {
-  background: var(--panel-ok);
-}
-.fed-dot--offline {
-  background: var(--nm-text-placeholder);
 }
 .fed-peer-main {
   flex: 1;

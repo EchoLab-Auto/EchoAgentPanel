@@ -40,7 +40,6 @@ const props = withDefaults(
 );
 
 const emit = defineEmits<{
-  selectBranch: [id: string];
   openShellDetail: [sessionId: string, core: string | null];
   /** 卡片换列（拖动或头部按钮）——由视图层做提示/持久化外的后续动作。 */
   relocate: [id: string, side: RailSide];
@@ -69,23 +68,3 @@ const cards = computed<RailCardDef[]>(() => railCardsFor(props.side, props.teamI
   </RailStack>
 </template>
 
-<style scoped>
-.rail-files {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  height: 100%;
-}
-.rail-files__manage {
-  align-self: flex-start;
-  border: none;
-  background: transparent;
-  color: var(--panel-accent);
-  font-size: 11px;
-  cursor: pointer;
-  padding: 2px 0;
-}
-.rail-files__manage:hover {
-  text-decoration: underline;
-}
-</style>

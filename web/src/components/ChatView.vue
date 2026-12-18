@@ -3609,12 +3609,6 @@ function mediaSrc(img: string): string {
   flex: 0 0 auto;
 }
 
-/* 上下文占用的内容排布：外壳（玻璃/几何/滚动）由 `SessionOverlay` 统一提供
-   （2026-10），这里只管「头部 + 可滚动分块列表」的内部结构。 */
-.overlay-narrow {
-  max-width: 640px;
-}
-
 .ctx-pane {
   display: flex;
   flex-direction: column;
