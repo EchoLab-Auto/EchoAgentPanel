@@ -127,6 +127,12 @@ export interface PanelInlineTool {
   /** 工具状态（`running` / `succeeded` / `failed` / `unknown`）。 */
   status?: string;
   elapsedMs?: number;
+  /**
+   * 工具开始执行的 epoch 毫秒（实时 = ToolCall 的 `started_at_ms`，历史回放
+   * 退化为条目秒级 `time * 1000`）。扩展要拿工具消息和自己的记录对号时用。
+   */
+  startedAtMs?: number;
+  /** 展示用的本地时刻（HH:MM:SS）。 */
   time?: string;
 }
 

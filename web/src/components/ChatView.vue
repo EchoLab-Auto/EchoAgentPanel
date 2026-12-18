@@ -1850,6 +1850,9 @@ const inlineRowOf = (
       output: tool.output,
       status: tool.status,
       elapsedMs: tool.elapsedMs,
+      // 开始时刻：实时有精确值；历史条目只有秒级 `time`，退化为 time*1000。
+      startedAtMs:
+        tool.startedAtMs ?? (typeof m.time === 'number' && m.time > 0 ? m.time * 1000 : undefined),
       time: m.time ? formatTime(m.time) : undefined,
     };
     const hit = panelInlineTool(view);
