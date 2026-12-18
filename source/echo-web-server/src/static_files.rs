@@ -99,14 +99,14 @@ pub async fn static_handler(
     // 扩展加载失败」，Core 侧清单照发、日志无异常）。这里让它们分家。
     if let Some(inner) = extensions_inner(relative) {
         if let Some((served_root, served)) = resolve_served(&extensions_root, inner).await {
-            return serve_file(&served_root, served, &headers).await;
+            return serve_file(&served_root, served, &headers, true).await;
         }
         // 升级过渡：旧部署把扩展放在 `<static_dir>/panel-extensions/` 里。
         // 回退读一次，让"只升级二进制、没搬磁盘"的部署继续能用；正式搬迁由
         // `scripts/deploy-web.sh` / `scripts/deploy-extensions.sh` 完成。
         if extensions_root != static_root {
             if let Some((served_root, served)) = resolve_served(&static_root, relative).await {
-                return serve_file(&served_root, served, &headers).await;
+                return serve_file(&served_root, served, &headers, true).await;
             }
         }
         // 扩展路径**绝不**回 SPA 壳：拿 HTML 去喂 `import()` 只会得到
@@ -121,7 +121,7 @@ pub async fn static_handler(
     // 存在的文件 / SPA shell 都要 canonicalize：符号链接可以指向根外，
     // 词法前缀检查看不见真实目标。
     if let Some((served_root, served)) = resolve_served(&static_root, relative).await {
-        return serve_file(&served_root, served, &headers).await;
+        return serve_file(&served_root, served, &headers, false).await;
     }
     // 读不到（不存在）→ SPA 兜底：未知**路由**给 app shell；但看起来是
     // 静态资源的路径（`assets/` 前缀或带非 html 扩展名）必须 404——
@@ -131,7 +131,7 @@ pub async fn static_handler(
         return missing_asset();
     }
     match resolve_served(&static_root, "index.html").await {
-        Some((served_root, served)) => serve_file(&served_root, served, &headers).await,
+        Some((served_root, served)) => serve_file(&served_root, served, &headers, false).await,
         None => not_found(),
     }
 }
@@ -253,7 +253,7 @@ fn content_hashed(path: &Path) -> bool {
 ///   重装扩展后刷新页面仍是旧界面——**新功能"不见了"**，而服务端磁盘上是新字节。
 ///   模块的 bundle 路径是编译期常量（`panel-extensions/<id>/index.js`），文件名
 ///   永远不变，只能靠每次协商 + ETag。
-fn cache_control_for(relative: &Path, content_hashed: bool) -> &'static str {
+fn cache_control_for(relative: &Path, content_hashed: bool, in_extensions: bool) -> &'static str {
     if relative.extension().and_then(|ext| ext.to_str()) == Some("html") {
         // HTML（SPA shell）禁止任何缓存：no-store 避免浏览器启发式缓存旧壳。
         return "no-store, no-cache, must-revalidate";
@@ -263,7 +263,12 @@ fn cache_control_for(relative: &Path, content_hashed: bool) -> &'static str {
         // 内容哈希文件名 → 永久强缓存；新构建换名，天然免过期。
         return "public, max-age=31536000, immutable";
     }
-    if in_assets || relative.starts_with("panel-extensions") {
+    // 模块 UI 扩展：2026-12 起扩展根是 `static_dir` 的**兄弟目录**
+    // （`extensions_dir`），`relative` 是相对扩展根算的（`<id>/index.js`），
+    // 不再带 `panel-extensions/` 前缀。只用 `relative` 判断会把它们错判成
+    // 「其它」拿 `max-age=300` —— 重装扩展后刷新仍是旧界面（2026-12 事故
+    // 复发：扩展目录搬家后判据没跟上）。`in_extensions` 由调用方按真实根给出。
+    if in_assets || in_extensions || relative.starts_with("panel-extensions") {
         // 固定名：内容随每次重建变化，名字不能变。每次都协商，ETag 让未变化时
         // 只回 304，代价很小。
         return "no-cache";
@@ -271,7 +276,12 @@ fn cache_control_for(relative: &Path, content_hashed: bool) -> &'static str {
     "public, max-age=300"
 }
 
-async fn serve_file(root: &Path, file: PathBuf, headers: &HeaderMap) -> Response {
+async fn serve_file(
+    root: &Path,
+    file: PathBuf,
+    headers: &HeaderMap,
+    in_extensions: bool,
+) -> Response {
     let metadata = match tokio::fs::metadata(&file).await {
         Ok(metadata) => metadata,
         Err(_) => return not_found(),
@@ -280,7 +290,7 @@ async fn serve_file(root: &Path, file: PathBuf, headers: &HeaderMap) -> Response
     let plain_len = metadata.len();
     let etag = etag_for(modified, plain_len);
     let relative = file.strip_prefix(root).unwrap_or(&file).to_path_buf();
-    let cache_control = cache_control_for(&relative, content_hashed(&file));
+    let cache_control = cache_control_for(&relative, content_hashed(&file), in_extensions);
 
     // 条件请求命中：304 空体（协商缓存），ETag/Cache-Control 照常回带。
     if let Some(if_none_match) = headers.get(IF_NONE_MATCH).and_then(|v| v.to_str().ok()) {
@@ -691,7 +701,7 @@ mod tests {
     /// - 带哈希分块被降级成协商 → 只是多一次 304，但会丢掉 immutable 的收益。
     #[test]
     fn cache_control_matches_url_stability() {
-        let cc = |path: &str, hashed: bool| cache_control_for(Path::new(path), hashed);
+        let cc = |path: &str, hashed: bool| cache_control_for(Path::new(path), hashed, false);
 
         // 模块 UI 扩展 bundle：固定名 → 必须每次协商。
         assert_eq!(
@@ -721,6 +731,19 @@ mod tests {
 
         // 图标等：短缓存。
         assert_eq!(cc("icons/icon-192.png", false), "public, max-age=300");
+
+        // 2026-12 回归：扩展根搬到兄弟目录后，`relative` 是相对扩展根算的
+        // （`<id>/index.js`，**没有** `panel-extensions/` 前缀）—— 必须仍判成
+        // 固定名档（no-cache），否则重装扩展后刷新仍是旧界面。
+        assert_eq!(
+            cache_control_for(Path::new("echo-agent.workspace/index.js"), false, true),
+            "no-cache",
+            "extensions_dir 下的文件必须 no-cache（不能因相对路径无前缀而掉回 max-age=300）"
+        );
+        assert_eq!(
+            cache_control_for(Path::new("echo-agent.ask-user/index.js.map"), false, true),
+            "no-cache"
+        );
     }
 
     #[test]
