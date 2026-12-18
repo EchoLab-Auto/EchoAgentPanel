@@ -1428,6 +1428,27 @@ export interface AppState {
    * `name`/`payload` 是模块与 Core 的约定，前端只当活动日志。
    */
   moduleEvents: ModuleEventEntry[];
+  /**
+   * 最近一次模块安装任务的进度（`ModuleInstallProgress`）。
+   *
+   * `null` = 本次连接还没收到过进度事件。Core 同一时刻只允许一个安装 /
+   * 卸载任务，所以单个槽位足够：后一条进度覆盖前一条。`done = true` 后仍
+   * 保留最后一条（界面显示结果文案），直到下一次任务开始。
+   */
+  moduleInstall: {
+    /** 来源描述（路径 / URL / 模块 id） */
+    source: string;
+    /** 阶段：resolve / clone / build / verify / install / reload / done */
+    stage: string;
+    /** 人读说明 */
+    message: string;
+    /** 是否已结束 */
+    done: boolean;
+    /** 结束时的成败（进行中恒为 true） */
+    ok: boolean;
+    /** 客户端首次见到这条任务的时刻（ms；用于「已等待 Ns」） */
+    startedAt: number;
+  } | null;
   /** Team 成员列表（多 agent） */
   teams: TeamInfo[];
   /**
@@ -1569,6 +1590,7 @@ export function initialState(): AppState {
     modules: [],
     modulesByCore: {},
     moduleEvents: [],
+    moduleInstall: null,
     teams: [],
     sessionApiOverridesByCore: {},
     apiPoolByCore: {},
@@ -2674,6 +2696,30 @@ export function reduce(state: AppState, event: BackendEvent, entry?: string): Ap
       // 结构化回执：成功/失败分开渲染。此前两者都走 `Error`，面板只能靠
       // 文案猜——「已启用」与「启用失败」在 UI 上是同一种提示。
       pushToast(state, e.message, e.ok ? 'success' : 'error');
+      return state;
+    }
+    case 'ModuleInstallProgress': {
+      const e = (
+        event as {
+          ModuleInstallProgress: {
+            source: string;
+            stage: string;
+            message: string;
+            done: boolean;
+            ok: boolean;
+          };
+        }
+      ).ModuleInstallProgress;
+      const prev = state.moduleInstall;
+      const sameTask = !!prev && !prev.done && prev.source === e.source;
+      state.moduleInstall = {
+        source: e.source,
+        stage: e.stage,
+        message: e.message,
+        done: e.done,
+        ok: e.ok,
+        startedAt: sameTask && prev ? prev.startedAt : Date.now(),
+      };
       return state;
     }
     case 'Notice': {

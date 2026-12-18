@@ -66,7 +66,15 @@ context_window_tokens?: number | null,
  * Some(name) = 使用全局供应商池 `[agent].api_profiles` 中的该 profile）。
  * 保存在 `[agent.teams.{id}].api_profile`，运行期即时重建该 persona 的 provider。
  */
-api_profile?: string | null, } } | { "DeleteTeam": { id: string, } } | { "RestartModule": { id: string, } } | "ReloadModules" | { "RequestContext": { team_id?: string | null, session_id?: string | null, } } | { "CancelRequestedWork": { session_id: string, all: boolean, 
+api_profile?: string | null, } } | { "DeleteTeam": { id: string, } } | { "RestartModule": { id: string, } } | "ReloadModules" | { "InstallModule": { 
+/**
+ * 来源（本地目录 / git / 二进制包路径 / 上传的二进制包）。
+ */
+source: ModuleSource, } } | { "UninstallModule": { 
+/**
+ * 模块 id。
+ */
+id: string, } } | { "RequestContext": { team_id?: string | null, session_id?: string | null, } } | { "CancelRequestedWork": { session_id: string, all: boolean, 
 /**
  * 目标 agent（None/未指定 = 默认 agent）。
  * 取消必须路由到 turn 实际所在的 agent：self-coding 的 turn 在
@@ -476,7 +484,28 @@ ok: boolean,
 /**
  * 人读说明（成功也带一句，便于 toast 直接显示）。
  */
-message: string, } } | { "ModuleInvokeResult": { 
+message: string, } } | { "ModuleInstallProgress": { 
+/**
+ * 任务来源描述（路径 / URL；前端据此展示与配对）。
+ */
+source: string, 
+/**
+ * 阶段标识：`resolve` / `clone` / `build` / `verify` / `install` /
+ * `reload` / `done`。
+ */
+stage: string, 
+/**
+ * 人读进度说明。
+ */
+message: string, 
+/**
+ * 是否已结束（成功或失败）。
+ */
+done: boolean, 
+/**
+ * 结束时的成败（`done = false` 时恒为 true）。
+ */
+ok: boolean, } } | { "ModuleInvokeResult": { 
 /**
  * 目标模块 id（回显请求里的 `module`）。
  */
@@ -942,6 +971,31 @@ name: string,
 /**
  * base64 字节。也接受 `data:<mime>;base64,` 前缀（浏览器 FileReader 的
  * 原生输出就是那种形状，前端不必先剥）。
+ */
+data: string, };
+export type ModuleSource = { "kind": "dir", 
+/**
+ * Core 所在机器上的目录路径。
+ */
+path: string, } | { "kind": "git", 
+/**
+ * 仓库 URL（https / ssh / 本地路径）。
+ */
+url: string, 
+/**
+ * 分支 / 标签（缺省 = 仓库默认分支）。
+ */
+branch?: string | null, } | { "kind": "package", 
+/**
+ * 包文件路径。
+ */
+path: string, } | { "kind": "package_upload", 
+/**
+ * 原文件名（仅用于展示与临时文件命名，不可信）。
+ */
+name: string, 
+/**
+ * base64 字节（接受 `data:...;base64,` 前缀）。
  */
 data: string, };
 export type BrowseRoot = { 

@@ -93,6 +93,7 @@ const CredentialSettings = lazy(
  * 要先怀疑这块自己。
  */
 import PanelUiExtensions from './PanelUiExtensions.vue';
+import ModuleInstallDialog from './ModuleInstallDialog.vue';
 
 const UNCATEGORIZED = '未分类';
 const TOOL_BUILTIN = '内置工具';
@@ -2306,6 +2307,39 @@ function reloadModules() {
   sendCommand('ReloadModules', moduleCoreEffective.value ?? undefined);
 }
 
+// ── 模块安装 / 卸载（「添加模块」弹层与详情「卸载」）──
+const moduleAddOpen = ref(false);
+
+function openModuleAdd() {
+  moduleAddOpen.value = true;
+}
+
+/**
+ * 能否在面板里卸载：只有外部条目（`modules.toml` 的 stdio 子进程模块）。
+ *
+ * 内置模块（编译进 Core / `kind = "builtin"`）没有可删的登记行，Core 也
+ * 直接拒绝；受保护的管理面模块不能动。其余子进程入口不够格——实例门控壳是
+ * `subprocess + builtin`，有它自己的启停通道。
+ */
+function moduleCanUninstall(p: ModuleInfo): boolean {
+  return moduleIsExternalEntry(p) && !moduleProtected(p);
+}
+
+/**
+ * 卸载外部模块（`UninstallModule`）：Core 删 `modules.toml` 的登记行、面板
+ * 安装的包存储区与面板扩展，然后对账重载。模块**数据目录**（配置 / 凭证）
+ * 保留，重装后仍在。
+ */
+async function uninstallModule(p: ModuleInfo) {
+  if (!moduleCanUninstall(p)) return;
+  const ok = await confirmDialog(
+    `卸载外部模块「${p.name}」（${p.id}）？\n\n会删除 modules.toml 里它的登记行、面板安装的包文件与面板界面；模块数据（配置 / 凭证）保留。`,
+    { title: '卸载模块', danger: true, confirmText: '卸载' },
+  );
+  if (!ok) return;
+  sendCommand({ UninstallModule: { id: p.id } }, moduleCoreEffective.value ?? undefined);
+}
+
 /**
  * 模块的**配置来源层**（`modules.toml` / `base.toml · layer 0`）。
  *
@@ -2832,6 +2866,14 @@ watch(
           :size="26"
           aria-label="展示形态"
         />
+        <button
+          type="button"
+          class="caps-chip"
+          title="添加外部模块：本地文件夹 / Git 仓库 / 二进制包（校验、写入 modules.toml 并热重载）"
+          @click="openModuleAdd"
+        >
+          添加模块
+        </button>
         <button
           type="button"
           class="caps-chip"
@@ -4059,6 +4101,17 @@ watch(
                   <PanelIcon name="refresh" size="xs" />
                   重启
                 </NeumorphismButton>
+                <!-- 卸载：只有外部条目（modules.toml 的 stdio 模块）给入口 -->
+                <NeumorphismButton
+                  v-if="moduleCanUninstall(selectedModule)"
+                  :size="32"
+                  variant="glass"
+                  class="caps-delete-btn"
+                  title="卸载：删除 modules.toml 的登记行、包文件与面板界面（模块数据保留）"
+                  @click="uninstallModule(selectedModule!)"
+                >
+                  卸载
+                </NeumorphismButton>
               </div>
             </div>
 
@@ -4416,6 +4469,9 @@ watch(
         </div>
       </div>
     </NeumorphismModal>
+
+    <!-- 添加模块弹层（本地文件夹 / Git 仓库 / 二进制包） -->
+    <ModuleInstallDialog v-model="moduleAddOpen" :core="moduleCoreEffective ?? undefined" />
   </div>
 </template>
 
