@@ -75,9 +75,10 @@ describe('合并索引：与逐条判定结果一致', () => {
     expect(merged.map((m) => m.content)).toEqual(['问', '答一', '答二', '答三', '答四']);
   });
 
-  it('插入新条目后，后续匹配仍按快照原始坐标（不复判/不重复）', () => {
-    // 这条守住"边匹配边 splice 会让下标偏移"的坑：新条目插在中间之后，
-    // 快照里排在后面的 backend 仍必须被判为已覆盖。
+  it('追加新条目后，后续匹配仍按快照原始坐标（不复判/不重复）', () => {
+    // 这条守住"边匹配边 splice 会让下标偏移"的坑：新条目接在快照之后
+    // （2026-12 起不按 time 插队，快照顺序即权威顺序），快照里已有的
+    // backend 仍必须被判为已覆盖，不得重复。
     seedHist(
       [
         msg({ key: 'h1', role: 'user', content: '问', time: 100 }),
@@ -90,7 +91,7 @@ describe('合并索引：与逐条判定结果一致', () => {
       msg({ key: 'w2', content: '答', time: 110 }), // 快照已有 → 不得重复
     ];
     const merged = sessionMessagesFor(state, SID, TEAM);
-    expect(merged.map((m) => m.role)).toEqual(['user', 'reasoning', 'backend']);
+    expect(merged.map((m) => m.role)).toEqual(['user', 'backend', 'reasoning']);
     expect(merged.filter((m) => m.content === '答')).toHaveLength(1);
   });
 

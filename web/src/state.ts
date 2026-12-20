@@ -551,19 +551,21 @@ export function sessionMessagesFor(state: AppState, sessionId: string, teamId: s
   // 症状：hist 里的 backend 被判定为"未覆盖"，同一条回答显示两遍）。
   // 原线性实现每次现扫所以不受影响，必须换成"下标只在快照原始坐标里用"。
   //
-  // ## 语义（与原实现逐条等价）
+  // ## 语义（2026-12 顺序修复：快照顺序即权威顺序）
   //
-  // `state.trunk` 的顺序就是真实时序（实时投影按到达顺序 push，Core 的
-  // timeline 也是同一顺序），所以合并必须**按它落位**，不能把"没匹配到快照
-  // 的条目"一律追加到末尾——旧版 Core 的历史派生不含推理（`history.rs`：
-  // 活链路的 `AssistantMessage.reasoning_content` 恒为 `None`），一律 append
-  // 的结果就是"历史回合的思考全堆到正文后面"，刷新才消失。
+  // Core 的顺序不变量（见 echo-session/src/log.rs）：事件日志只追加，同会话
+  // 的轮次由会话闸门串行 → 该会话的顺序 = 它在日志里的先后；`SessionHistory`
+  // 派生按这个顺序输出，实时时间线也是同一份日志的投影。
+  //
+  // 所以这里**不做任何按时间的重新落位**（`timeInsertIndexFrom` /
+  // `reorderLateArrivals` 已删——它们只是在给 Core 的插队 bug 打补丁）。
+  // 快照顺序就是权威顺序，窗口只负责把"快照之后的新条目"接上：
   //
   // 1. 工具行命中快照 → 就地修补（同一行，不新增）；
   // 2. 其它条目命中快照 → 视为已覆盖，不新增；
   // 3. 水位线内（seq ≤ baseSeq）但判据没命中 → 视为已覆盖（快照被瘦身）；
   //    **推理例外**（两侧都可能被 elide，宁可多显示一条也不丢）；
-  // 4. 其余 = 新条目 → 按 trunk 顺序落在"它前面那条已匹配条目"之后。
+  // 4. 其余 = 快照之后的新条目 → 先把快照剩余条目铺完，再按窗口顺序追加。
   const out = hist.messages.slice();
   // **匹配索引**：此前是「每条窗口消息 × 全表线性扫」——实测 3000 条历史 +
   // 1024 条实时窗口时单次 delta **622 ms**（Profiler：55.7% 是 reactive
@@ -580,20 +582,15 @@ export function sessionMessagesFor(state: AppState, sessionId: string, teamId: s
   // 直接丢弃，不再追加）。
   const claimed = new Uint8Array(out.length);
   let snap = 0; // 下一个待输出的快照条目下标
-  let cursorEstablished = false;
-  // 已输出的最大 time（0 = 还没有）。用于**预筛**迟到条目，见 `lateArrivals`。
-  let lastPushedTime = 0;
-  // 迟到条目（time 比已输出的更早）：合并结束后统一搬移，见
-  // `reorderLateArrivals`。只记**引用**，不记下标（搬移会让下标失效）。
-  const lateArrivals: DisplayMessage[] = [];
+  // 是否已进入"追加新条目"阶段（出现第一条未被快照覆盖的窗口条目时置位，
+  // 之后快照已全部铺完，剩下的新条目按窗口顺序接在末尾）。
+  let appending = false;
 
   /** 把快照里 [snap, upto] 的条目都输出（跳过被覆盖的那条本身）。 */
   const flushThrough = (upto: number) => {
     while (snap <= upto) {
       resultOf[snap] = result.length;
-      const entry = out[snap]!;
-      result.push(entry);
-      if (entry.time > lastPushedTime) lastPushedTime = entry.time;
+      result.push(out[snap]!);
       snap += 1;
     }
   };
@@ -607,10 +604,9 @@ export function sessionMessagesFor(state: AppState, sessionId: string, teamId: s
       patchToolMessageAt(out, toolIndex, w);
       if (resultOf[toolIndex]! < 0) flushThrough(toolIndex); // 该条尚未输出则先铺到它
       result[resultOf[toolIndex]!] = out[toolIndex]!;
-      cursorEstablished = true;
       continue;
     }
-    // 2) 快照里已有对应条目 → 只前移输出位置。
+    // 2) 快照里已有对应条目 → 视为已覆盖。
     //    水位线内的条目要求**完全相等**：它们自带权威身份，用前缀兼容判据
     //    会把内容更全的新条目误判成重复而吞掉（漏显示回答）。
     // 推理不参与 strict：线上瘦身（elide_reasoning_for_wire）会让历史里的
@@ -628,7 +624,6 @@ export function sessionMessagesFor(state: AppState, sessionId: string, teamId: s
     if (coveredIndex >= 0) {
       claimed[coveredIndex] = 1;
       flushThrough(coveredIndex); // 已铺出过则是空操作（游标不回退）
-      cursorEstablished = true;
       continue;
     }
     // 3) 水位线内（非推理）但内容判据没命中 → 视为已覆盖（快照被瘦身/截断）。
@@ -637,88 +632,19 @@ export function sessionMessagesFor(state: AppState, sessionId: string, teamId: s
     //    只留 240 字 + 标记），内容判据仍可能落空——宁可多显示一条，也不能
     //    把推理整条丢掉。
     if (withinWatermark && w.role !== 'reasoning') continue;
-    // 4) 新条目：落在当前输出位置。
-    //    游标还没建立（trunk 缺少前驱条目，例如已滚出窗口）时用**时间**兜底
-    //    ——在尚未输出的快照条目里找第一条更晚的，把它之前的先铺出去。
-    //
-    //    **工具行例外**（2026-11 顺序修复）：每一条都重新按时间锚定，而不是
-    //    只认第一次。工具行的 `time` 是执行开始时刻（真实时序），而它往往
-    //    在快照里没有对应条目（`tool_call_id` 缺失 / 压缩吃掉 ToolCall）——
-    //    此时若沿用“游标已建立就一路 append”，它会被甩到整段快照之后，表现
-    //    为“早开始的工具卡排在更晚的回答后面”。重新锚定只在锚点仍在未输出
-    //    区间时生效（`flushThrough` 不回退游标），所以乱序风险为零。
-    if (!cursorEstablished || w.role === 'tool') {
-      const anchor = timeInsertIndexFrom(out, w, snap);
-      flushThrough(anchor - 1);
-      cursorEstablished = true;
-    }
-    // **迟到条目**（2026-11 顺序修复第二轮）：锚点只在「尚未输出」的区间里
-    // 找，一旦游标越过它该在的位置（同秒并列、快照时间非单调、条目先被
-    // `flushThrough` 成批铺出），`timeInsertIndexFrom` 找不到锚点 → 直接
-    // append 到末尾，且**没有回退机制**。实测症状：开始于 110 的工具排在
-    // 200 的回答之后。
-    //
-    // 这里只做**记���**，真正的搬移放到合并结束后统一做（`reorderLateArrivals`）：
-    // 合并期间 `resultOf` 存的是 result 下标，中途插入会让所有已记下标偏移。
-    if (w.time > 0 && result.length > 0 && w.time < lastPushedTime) {
-      lateArrivals.push(w);
+    // 4) 快照之后的新条目：先把快照剩余条目按原序铺完，再按窗口顺序追加
+    //    （不再按 time 找锚点——顺序由 Core 的日志顺序保证）。
+    if (!appending) {
+      flushThrough(out.length - 1);
+      appending = true;
     }
     result.push(w);
-    if (w.time > lastPushedTime) lastPushedTime = w.time;
   }
   // 收尾：剩余快照条目按原序输出。
   flushThrough(out.length - 1);
-  if (lateArrivals.length > 0) reorderLateArrivals(result, lateArrivals);
   return result;
 }
 
-/**
- * 把**迟到条目**搬到它按时间该在的位置（2026-11 顺序修复第二轮）。
- *
- * ## 为什么需要单独一趟
- *
- * 合并是「快照 ⊕ 窗口」的两路归并，快照内部顺序是**权威的**（Core 事件
- * 日志的 append 顺序），但它的 `time` 列并不单调：`AssistantMessage` 用
- * 落盘时刻、工具行用 `started_at_ms`、旧事件用 carry-forward（实测 6105 条
- * 派生条目里有 68 处时间递减）。所以**不能对整体按 time 排序**——那会把
- * 权威顺序打乱成另一堆错乱。
- *
- * 能动的只有"实时窗口里迟到的那几条"：它们本来就没有权威位置，只能靠
- * 时间推断。合并结束后对它们逐个做「摘出 → 向前找到第一个不更晚的位置」，
- * 快照条目的相对顺序天然不变（只插不排）。
- *
- * ## 边界（刻意保守）
- *
- * - **不越过用户消息**：`user` 是回合边界，工具/回答越过它跑到上一句话
- *   之前一定是错的。
- * - **只向前、不向后**：只在 `time` 比前一条更晚时才退，遇同秒即停（稳定）。
- * - **回退上限** [`LATE_ARRIVAL_LOOKBACK`]：防止时间戳严重异常（跨天 carry-
- *   forward）时把一条工具甩到几百条之前。
- *
- * 多次搬移按 `late` 的原顺序处理（= trunk 到达顺序），后到的同秒条目不会
- * 越过先到的，trunk 内的相对顺序因此保持。
- */
-function reorderLateArrivals(list: DisplayMessage[], late: DisplayMessage[]): void {
-  for (const item of late) {
-    const from = list.indexOf(item);
-    if (from < 0) continue; // 已被补丁换掉对象（不应发生，保守跳过）
-    let to = from;
-    let steps = 0;
-    while (to > 0 && steps < LATE_ARRIVAL_LOOKBACK) {
-      const prev = list[to - 1]!;
-      if (prev.role === 'user') break; // 回合边界
-      if (!(prev.time > item.time)) break; // 前一条不更晚 → 位置正确
-      to -= 1;
-      steps += 1;
-    }
-    if (to === from) continue;
-    list.splice(from, 1);
-    list.splice(to, 0, item);
-  }
-}
-
-/** 迟到条目单次回退的最大步数（见 [`reorderLateArrivals`]）。 */
-const LATE_ARRIVAL_LOOKBACK = 400;
 /** Core `elide_reasoning_for_wire` 写入的截断标记（`{head}…\n（较早的推理已截断：原文 N 字）`）。 */
 const WIRE_ELISION_MARK = '…\n（较早的推理已截断：原文 ';
 
@@ -991,42 +917,6 @@ function coveredBy(h: DisplayMessage, live: DisplayMessage, strict: boolean): bo
     return true;
   }
   return false;
-}
-
-/**
- * 按时间找插入位置（从 `from` 起第一个 `time` 比它大的条目之前）。
- *
- * 只在"trunk 缺少前驱条目"时兜底用（例如前一条已被 FIFO 窗口挤出）。
- * 时间缺失（0）时返回末尾——宁可追加，也不把无时间戳的条目插到开头。
- *
- * 注意 hist 里的 backend 条目时间来自 Core 的 carry-forward（沿用最近一条
- * 带时间事件），可能比真实产出时间**偏早**；所以时间只作兜底，主路径是
- * trunk 顺序（见 `sessionMessagesFor` 的落位逻辑）。
- */
-/**
- * 在 `list[from..]` 里找第一条 **比 `w` 更晚** 的条目位置（线性扫）。
- *
- * ## 前提：`list` 的 `time` 单调不减
- *
- * 这个函数是"实时条目插进历史快照"的唯一锚点。它假设快照按时间升序，
- * 于是"第一条更晚的"就是它的插入位置。
- *
- * 这个前提以前**不成立**：派生历史四类条目的 time 语义不同（用户=发送时刻、
- * 回答=完成时刻、工具=开始时刻、结果=carry-forward），实测 347 条里有 10 处
- * 回退——用户抢话时 `assistant_message(晚) → user_message(早)` 是最常见的一
- * 种。锚点算错，新条目就插到了错误的位置（用户报「晚的跑到早的上面」）。
- *
- * 2026-12 起由 Core 保证：`display_history_for_session` 在返回前把时间戳
- * 单调化（`clamp_times_monotonic`，见 `agent-module-session/src/store/history.rs`）。
- * 前端的 `reorderLateArrivals` 仍保留，作为实时条目自身时间异常时的兜底——
- * 两处刻意互不依赖：Core 那次 clamp 管历史，前端那次管实时。
- */
-function timeInsertIndexFrom(list: DisplayMessage[], w: DisplayMessage, from: number): number {
-  if (!(w.time > 0)) return list.length;
-  for (let i = from; i < list.length; i++) {
-    if (list[i]!.time > w.time) return i;
-  }
-  return list.length;
 }
 
 export interface ApiConfig {

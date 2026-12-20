@@ -190,10 +190,11 @@ describe('会话历史通道（RequestSessionHistory → SessionHistory）', () 
     expect(state.sessionHistory[KEY].messages[1].tool?.output).toBeNull();
   });
 
-  it('e) 孤儿工具行按开始时刻落位，不被甩到更晚的回答之后', () => {
-    // 快照里没有这次工具调用（ToolCall 事件被压缩吃掉 / 派生早于调用），
-    // 但同回合更晚的正文在快照里。旧实现按“到达时刻 = 最新”把它 append 到
-    // 整段快照之后 → 工具卡插在更晚的回答后面（用户可见的顺序错乱）。
+  it('e) 快照顺序即权威顺序：没被快照覆盖的窗口条目只接在末尾（不按时间插队）', () => {
+    // 2026-12 顺序修复：Core 的事件日志只追加，派生历史的顺序就是权威顺序
+    // （见 echo-session/src/log.rs 的顺序不变量）。面板不再按 time 猜插入点
+    // （timeInsertIndexFrom / reorderLateArrivals 已删）：没被快照覆盖的窗口
+    // 条目一律视为「快照之后的新条目」，按窗口顺序接在末尾。
     dispatch(
       {
         SessionHistory: {
@@ -224,15 +225,15 @@ describe('会话历史通道（RequestSessionHistory → SessionHistory）', () 
         key: 'w-tool',
         role: 'tool',
         content: 'bash',
-        // 真实开始时刻早于第二条正文（快照派生用的也是开始时刻）。
+        // 即使窗口条目的 time 比快照末条更早，也不按时间插队——只接在末尾。
         time: 150,
         sessionId: 's1',
         tool: { name: 'bash', input: '{}', output: 'ok', status: 'succeeded', startedAtMs: 150_000 },
       },
     ];
     const merged = sessionMessagesFor(state, 's1', 't');
-    expect(merged.map((m) => m.role)).toEqual(['user', 'tool', 'backend']);
-    expect(merged[1].content).toBe('bash');
+    expect(merged.map((m) => m.role)).toEqual(['user', 'backend', 'tool']);
+    expect(merged[2].content).toBe('bash');
   });
 
   it('f) 无 tool_call_id 的工具行按「工具名 + 开始时刻」认领快照条目（不新增行）', () => {
