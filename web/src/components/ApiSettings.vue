@@ -11,6 +11,7 @@ import NeumorphismButton from '@echolab-auto/ui-frame/components/NeumorphismButt
 import NeumorphismCard from '@echolab-auto/ui-frame/components/NeumorphismCard';
 import NeumorphismChartLine from '@echolab-auto/ui-frame/components/NeumorphismChartLine';
 import NeumorphismInput from '@echolab-auto/ui-frame/components/NeumorphismInput';
+import NeumorphismProgress from '@echolab-auto/ui-frame/components/NeumorphismProgress';
 import NeumorphismSelect from '@echolab-auto/ui-frame/components/NeumorphismSelect';
 import NeumorphismTag from '@echolab-auto/ui-frame/components/NeumorphismTag';
 import { ChatCopyButton } from '@echolab-auto/ui-frame/chat';
@@ -38,7 +39,7 @@ import {
   specsInCategory,
 } from '../api-providers';
 import type { ApiChannelTable, BalanceKind } from '../api-providers';
-import type { ApiChannelInfo, ApiQuota, ReasoningEffort } from '../protocol';
+import type { ApiChannelInfo, ApiQuota, ApiUsageWindow, ReasoningEffort } from '../protocol';
 
 /** 一个 provider 通道要不要走出口代理（与 Core 的 `ProxyMode` 同名三态）。 */
 type ProxyMode = 'auto' | 'always' | 'never';
@@ -272,6 +273,8 @@ const balanceHint = computed(() => {
       return '这条通道支持查询账户余额（保存后卡片上有「查余额」）。';
     case 'quota':
       return '这条通道查的是订阅配额，不是金额（保存后卡片上有「查额度」）。';
+    case 'usage':
+      return '这条通道能查多窗口用量（5 小时 / 周 / 月；保存后卡片上有「查用量」）。';
     default:
       return '这条通道没有余额 / 额度接口——卡片上不会出现查询入口。';
   }
@@ -678,7 +681,10 @@ onMounted(() => {
   sendCommand('QueryApiChannels');
   // 模型清单：进设置页自动给每条可刷新的 profile 拉一次（2026-12 用户要求）。
   autoRefreshModels();
+  // 用量窗口（`usage` 能力）：同样进设置页自动查一次（通道表到达后再试一次）。
+  autoQueryUsage();
 });
+watch(channelTable, () => autoQueryUsage());
 watch(isChatGptProvider, (chatgpt) => {
   if (chatgpt) requestChatGptStatus();
 });
@@ -901,9 +907,18 @@ function balanceKindFor(profile: ApiProfile): BalanceKind {
   return balanceKindOf(channelTable.value, profile.provider, profile.base_url);
 }
 
-/** 余额入口的按钮文案（订阅通道查的是配额，不是钱）。 */
+/** 余额 / 额度 / 用量入口的按钮文案（订阅通道查的是配额或用量，不是钱）。 */
 function balanceButtonLabel(kind: BalanceKind): string {
-  return kind === 'quota' ? '查额度' : '查余额';
+  if (kind === 'quota') return '查额度';
+  if (kind === 'usage') return '查用量';
+  return '查余额';
+}
+
+/** 未查询时的占位文案（按能力类型）。 */
+function balancePlaceholder(kind: BalanceKind): string {
+  if (kind === 'quota') return '额度未查询';
+  if (kind === 'usage') return '用量未查询';
+  return '余额未查询';
 }
 
 /**
@@ -987,11 +1002,60 @@ function balanceText(name: string): string {
   const b = state.apiBalances[name];
   if (b) {
     if (!b.ok) return b.message;
+    if (b.usage_windows?.length) return usageWindowsLine(b.usage_windows);
     if (b.quota) return quotaLine(b.quota);
     return formatMoney(Number(b.total) || 0, b.currency);
   }
   const snap = latestBalance(state.apiMetrics[name]);
   return snap ? formatMoney(snap.total, snap.currency || 'CNY') : '';
+}
+
+// ── 多窗口用量（`usage` 能力：OpenCode Go 的 5 小时 / 周 / 月窗口）──
+
+/** 最近一次用量查询的窗口列表（失败 / 没查过 = 空数组）。 */
+function usageWindowsOf(name: string): ApiUsageWindow[] {
+  const b = state.apiBalances[name];
+  return b?.ok ? (b.usage_windows ?? []) : [];
+}
+
+/** 窗口的短标签：上游 id → 常见说法；未知原样显示。 */
+function usageWindowLabel(id: string): string {
+  switch (id) {
+    case 'rolling':
+      return '5 小时';
+    case 'weekly':
+      return '本周';
+    case 'monthly':
+      return '本月';
+    default:
+      return id;
+  }
+}
+
+/** 进度条配色：触顶 / 满格红，≥80% 黄，其余主色。 */
+function usageWindowVariant(w: ApiUsageWindow): 'primary' | 'warning' | 'error' {
+  if (w.reached || w.used_percent >= 100) return 'error';
+  if (w.used_percent >= 80) return 'warning';
+  return 'primary';
+}
+
+/** 单行窗口的 tooltip：百分比 + 是否触顶 + 重置倒计时。 */
+function usageWindowTitle(w: ApiUsageWindow): string {
+  const reset =
+    w.reset_after_seconds > 0
+      ? `${quotaCountdown(w.reset_after_seconds)}后重置`
+      : w.reset_at > 0
+        ? `${formatTsLabel(w.reset_at * 1000)} 重置`
+        : '';
+  const parts = [`${usageWindowLabel(w.id)}已用 ${w.used_percent}%`];
+  if (w.reached) parts.push('已达上限');
+  if (reset) parts.push(reset);
+  return parts.join(' · ');
+}
+
+/** 三窗口的无进度条摘要（退化形态；`balanceText` 的 usage 分支用）。 */
+function usageWindowsLine(windows: ApiUsageWindow[]): string {
+  return windows.map((w) => `${usageWindowLabel(w.id)} ${w.used_percent}%`).join(' · ');
 }
 
 /**
@@ -1079,6 +1143,19 @@ function queryBalance(name: string) {
   if (balanceLoading.value !== null && balanceLoading.value !== name) return;
   balanceLoading.value = name;
   sendCommand({ QueryApiBalance: { name } });
+}
+
+// 用量窗口（`usage` 能力的通道）：进设置页自动查一次，卡片上直接有数，不必先
+// 点「查用量」。通道表是异步到的（QueryApiChannels）——拿到表后才知道谁能查，
+// 所以表到达时也要再试一次；每个 profile 每次挂载只自动发一次。
+const autoUsageRequested = new Set<string>();
+function autoQueryUsage() {
+  for (const profile of state.api?.profiles ?? []) {
+    if (balanceKindFor(profile) !== 'usage') continue;
+    if (autoUsageRequested.has(profile.name)) continue;
+    autoUsageRequested.add(profile.name);
+    sendCommand({ QueryApiBalance: { name: profile.name } });
+  }
 }
 
 // 余额结果到达 → 解除加载态；成功则刷新该目标指标（新快照即时进图）。
@@ -1689,7 +1766,31 @@ watch(
                  此前写死 deepseek，ChatGPT 订阅的额度查询因此没有入口。 -->
             <div v-if="balanceKindFor(profile) !== 'none'" class="profile-card__balance">
               <div class="profile-card__balance-col">
+                <!-- 多窗口用量（`usage` 能力；OpenCode Go 的 5 小时 / 周 / 月窗口）：
+                     每窗一行 = 标签 + 进度条 + 已用百分比；重置信息在行 tooltip。 -->
+                <div
+                  v-if="usageWindowsOf(profile.name).length"
+                  class="profile-card__usage-windows"
+                >
+                  <div
+                    v-for="w in usageWindowsOf(profile.name)"
+                    :key="w.id"
+                    class="profile-card__usage-window"
+                    :title="usageWindowTitle(w)"
+                  >
+                    <span class="profile-card__usage-window-label">{{
+                      usageWindowLabel(w.id)
+                    }}</span>
+                    <NeumorphismProgress
+                      :model-value="Math.min(w.used_percent, 100)"
+                      :variant="usageWindowVariant(w)"
+                      :size="4"
+                    />
+                    <span class="profile-card__usage-window-percent">{{ w.used_percent }}%</span>
+                  </div>
+                </div>
                 <span
+                  v-else
                   class="profile-card__balance-amount"
                   :class="balanceState(profile.name)"
                   :title="balanceTitle(profile.name)"
@@ -1697,9 +1798,7 @@ watch(
                   {{
                     balanceState(profile.name)
                       ? balanceText(profile.name)
-                      : balanceKindFor(profile) === 'quota'
-                        ? '额度未查询'
-                        : '余额未查询'
+                      : balancePlaceholder(balanceKindFor(profile))
                   }}
                 </span>
                 <!-- 金额类才拆「充值 / 赠送」；订阅配额没有这两个概念 -->
@@ -2177,6 +2276,31 @@ watch(
   flex: 0 0 auto;
 }
 /* 卡片小图区：余额 / 用量 sparkline（近 7 天） */
+/* 多窗口用量（`usage` 能力）：每窗一行 = 标签 + 进度条 + 百分比。 */
+.profile-card__usage-windows {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+.profile-card__usage-window {
+  display: grid;
+  grid-template-columns: auto minmax(28px, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--nm-text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+.profile-card__usage-window-label {
+  white-space: nowrap;
+}
+.profile-card__usage-window-percent {
+  color: var(--nm-text-primary);
+  font-weight: 600;
+  white-space: nowrap;
+}
 /* 用量摘要行（2026-12：卡片不再画曲线，只留这一行数字）。
    尺寸沿用原图表 label 档（12px 次要色），不新增档位。 */
 .profile-card__usage {

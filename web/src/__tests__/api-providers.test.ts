@@ -99,6 +99,13 @@ describe('api-providers · 余额能力（复刻 Core 判定）', () => {
     expect(balanceKindOf(TABLE, 'chatgpt', '')).toBe('quota');
   });
 
+  it('OpenCode Go 订阅 → 多窗口用量（只有这一条通道有）', () => {
+    expect(
+      balanceKindOf(TABLE, 'opencode-go', 'https://opencode.ai/inference/go/openai/v1'),
+    ).toBe('usage');
+    expect(balanceKindOf(TABLE, 'opencode', 'https://opencode.ai/inference/openai/v1')).toBe('none');
+  });
+
   it('OpenAI / Kimi / Ollama → 无查询接口', () => {
     expect(balanceKindOf(TABLE, 'openai', 'https://api.openai.com/v1')).toBe('none');
     expect(balanceKindOf(TABLE, 'kimi', 'https://api.kimi.com/coding')).toBe('none');

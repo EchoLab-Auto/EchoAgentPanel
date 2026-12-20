@@ -13,6 +13,7 @@ import type {
   ApiMetricsEntry,
   ApiProfileInfo,
   ApiQuota,
+  ApiUsageWindow,
   ApiChannelCategory,
   ApiChannelInfo,
   BackendEvent,
@@ -1344,6 +1345,8 @@ export interface AppState {
        * 付费余额塞不进去，硬塞会让每个消费方先判断"这个 total 是钱还是百分比"。
        */
       quota?: ApiQuota | null;
+      /** 多窗口用量（只有 OpenCode Go 给：5 小时 / 周 / 月窗口；其它通道为空）。 */
+      usage_windows?: ApiUsageWindow[] | null;
     }
   >;
   /** API 指标时间序列（name → 近 7 天余额/用量；`ApiMetrics` 事件填充） */
@@ -2461,6 +2464,7 @@ export function reduce(state: AppState, event: BackendEvent, entry?: string): Ap
             granted: string;
             topped_up: string;
             quota?: ApiQuota | null;
+            usage_windows?: ApiUsageWindow[] | null;
           };
         }
       ).ApiBalanceResult;
@@ -2473,6 +2477,7 @@ export function reduce(state: AppState, event: BackendEvent, entry?: string): Ap
         granted: e.granted,
         topped_up: e.topped_up,
         quota: e.quota ?? null,
+        usage_windows: e.usage_windows ?? null,
       };
       return state;
     }

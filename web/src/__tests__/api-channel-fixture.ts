@@ -127,6 +127,8 @@ export const CHANNELS: ApiChannelInfo[] = [
       reasoning_effort: 'max',
     },
     reasoning_options: ['none', 'minimal', 'low', 'medium', 'high', 'max'],
+    // 多窗口用量（5 小时 / 周 / 月）：与 Core 的 `channels` 同口径。
+    balance: 'usage',
   }),
   channel({
     provider: 'openai-chatgpt',

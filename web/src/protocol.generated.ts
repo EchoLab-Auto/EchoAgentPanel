@@ -646,7 +646,14 @@ message: string,
  * 塞 `currency`）。配额窗口与重置卡塞不进去，硬塞会让每个消费方都要
  * 先判断"这个 `total` 到底是钱还是百分比"。
  */
-quota?: ApiQuota | null, } } | { "ApiMetrics": { 
+quota?: ApiQuota | null, 
+/**
+ * 多窗口用量（OpenCode Go 的 5 小时 / 周 / 月窗口）；空 = 该通道不用窗口计量。
+ *
+ * 与 `quota` 分开：`ApiQuota` 的形状是 ChatGPT 专属（套餐类型、重置卡、
+ * 付费余额），窗口列表塞进去只会让每个消费方先判断"这份配额是不是 ChatGPT"。
+ */
+usage_windows?: Array<ApiUsageWindow>, } } | { "ApiMetrics": { 
 /**
  * 每个被查询目标一条（默认配置 + 全部 profile 或指定 profile）。
  */
@@ -1510,7 +1517,7 @@ used: boolean,
  * 无效 / 语义有偏差时的解释（空 = 无需解释）。
  */
 note: string, };
-export type ApiBalanceCapability = "money" | "quota" | "none";
+export type ApiBalanceCapability = "money" | "quota" | "usage" | "none";
 export type ApiChannelDefaults = { 
 /**
  * 默认模型名。
@@ -1682,6 +1689,27 @@ unlimited: boolean,
  * 消费控制是否已触顶。
  */
 spend_control_reached: boolean, };
+export type ApiUsageWindow = { 
+/**
+ * 窗口标识（上游原文：`rolling` / `weekly` / `monthly`）。
+ */
+id: string, 
+/**
+ * 已用百分比（0-100）。
+ */
+used_percent: number, 
+/**
+ * 是否已触顶（上游 `status = "rate-limited"`）。
+ */
+reached: boolean, 
+/**
+ * 下次重置的 Unix 秒；0 = 未知。
+ */
+reset_at: number, 
+/**
+ * 距离重置还有多少秒；0 = 未知或已到期。
+ */
+reset_after_seconds: number, };
 export type ApiMetricsEntry = { 
 /**
  * 配置名（空 = 顶层默认配置）。
