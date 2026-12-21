@@ -454,7 +454,7 @@ async fn targeted_command_waits_for_link_and_is_delivered() {
     // 握手期立即定向发送到 core-b（此刻其链路必然尚未建成）。
     let command = r#"{"type":"command","payload":{"Probe":"late-link"}}"#;
     let targeted = format!(r#"{{"core":"core-b","frame":{command}}}"#);
-    ws.send(WsMessage::Text(targeted)).await.unwrap();
+    ws.send(WsMessage::Text(targeted.into())).await.unwrap();
 
     // 保活（同进程其他测试可能调小收割阈值）并稍后启动 core-b。
     let keepalive = r#"{"core":"core-a","frame":{"type":"command","payload":"RequestState"}}"#;
@@ -594,7 +594,7 @@ async fn upsert_aborts_stale_retry_loop() {
     // 桥接死在半途则本测试失去意义。Ping 帧即可刷新浏览器侧活跃时间。
     let keepalive = tokio::spawn(async move {
         loop {
-            if ws.send(WsMessage::Ping(Vec::new())).await.is_err() {
+            if ws.send(WsMessage::Ping(Vec::new().into())).await.is_err() {
                 break;
             }
             tokio::time::sleep(std::time::Duration::from_millis(120)).await;
@@ -667,7 +667,7 @@ async fn silent_handshake_close_reports_actionable_hint() {
     let keepalive = tokio::spawn(async move {
         let mut ws = ws;
         loop {
-            if ws.send(WsMessage::Ping(Vec::new())).await.is_err() {
+            if ws.send(WsMessage::Ping(Vec::new().into())).await.is_err() {
                 break;
             }
             tokio::time::sleep(std::time::Duration::from_millis(100)).await;

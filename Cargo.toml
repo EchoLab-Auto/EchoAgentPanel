@@ -17,13 +17,13 @@ opt-level = 1
 # async runtime
 tokio = { version = "1", features = ["full"] }
 futures-util = "0.3"
-tokio-tungstenite = "0.24"
+tokio-tungstenite = "0.30"
 
 # 静态资源压缩（echo-web-server 静态路由）：gzip + brotli 协商
 flate2 = "1"
 # brotli 压缩质量 5：与 gzip(6) 相比在 JS/CSS 上再省 15~20%，编译期成本
 # 只在首次请求时付一次（产物按 (路径, mtime, 大小) 进程内缓存）。
-brotli = "7"
+brotli = "9"
 # http / ws server
 axum = { version = "0.8", features = ["ws"] }
 
@@ -36,15 +36,15 @@ anyhow = "1"
 
 # SSH 接入（2026-10）：只有 SSH 端口的 Core 云服务器——russh 直连做
 # 本地端口转发（direct-tcpip）+ 远程 exec（日志/媒体）。
-russh = "0.64"
+russh = "0.66"
 
 # logging
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
 
 # config
-toml = "0.8"
+toml = "0.9"
 clap = { version = "4", features = ["derive"] }
 
 # test-only HTTP client（媒体路由集成测试）
-reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
+reqwest = { version = "0.13", default-features = false, features = ["rustls"] }

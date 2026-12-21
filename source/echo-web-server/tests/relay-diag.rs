@@ -24,7 +24,7 @@ async fn push_core(listener: TcpListener, frames: Vec<String>) {
     };
     let (mut tx, mut rx) = ws.split();
     for frame in frames {
-        if tx.send(WsMessage::Text(frame)).await.is_err() {
+        if tx.send(WsMessage::Text(frame.into())).await.is_err() {
             return;
         }
     }
@@ -81,7 +81,7 @@ where
 {
     while let Some(Ok(message)) = ws.next().await {
         match message {
-            WsMessage::Text(text) => return Some(text),
+            WsMessage::Text(text) => return Some(text.to_string()),
             WsMessage::Ping(_) | WsMessage::Pong(_) => continue,
             _ => return None,
         }
@@ -152,7 +152,7 @@ async fn push_then_drop(listener: TcpListener, first: Vec<String>, second: Vec<S
         if let Ok(ws) = tokio_tungstenite::accept_async(stream).await {
             let (mut tx, mut rx) = ws.split();
             for frame in first {
-                if tx.send(WsMessage::Text(frame)).await.is_err() {
+                if tx.send(WsMessage::Text(frame.into())).await.is_err() {
                     return;
                 }
             }
@@ -168,7 +168,7 @@ async fn push_then_drop(listener: TcpListener, first: Vec<String>, second: Vec<S
         if let Ok(ws) = tokio_tungstenite::accept_async(stream).await {
             let (mut tx, mut rx) = ws.split();
             for frame in second {
-                if tx.send(WsMessage::Text(frame)).await.is_err() {
+                if tx.send(WsMessage::Text(frame.into())).await.is_err() {
                     return;
                 }
             }

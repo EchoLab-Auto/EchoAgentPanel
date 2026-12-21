@@ -34,7 +34,7 @@ impl russh::server::Handler for FakeHandler {
     async fn auth_publickey(
         &mut self,
         user: &str,
-        _key: &russh::keys::ssh_key::PublicKey,
+        _key: russh::server::VerifiedPublicKey<'_>,
     ) -> Result<Auth, Self::Error> {
         if self.reject_user.as_deref() == Some(user) {
             Ok(Auth::reject())

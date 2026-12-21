@@ -352,11 +352,9 @@ impl<S: Send + Sync> axum::extract::FromRequestParts<S> for PeerAddr {
 const WS_MAX_BYTES: usize = 32 * 1024 * 1024;
 
 fn ws_config() -> tokio_tungstenite::tungstenite::protocol::WebSocketConfig {
-    tokio_tungstenite::tungstenite::protocol::WebSocketConfig {
-        max_message_size: Some(WS_MAX_BYTES),
-        max_frame_size: Some(WS_MAX_BYTES),
-        ..Default::default()
-    }
+    tokio_tungstenite::tungstenite::protocol::WebSocketConfig::default()
+        .max_message_size(Some(WS_MAX_BYTES))
+        .max_frame_size(Some(WS_MAX_BYTES))
 }
 
 /// 已建立的 WS 连接检查部署门控的周期：部署器翻转 `maintenance` 后，旧
@@ -1112,7 +1110,9 @@ async fn bridge(
                             // 空字符串 = 心跳占位
                             if text.is_empty() {
                                 if core_tx
-                                    .send(tokio_tungstenite::tungstenite::Message::Ping(Vec::new()))
+                                    .send(tokio_tungstenite::tungstenite::Message::Ping(
+                                        Vec::new().into(),
+                                    ))
                                     .await
                                     .is_err()
                                 {
@@ -1120,7 +1120,7 @@ async fn bridge(
                                 }
                                 continue;
                             }
-                            let frame = tokio_tungstenite::tungstenite::Message::Text(text);
+                            let frame = tokio_tungstenite::tungstenite::Message::Text(text.into());
                             match tokio::time::timeout(SEND_TIMEOUT, core_tx.send(frame)).await {
                                 Ok(Ok(())) => {}
                                 _ => break,
