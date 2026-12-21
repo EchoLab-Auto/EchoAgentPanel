@@ -1039,14 +1039,31 @@ function usageWindowVariant(w: ApiUsageWindow): 'primary' | 'warning' | 'error' 
   return 'primary';
 }
 
+/**
+ * 当前时刻（Unix 秒）。倒计时按它对 `reset_at` 现算——查询结果里那份
+ * `reset_after_seconds` 是**查询那一刻**的快照，放一会儿就旧了。
+ * 每 30 秒走一格（见 `USAGE_TICK_MS` 的定时器），分钟精度够用。
+ */
+const usageNowSec = ref(Math.floor(Date.now() / 1000));
+
+/** 窗口距重置还剩多少秒：优先用绝对时间 `reset_at` 现算；上游没给时退回快照数。 */
+function usageWindowRemaining(w: ApiUsageWindow): number {
+  if (w.reset_at > 0) return Math.max(0, w.reset_at - usageNowSec.value);
+  return Math.max(0, w.reset_after_seconds);
+}
+
+/** 窗口的重置倒计时短句（「2 小时 51 分后重置」）：行内常驻显示与 tooltip 共用。 */
+function usageWindowResetText(w: ApiUsageWindow): string {
+  const remaining = usageWindowRemaining(w);
+  if (remaining > 0) return `${quotaCountdown(remaining)}后重置`;
+  // 时间点已过但新数据还没到（自动重查马上会补）：别显示「0 分后重置」。
+  if (w.reset_at > 0) return '即将重置';
+  return '';
+}
+
 /** 单行窗口的 tooltip：百分比 + 是否触顶 + 重置倒计时。 */
 function usageWindowTitle(w: ApiUsageWindow): string {
-  const reset =
-    w.reset_after_seconds > 0
-      ? `${quotaCountdown(w.reset_after_seconds)}后重置`
-      : w.reset_at > 0
-        ? `${formatTsLabel(w.reset_at * 1000)} 重置`
-        : '';
+  const reset = usageWindowResetText(w);
   const parts = [`${usageWindowLabel(w.id)}已用 ${w.used_percent}%`];
   if (w.reached) parts.push('已达上限');
   if (reset) parts.push(reset);
@@ -1147,16 +1164,60 @@ function queryBalance(name: string) {
 
 // 用量窗口（`usage` 能力的通道）：进设置页自动查一次，卡片上直接有数，不必先
 // 点「查用量」。通道表是异步到的（QueryApiChannels）——拿到表后才知道谁能查，
-// 所以表到达时也要再试一次；每个 profile 每次挂载只自动发一次。
+// 所以表到达时也要再试一次；profile 清单晚到（刷新页面时首帧还没有 state.api）
+// 也要补一次。每个 profile 每次挂载只自动发一次「首查」。
 const autoUsageRequested = new Set<string>();
 function autoQueryUsage() {
-  for (const profile of state.api?.profiles ?? []) {
-    if (balanceKindFor(profile) !== 'usage') continue;
+  for (const profile of usageProfiles()) {
     if (autoUsageRequested.has(profile.name)) continue;
     autoUsageRequested.add(profile.name);
     sendCommand({ QueryApiBalance: { name: profile.name } });
   }
 }
+
+/** 能查多窗口用量的 profile（`usage` 能力：OpenCode Go）。 */
+function usageProfiles() {
+  return (state.api?.profiles ?? []).filter((p) => balanceKindFor(p) === 'usage');
+}
+
+// 常驻自动刷新（2026-12 用户要求：不点「查用量」也会自动查）：
+// - 每 60 秒重查一次（页面不可见时跳过——切走 / 锁屏时不白打网络）；
+// - 回到前台（visibilitychange）立刻补一次，不必等下一个整分钟；
+// - 倒计时每 30 秒走一格（`usageNowSec`），按 reset_at 现算「X 小时 Y 分后重置」。
+const USAGE_REFRESH_MS = 60_000;
+const USAGE_TICK_MS = 30_000;
+
+function refreshUsageWindows() {
+  if (document.visibilityState !== 'visible') return;
+  for (const profile of usageProfiles()) {
+    sendCommand({ QueryApiBalance: { name: profile.name } });
+  }
+}
+
+function onUsageVisibilityChange() {
+  if (document.visibilityState === 'visible') refreshUsageWindows();
+}
+
+let usageRefreshTimer: number | null = null;
+let usageTickTimer: number | null = null;
+onMounted(() => {
+  usageRefreshTimer = window.setInterval(refreshUsageWindows, USAGE_REFRESH_MS);
+  usageTickTimer = window.setInterval(() => {
+    usageNowSec.value = Math.floor(Date.now() / 1000);
+  }, USAGE_TICK_MS);
+  document.addEventListener('visibilitychange', onUsageVisibilityChange);
+});
+onUnmounted(() => {
+  if (usageRefreshTimer !== null) window.clearInterval(usageRefreshTimer);
+  if (usageTickTimer !== null) window.clearInterval(usageTickTimer);
+  document.removeEventListener('visibilitychange', onUsageVisibilityChange);
+});
+
+// profile 清单晚到 / 新增（保存新配置、切到另一台 Core）→ 给新来的补一次首查。
+watch(
+  () => (state.api?.profiles ?? []).map((p) => p.name).join('\n'),
+  () => autoQueryUsage(),
+);
 
 // 余额结果到达 → 解除加载态；成功则刷新该目标指标（新快照即时进图）。
 watch(
@@ -1767,7 +1828,8 @@ watch(
             <div v-if="balanceKindFor(profile) !== 'none'" class="profile-card__balance">
               <div class="profile-card__balance-col">
                 <!-- 多窗口用量（`usage` 能力；OpenCode Go 的 5 小时 / 周 / 月窗口）：
-                     每窗一行 = 标签 + 进度条 + 已用百分比；重置信息在行 tooltip。 -->
+                     每窗两行 = 标签 + 进度条 + 已用百分比 / 重置倒计时（常驻第二行，
+                     不靠悬停 tooltip）。 -->
                 <div
                   v-if="usageWindowsOf(profile.name).length"
                   class="profile-card__usage-windows"
@@ -1787,6 +1849,12 @@ watch(
                       :size="4"
                     />
                     <span class="profile-card__usage-window-percent">{{ w.used_percent }}%</span>
+                    <span
+                      v-if="usageWindowResetText(w)"
+                      class="profile-card__usage-window-reset"
+                    >
+                      {{ usageWindowResetText(w) }}
+                    </span>
                   </div>
                 </div>
                 <span
@@ -2276,7 +2344,7 @@ watch(
   flex: 0 0 auto;
 }
 /* 卡片小图区：余额 / 用量 sparkline（近 7 天） */
-/* 多窗口用量（`usage` 能力）：每窗一行 = 标签 + 进度条 + 百分比。 */
+/* 多窗口用量（`usage` 能力）：每窗两行 = 标签 + 进度条 + 百分比 / 重置倒计时。 */
 .profile-card__usage-windows {
   display: flex;
   flex-direction: column;
@@ -2287,7 +2355,7 @@ watch(
   display: grid;
   grid-template-columns: auto minmax(28px, 1fr) auto;
   align-items: center;
-  gap: 8px;
+  gap: 2px 8px;
   min-width: 0;
   font-size: 12px;
   color: var(--nm-text-secondary);
@@ -2300,6 +2368,17 @@ watch(
   color: var(--nm-text-primary);
   font-weight: 600;
   white-space: nowrap;
+}
+/* 重置倒计时：常驻第二行（从进度条左端起），不靠悬停 tooltip 才看得到。
+   放在第二行而不是塞进第一行最右：卡片平衡栏一窄（桌面并排布局 173px），
+   第四列会把进度条挤到 28px 的下限。字号沿用行的 12px 档。 */
+.profile-card__usage-window-reset {
+  grid-column: 2 / -1;
+  min-width: 0;
+  color: var(--nm-text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 /* 用量摘要行（2026-12：卡片不再画曲线，只留这一行数字）。
    尺寸沿用原图表 label 档（12px 次要色），不新增档位。 */
