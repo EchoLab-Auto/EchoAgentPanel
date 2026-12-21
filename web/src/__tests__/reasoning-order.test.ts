@@ -9,9 +9,9 @@
 //!
 //! - 快照里已有的推理（含线上瘦身后的截断文本）→ 被认领，不重复；
 //! - 快照之后的新推理 → 接在末尾（按窗口顺序）；
-//! - 推理**永不**按 seq 水位线过滤（旧日志里没有 `Reasoning` 事件；
-//!   新版派生的推理在线上会被 elide_reasoning_for_wire 截断）。
-
+//! - 水位线内（seq ≤ baseSeq）未命中的推理：快照**未截断**时保留豁免（旧版
+//!   Core 的快照不含推理）；快照**被 limit 截断**时视为已覆盖（否则更早的
+//!   推理会被当成「快照之后的新条目」接到会话末尾）。
 import { describe, it, expect, beforeEach } from 'vitest';
 import { state } from '../store';
 import { sessionMessagesFor } from '../state';
@@ -119,5 +119,26 @@ describe('推理的时序位置（快照顺序即权威顺序）', () => {
     expect(out.some((m) => m.role === 'reasoning' && m.content === '思考')).toBe(true);
     // 快照没有这条推理 → 作为快照之后的新条目接在末尾（不按 time 插队）。
     expect(roles(out)).toEqual(['user', 'backend', 'reasoning']);
+  });
+
+  it('快照被 limit 截断时：水位线内未命中的推理视为已覆盖，不接到末尾', () => {
+    // 现场（2026-12）：SessionHistory 只带最近 300 条；更早的窗口条目（推理）
+    // 不在快照里、seq 又 ≤ baseSeq → 旧逻辑「推理永不按水位线丢」把它们当作
+    // 快照之后的新条目接到会话末尾 → 答完之后挂着一排「思考」chip。
+    state.sessionHistory[histKey()] = {
+      messages: [
+        msg({ key: 'h1', role: 'user', content: '问题', time: 100 }),
+        msg({ key: 'h2', role: 'backend', content: '回答', time: 300 }),
+      ],
+      total: 400,
+      truncated: true,
+      baseSeq: 9000,
+    };
+    state.trunk = [
+      msg({ key: 'r1', role: 'reasoning', content: '快照没覆盖到的旧推理', time: 105, seq: 8000 }),
+    ];
+
+    const out = sessionMessagesFor(state, SID, TEAM);
+    expect(roles(out)).toEqual(['user', 'backend']);
   });
 });

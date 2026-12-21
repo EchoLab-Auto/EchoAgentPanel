@@ -626,12 +626,15 @@ export function sessionMessagesFor(state: AppState, sessionId: string, teamId: s
       flushThrough(coveredIndex); // 已铺出过则是空操作（游标不回退）
       continue;
     }
-    // 3) 水位线内（非推理）但内容判据没命中 → 视为已覆盖（快照被瘦身/截断）。
-    //    推理**永不**走这条：旧版 Core 的快照不含推理；新版虽含，但推理在
-    //    线上会被 `elide_reasoning_for_wire` 截断（前 40 条保留全文，更早的
-    //    只留 240 字 + 标记），内容判据仍可能落空——宁可多显示一条，也不能
-    //    把推理整条丢掉。
-    if (withinWatermark && w.role !== 'reasoning') continue;
+    // 3) 水位线内但判据没命中 → 视为已覆盖（快照被瘦身 / 被 limit 截断）。
+    //    **快照被截断（hist.truncated）时推理也不例外**：`SessionHistory` 带
+    //    limit（默认 300 条），早于快照开头的窗口条目同样在水位线内、同样
+    //    命不中。若把推理放过去（曾「永不按水位线丢」），它们会被当成
+    //    「快照之后的新条目」接到会话末尾（2026-12 事故：答完之后挂着的一排
+    //    「思考」chip）。
+    //    未截断时推理保留豁免——旧版 Core 的快照不含推理（hist 里没有推理
+    //    条目），不能按水位线丢，否则「看不到思考 chip」（2026-10 事故）。
+    if (withinWatermark && (w.role !== 'reasoning' || hist.truncated === true)) continue;
     // 4) 快照之后的新条目：先把快照剩余条目按原序铺完，再按窗口顺序追加
     //    （不再按 time 找锚点——顺序由 Core 的日志顺序保证）。
     if (!appending) {
