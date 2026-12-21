@@ -1052,11 +1052,31 @@ function usageWindowRemaining(w: ApiUsageWindow): number {
   return Math.max(0, w.reset_after_seconds);
 }
 
-/** 窗口的重置倒计时短句（「2 小时 51 分后重置」）：行内常驻显示与 tooltip 共用。 */
+/** 窗口的重置倒计时长句（「2 小时 51 分后重置」）：tooltip 用。 */
 function usageWindowResetText(w: ApiUsageWindow): string {
   const remaining = usageWindowRemaining(w);
   if (remaining > 0) return `${quotaCountdown(remaining)}后重置`;
   // 时间点已过但新数据还没到（自动重查马上会补）：别显示「0 分后重置」。
+  if (w.reset_at > 0) return '即将重置';
+  return '';
+}
+
+/**
+ * 行内倒计时的紧凑写法（h / min，排在百分比后面省空间）：`4h37min` /
+ * `37min` / `2h`。满 24 小时也折成小时（`98h`）不引入第三个单位——宽度
+ * 可预期，窄卡片里进度条不会被挤没。分钟向上取整：剩 1 秒也显示 `1min`。
+ */
+function usageWindowResetShort(w: ApiUsageWindow): string {
+  const remaining = usageWindowRemaining(w);
+  if (remaining > 0) {
+    const totalMinutes = Math.ceil(remaining / 60);
+    const hours = Math.floor(totalMinutes / 60);
+    const minutes = totalMinutes % 60;
+    if (hours === 0) return `${minutes}min`;
+    if (minutes === 0) return `${hours}h`;
+    return `${hours}h${minutes}min`;
+  }
+  // 时间点已过但新数据还没到（自动重查马上会补）。
   if (w.reset_at > 0) return '即将重置';
   return '';
 }
@@ -1828,8 +1848,8 @@ watch(
             <div v-if="balanceKindFor(profile) !== 'none'" class="profile-card__balance">
               <div class="profile-card__balance-col">
                 <!-- 多窗口用量（`usage` 能力；OpenCode Go 的 5 小时 / 周 / 月窗口）：
-                     每窗两行 = 标签 + 进度条 + 已用百分比 / 重置倒计时（常驻第二行，
-                     不靠悬停 tooltip）。 -->
+                     每窗一行 = 标签 + 进度条 + 已用百分比 + 重置倒计时（h/min 紧凑写法，
+                     排在百分比后面；长写法在 tooltip）。 -->
                 <div
                   v-if="usageWindowsOf(profile.name).length"
                   class="profile-card__usage-windows"
@@ -1850,10 +1870,10 @@ watch(
                     />
                     <span class="profile-card__usage-window-percent">{{ w.used_percent }}%</span>
                     <span
-                      v-if="usageWindowResetText(w)"
+                      v-if="usageWindowResetShort(w)"
                       class="profile-card__usage-window-reset"
                     >
-                      {{ usageWindowResetText(w) }}
+                      {{ usageWindowResetShort(w) }}
                     </span>
                   </div>
                 </div>
@@ -2343,8 +2363,7 @@ watch(
 .profile-card__balance button {
   flex: 0 0 auto;
 }
-/* 卡片小图区：余额 / 用量 sparkline（近 7 天） */
-/* 多窗口用量（`usage` 能力）：每窗两行 = 标签 + 进度条 + 百分比 / 重置倒计时。 */
+/* 多窗口用量（`usage` 能力）：每窗一行 = 标签 + 进度条 + 百分比 + 倒计时（h/min）。 */
 .profile-card__usage-windows {
   display: flex;
   flex-direction: column;
@@ -2353,9 +2372,9 @@ watch(
 }
 .profile-card__usage-window {
   display: grid;
-  grid-template-columns: auto minmax(28px, 1fr) auto;
+  grid-template-columns: auto minmax(28px, 1fr) auto auto;
   align-items: center;
-  gap: 2px 8px;
+  gap: 8px;
   min-width: 0;
   font-size: 12px;
   color: var(--nm-text-secondary);
@@ -2369,16 +2388,11 @@ watch(
   font-weight: 600;
   white-space: nowrap;
 }
-/* 重置倒计时：常驻第二行（从进度条左端起），不靠悬停 tooltip 才看得到。
-   放在第二行而不是塞进第一行最右：卡片平衡栏一窄（桌面并排布局 173px），
-   第四列会把进度条挤到 28px 的下限。字号沿用行的 12px 档。 */
+/* 重置倒计时：排在百分比后（h/min 紧凑写法，如 `4h37min`），不靠悬停 tooltip。
+   长写法（「4 小时 37 分后重置」）留在行 title 里。字号沿用行的 12px 档。 */
 .profile-card__usage-window-reset {
-  grid-column: 2 / -1;
-  min-width: 0;
   color: var(--nm-text-secondary);
   white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 /* 用量摘要行（2026-12：卡片不再画曲线，只留这一行数字）。
    尺寸沿用原图表 label 档（12px 次要色），不新增档位。 */

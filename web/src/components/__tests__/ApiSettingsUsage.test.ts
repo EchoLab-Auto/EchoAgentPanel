@@ -2,9 +2,9 @@
 //!
 //! - 能力来自 Core 的通道表（`balance: 'usage'`）——组件不按 provider 名分支；
 //! - 进设置页自动查一次（不必先点「查用量」），可见期间每 60 秒自动重查；
-//! - 查询结果带 `usage_windows` 时，卡片显示三窗：标签 + 进度条 + 百分比，第二行重置倒计时；
+//! - 查询结果带 `usage_windows` 时，卡片显示三窗：标签 + 进度条 + 百分比，
+//!   百分比后跟 h/min 紧凑倒计时（`4h37min`）；
 //! - 倒计时按 `reset_at` 现算、常驻显示（不靠 tooltip），随时间自己走。
-
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { mount } from '@vue/test-utils';
 import { nextTick } from 'vue';
@@ -132,13 +132,15 @@ describe('ApiSettings · OpenCode Go 用量窗口', () => {
     // 行 tooltip（title）带「已用 x%」与重置倒计时
     expect(rows[0].attributes('title')).toContain('5 小时已用 2%');
     expect(rows[0].attributes('title')).toContain('4 小时 58 分后重置');
+    // 行内常驻的是 h/min 紧凑写法（排在百分比后；`reset_after_seconds` 兜底分支）
+    expect(rows[0].find('.profile-card__usage-window-reset').text()).toBe('4h58min');
     // 进度条走 ui-frame 的 NeumorphismProgress（role=progressbar）
     expect(rows[0].find('.nm-progress').exists()).toBe(true);
     expect(rows[2].find('.nm-progress--error').exists()).toBe(true);
     wrapper.unmount();
   });
 
-  it('重置倒计时按 reset_at 现算、常驻每窗第二行，并随时间走', async () => {
+  it('重置倒计时按 reset_at 现算、排在百分比后（h/min 紧凑写法），并随时间走', async () => {
     vi.useFakeTimers();
     try {
       vi.setSystemTime(new Date('2026-12-21T00:00:00Z'));
@@ -160,21 +162,21 @@ describe('ApiSettings · OpenCode Go 用量窗口', () => {
               id: 'rolling',
               used_percent: 12,
               reached: false,
-              reset_at: nowSec + 3 * 3600 + 12 * 60 + 10,
+              reset_at: nowSec + 3 * 3600 + 12 * 60,
               reset_after_seconds: 99999,
             },
             {
               id: 'weekly',
               used_percent: 14,
               reached: false,
-              reset_at: nowSec + 4 * 24 * 3600 + 2 * 3600 + 10,
+              reset_at: nowSec + 4 * 24 * 3600 + 2 * 3600,
               reset_after_seconds: 99999,
             },
             {
               id: 'monthly',
               used_percent: 32,
               reached: false,
-              reset_at: nowSec + 6 * 24 * 3600 + 20 * 3600 + 10,
+              reset_at: nowSec + 6 * 24 * 3600 + 20 * 3600,
               reset_after_seconds: 99999,
             },
           ],
@@ -185,16 +187,55 @@ describe('ApiSettings · OpenCode Go 用量窗口', () => {
       const card = cardOf(wrapper, 'opencode-go /');
       const rows = card.findAll('.profile-card__usage-window');
       const resetText = (i: number) => rows[i].find('.profile-card__usage-window-reset').text();
-      // 行内常驻（元素在、不靠 title/tooltip）
-      expect(resetText(0)).toBe('3 小时 12 分后重置');
-      expect(resetText(1)).toBe('4 天 2 小时后重置');
-      expect(resetText(2)).toBe('6 天 20 小时后重置');
+      // 行内常驻（元素在、不靠 title/tooltip）；紧跟在百分比后面（同一行最后一个子元素）
+      expect(resetText(0)).toBe('3h12min');
+      expect(rows[0].element.lastElementChild?.className).toContain(
+        'profile-card__usage-window-reset',
+      );
+      expect(resetText(1)).toBe('98h');
+      expect(resetText(2)).toBe('164h');
 
       // 30 秒一格的定时器：60 秒后倒计时按当前时刻重算（不靠重新查询）
       await vi.advanceTimersByTimeAsync(60_000);
       await nextTick();
-      expect(resetText(0)).toBe('3 小时 11 分后重置');
+      expect(resetText(0)).toBe('3h11min');
 
+      wrapper.unmount();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('紧凑倒计时：不足 1 小时只给 min，整小时省掉 min，过期时间点显示「即将重置」', async () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date('2026-12-21T00:00:00Z'));
+      const wrapper = mount(ApiSettings);
+      const nowSec = Math.floor(Date.now() / 1000);
+      reduce(state, {
+        ApiBalanceResult: {
+          name: 'opencode go',
+          ok: true,
+          available: true,
+          total: '',
+          granted: '',
+          topped_up: '',
+          currency: '',
+          message: 'OpenCode Go 用量：5 小时 12% · 本周 14% · 本月 32%',
+          quota: null,
+          usage_windows: [
+            { id: 'rolling', used_percent: 12, reached: false, reset_at: nowSec + 47 * 60, reset_after_seconds: 0 },
+            { id: 'weekly', used_percent: 14, reached: false, reset_at: nowSec, reset_after_seconds: 0 },
+            { id: 'monthly', used_percent: 32, reached: false, reset_at: nowSec + 3600, reset_after_seconds: 0 },
+          ],
+        },
+      } as unknown as BackendEvent);
+      await nextTick();
+
+      const rows = cardOf(wrapper, 'opencode-go /').findAll('.profile-card__usage-window');
+      expect(rows[0].find('.profile-card__usage-window-reset').text()).toBe('47min');
+      expect(rows[1].find('.profile-card__usage-window-reset').text()).toBe('即将重置');
+      expect(rows[2].find('.profile-card__usage-window-reset').text()).toBe('1h');
       wrapper.unmount();
     } finally {
       vi.useRealTimers();
