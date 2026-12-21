@@ -1736,6 +1736,7 @@ export function reduce(state: AppState, event: BackendEvent, entry?: string): Ap
       const e = (event as {
         SubagentStarted: {
           session_id: string;
+          subagent_id?: string | null;
           task: string;
           team_id?: string | null;
           profile?: string | null;
@@ -1749,7 +1750,14 @@ export function reduce(state: AppState, event: BackendEvent, entry?: string): Ap
       // 任务条目归**提供它的模块**（`panel-ui` 的 `acceptEvent` 自己归约）；
       // 壳只维护通用活动相位与时间线。
       // 派发位置插一行"子代理运行中"（执行过程就地可见；完成时就地改写为结果）。
-      startSubagentRun(state, e.session_id, e.task, e.profile ?? undefined, e.model ?? undefined);
+      startSubagentRun(
+        state,
+        e.session_id,
+        e.task,
+        e.profile ?? undefined,
+        e.model ?? undefined,
+        e.subagent_id ?? undefined,
+      );
       setPhase(
         state,
         sessionScopedKey(core, e.team_id, e.session_id),
@@ -1760,7 +1768,12 @@ export function reduce(state: AppState, event: BackendEvent, entry?: string): Ap
     }
     case 'SubagentCompleted': {
       const e = (event as {
-        SubagentCompleted: { session_id: string; success: boolean; team_id?: string | null };
+        SubagentCompleted: {
+          session_id: string;
+          subagent_id?: string | null;
+          success: boolean;
+          team_id?: string | null;
+        };
       }).SubagentCompleted;
       const core = evtCore(e);
       if (!belongsToActiveTeam(state, e.team_id, core)) return state;

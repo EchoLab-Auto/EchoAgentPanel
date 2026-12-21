@@ -212,6 +212,32 @@ describe('子代理执行过程：运行行 → 就地改写为结果行（一�
     expect(state.trunk[1].subagent?.running).toBe(false);
   });
 
+  it('带 subagent_id 时精确配对（并行任务乱序完成也不配错）', () => {
+    const state = initialState();
+    const sid = 's';
+    startSubagentRun(state, sid, '任务 A', undefined, undefined, 'a1');
+    startSubagentRun(state, sid, '任务 B', undefined, undefined, 'b1');
+    finishSubagentRun(state, sid, {
+      id: 'b1',
+      task: '任务 B',
+      success: true,
+      result: 'B 完成',
+      completedAtMs: 2,
+    });
+    expect(state.trunk[0].subagent?.running).toBe(true);
+    expect(state.trunk[1].subagent?.running).toBe(false);
+    expect(state.trunk[1].subagent?.result).toBe('B 完成');
+    finishSubagentRun(state, sid, {
+      id: 'a1',
+      task: '任务 A',
+      success: false,
+      result: 'A 失败',
+      completedAtMs: 3,
+    });
+    expect(state.trunk[0].subagent?.running).toBe(false);
+    expect(state.trunk[0].subagent?.success).toBe(false);
+  });
+
   it('无匹配运行行（刷新后钩子先到）返回 false（调用方追加）', () => {
     const state = initialState();
     expect(

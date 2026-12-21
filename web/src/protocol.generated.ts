@@ -227,16 +227,32 @@ team_id?: string | null,
 /**
  * Reply branch that owns this reasoning fragment.
  */
-branch_id: string, content: string, } } | { "SubagentStarted": { session_id: string, task: string, 
+branch_id: string, content: string, } } | { "SubagentStarted": { session_id: string, 
+/**
+ * 子任务 id（= 受理回执里的 id；面板按它精确配对 Started / Completed）。
+ */
+subagent_id?: string | null, task: string, 
 /**
  * 委派的 API profile 名（`spawn_subagent.profile`；未指定 = 继承）。
  * 用于面板详情头展示「运行 API · 模型」。serde(default) 保旧 Core 兼容。
  */
 profile?: string | null, 
 /**
- * 实际生效的模型名（解析后；继承场景也填，来自 `provider.default_model()`）。
+ * 实际生效的模型名（解析后；继承场景也填，来自解析后的请求模型）。
  */
-model?: string | null, } } | { "SubagentCompleted": { session_id: string, success: boolean, } } | { "ToolCall": { session_id: string, team_id?: string | null, tool_name: string, arguments: string, 
+model?: string | null, 
+/**
+ * 归属人格（emit 时由宿主统一注入）。serde(default) 保旧 Core 兼容。
+ */
+team_id?: string | null, } } | { "SubagentCompleted": { session_id: string, 
+/**
+ * 子任务 id（与 SubagentStarted 同值；并行子代理不再"配最近一条"）。
+ */
+subagent_id?: string | null, success: boolean, 
+/**
+ * 归属人格（emit 时由宿主统一注入）。serde(default) 保旧 Core 兼容。
+ */
+team_id?: string | null, } } | { "ToolCall": { session_id: string, team_id?: string | null, tool_name: string, arguments: string, 
 /**
  * Provider-issued tool-call id; empty = legacy peer (pre-id protocol).
  * 前端据此精确配对 ToolResult（同名并行调用不再配错对）。

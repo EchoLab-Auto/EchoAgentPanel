@@ -313,13 +313,14 @@ export function startSubagentRun(
   task: string,
   profile?: string,
   model?: string,
+  subagentId?: string,
 ): void {
   const line = task.replace(/\s+/g, ' ').trim();
   if (!line) return;
   pushTo(state, 'subagent', line, Math.floor(Date.now() / 1000), {
     sessionId,
     subagent: {
-      id: '',
+      id: subagentId ?? '',
       task: line,
       success: true,
       result: '',
@@ -340,14 +341,33 @@ export function finishSubagentRun(
   sessionId: string,
   info: SubagentEventInfo,
 ): boolean {
+  const patch = (message: DisplayMessage): void => {
+    message.subagent = { ...info, running: false };
+    message.content = info.task || message.content;
+  };
+  // 1) 有 subagent_id：精确命中同 id 的运行行（并行子代理按完成顺序乱序到达
+  //    也能配对）。
+  if (info.id) {
+    for (const message of state.trunk) {
+      if (
+        message.role === 'subagent' &&
+        message.sessionId === sessionId &&
+        message.subagent?.running &&
+        message.subagent.id === info.id
+      ) {
+        patch(message);
+        return true;
+      }
+    }
+  }
+  // 2) 旧 Core 没有 id：退回"最老的运行行"（FIFO）。
   for (const message of state.trunk) {
     if (
       message.role === 'subagent' &&
       message.sessionId === sessionId &&
       message.subagent?.running
     ) {
-      message.subagent = { ...info, running: false };
-      message.content = info.task || message.content;
+      patch(message);
       return true;
     }
   }
