@@ -515,7 +515,7 @@ describe('状态行（2026-10：从入口行浮条搬进输入区）', () => {
     wrapper.unmount();
   });
 
-  it('配置中清除本会话覆盖，回推后输入区、入口卡片与侧栏同步跟随', async () => {
+  it('配置中清除本会话覆盖，回推后输入区与侧栏同步跟随', async () => {
     state.teams = [{ id: 'EchoCode', name: 'EchoCode', core: 'core', api_profile: 'deepseek' }] as never;
     state.api = { profiles: [
       { name: 'deepseek', provider: 'deepseek', model: 'deepseek-flash' },
@@ -534,7 +534,6 @@ describe('状态行（2026-10：从入口行浮条搬进输入区）', () => {
     dispatch({ SessionApiOverrides: { core: 'core', overrides: [{ session_id: SESSION, profile: '' }] } } as never);
     await nextTick();
     expect(view.get('.chat-status__api').text()).toContain('deepseek-flash');
-    expect(view.get('.agent-card__model').text()).toBe('deepseek-flash');
     expect(sidebar.get('.api-picker__label').text()).toContain('deepseek-flash');
     expect(view.find('.agent-config__follow').exists()).toBe(false);
     view.unmount();

@@ -1,19 +1,8 @@
-//! Agent 卡片显示的模型 = **该会话实际路由**的模型（2026-11 回归）。
+//! Agent 卡片**不显示**模型名（2026-12 用户要求删除卡片上的模型名文字）。
 //!
-//! ## 故障形态（用户原话："用 gpt 的时候会自动换到 deepseek"）
-//!
-//! 卡片此前只读 `team.api_profile`，完全不看会话级覆盖。于是同一个界面对
-//! "这条回答用哪个 API" 给出两个答案：
-//!
-//! - 状态行徽标（`ChatView`，走 `effectiveSessionApi`）：`gpt-6.2-sol`
-//! - Agent 卡片（本组件，只读 persona）：`deepseek-flash`
-//!
-//! 而会话级覆盖是 **per-session** 的：设了 openai 覆盖的对话是 gpt，新开的
-//! 对话没有覆盖 → 回落 persona 的 deepseek。两个现象叠起来，用户理解成
-//! "切到 gpt 之后又被自动换回 deepseek"。
-//!
-//! 验收：卡片必须跟随覆盖；但**菜单里其他人格的行**仍显示它们各自的
-//! persona 配置（那些 team 没有"当前会话"上下文，拿本会话的覆盖去套是错的）。
+//! 模型信息仍在两处：输入区上方状态行徽标（`ChatView` 的 `.chat-status__api`，
+//! 走 `effectiveSessionApi` 的会话覆盖口径）与本卡片向上弹出的菜单（每行是
+//! 各 persona 自己的 `api_profile`）。
 
 import { afterEach, describe, expect, it } from 'vitest';
 import { mount, type VueWrapper } from '@vue/test-utils';
@@ -65,53 +54,56 @@ function mountSwitcher(activeTeamId: string, sessionId?: string) {
   });
 }
 
-describe('Agent 卡片：显示会话实际路由的模型', () => {
-  it('无会话覆盖 → 显示 persona 的 api_profile 模型', () => {
+describe('Agent 卡片：不显示模型名', () => {
+  it('无会话覆盖时卡片不含模型名', () => {
     seedState();
     wrapper = mountSwitcher('EchoCode', SESSION);
-    expect(wrapper.find('.agent-card__model').text()).toBe('deepseek-flash');
+    expect(wrapper.find('.agent-card__model').exists()).toBe(false);
+    expect(wrapper.find('.agent-card').text()).not.toContain('deepseek-flash');
   });
 
-  it('有会话覆盖 → 显示覆盖的模型（不再显示 persona 的）', () => {
+  it('有会话覆盖时卡片也不含模型名', () => {
     seedState();
     setSessionOverrideOptimistic(state, SESSION, null, 'openai');
     wrapper = mountSwitcher('EchoCode', SESSION);
-    // 修复前这里会输出 deepseek-flash —— 与状态行徽标矛盾。
-    expect(wrapper.find('.agent-card__model').text()).toBe('gpt-6.2-sol');
+    expect(wrapper.find('.agent-card__model').exists()).toBe(false);
+    expect(wrapper.find('.agent-card').text()).not.toContain('gpt-6.2-sol');
   });
 
-  it('悬停说明写清模型来自哪一层（"为什么切了 agent 模型没变"的答案）', () => {
+  it('切到另一个人格同样不显示模型名', () => {
     seedState();
-    setSessionOverrideOptimistic(state, SESSION, null, 'openai');
+    wrapper = mountSwitcher('Alice', SESSION);
+    expect(wrapper.find('.agent-card__model').exists()).toBe(false);
+    expect(wrapper.find('.agent-card').text()).not.toContain('k3.1-pro');
+  });
+
+  it('卡片渲染真实的 PanelIcon 下拉箭头（不是未注册的空元素）', () => {
+    seedState();
     wrapper = mountSwitcher('EchoCode', SESSION);
-    const title = wrapper.find('.agent-card__model').attributes('title') ?? '';
-    expect(title).toContain('本会话覆盖');
-    expect(title).toContain('openai');
-  });
-
-  it('切到另一个人格时改判（卡片跟着 activeTeamId 走）', () => {
-    seedState();
-    wrapper = mountSwitcher('Alice', SESSION);
-    expect(wrapper.find('.agent-card__model').text()).toBe('k3.1-pro');
-  });
-
-  it('会话覆盖对该人格同样生效（覆盖压过 persona）', () => {
-    seedState();
-    setSessionOverrideOptimistic(state, SESSION, null, 'deepseek');
-    wrapper = mountSwitcher('Alice', SESSION);
-    expect(wrapper.find('.agent-card__model').text()).toBe('deepseek-flash');
+    const caret = wrapper.find('.agent-card__caret');
+    expect(caret.exists()).toBe(true);
+    expect(caret.element.tagName.toLowerCase()).toBe('svg');
+    expect(caret.attributes('width')).toBe('14');
+    expect(caret.attributes('height')).toBe('14');
   });
 });
 
-describe('Agent 菜单：其他人格仍显示各自的 persona 配置', () => {
+describe('Agent 菜单：各行仍显示各自的 persona 模型', () => {
   it('菜单行不受当前会话覆盖影响', () => {
     seedState();
     setSessionOverrideOptimistic(state, SESSION, null, 'openai');
     wrapper = mountSwitcher('EchoCode', SESSION);
-    // 卡片是覆盖值，菜单里 EchoCode 那行仍是它自己的 api_profile。
-    expect(wrapper.find('.agent-card__model').text()).toBe('gpt-6.2-sol');
     const models = wrapper.findAll('.agent-menu__model').map((n) => n.text());
     expect(models).toContain('deepseek-flash');
     expect(models).toContain('k3.1-pro');
+    expect(models).not.toContain('gpt-6.2-sol');
+  });
+
+  it('切到另一个人格时菜单仍列各行自己的模型', () => {
+    seedState();
+    wrapper = mountSwitcher('Alice', SESSION);
+    const models = wrapper.findAll('.agent-menu__model').map((n) => n.text());
+    expect(models).toContain('k3.1-pro');
+    expect(models).toContain('deepseek-flash');
   });
 });

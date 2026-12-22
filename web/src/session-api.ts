@@ -30,10 +30,9 @@ export interface EffectiveSessionApi {
   /**
    * 生效的 provider / model 单值。
    *
-   * `label` 是给"能放下斜杠"的徽标用的（状态行、会话卡片）；Agent 卡片只有
-   * 10px 字号、且与名字/区域名挤在同一行，**塞不下** `provider / model`。
-   * 调用方要单独显示模型名时用这两个字段，不要去解析 `label` 的分隔符——
-   * provider 里本身可能含斜杠（`third-party/openai`），切分会切歪。
+   * `label` 是给"能放下斜杠"的徽标用的（状态行、会话卡片）；需要单独显示
+   * 模型名时用这两个字段，不要去解析 `label` 的分隔符——provider 里本身
+   * 可能含斜杠（`third-party/openai`），切分会切歪。
    */
   provider: string;
   model: string;

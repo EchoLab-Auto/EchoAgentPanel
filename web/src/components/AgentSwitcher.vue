@@ -6,26 +6,20 @@
 
 import { computed, ref } from 'vue';
 import NeumorphismStatusDot from '@echolab-auto/ui-frame/components/NeumorphismStatusDot';
+import PanelIcon from './PanelIcon.vue';
 import PanelPopover from './PanelPopover.vue';
 import { state } from '../store';
 import { coreDisplay } from '../state';
 import {
-  parseApiRef, effectiveSessionApi, coreOfSession, sessionTeam } from '../session-api';
+  parseApiRef, coreOfSession, sessionTeam } from '../session-api';
 
 const props = defineProps<{
   activeTeamId: string | null;
   /**
    * 当前正在看的会话 id（可空）。
    *
-   * **为什么卡片需要它**：卡片显示的是"这个对话的请求实际会发给谁"。会话级
-   * 覆盖（`state.sessionApiOverrides[sessionId]`）压过人格配置，只看
-   * `team.api_profile` 会在"设了覆盖的会话"里显示错的模型——同一个界面里
-   * 状态行徽标（`ChatView` 的 `apiEffective`）说 gpt、Agent 卡片说 deepseek
-   * （2026-11 报障：用户以为"切到 gpt 后被自动换回 deepseek"，实际是新开
-   * 的对话没有覆盖、回落 persona，而卡片从始至终没反映过覆盖）。
-   *
-   * 解析口径一律走 `../session-api` 的 `effectiveSessionApi`，不在本组件
-   * 重新实现一遍。
+   * 用于按会话所属的 core 找当前 team（`coreOfSession` → `sessionTeam`）：
+   * 多上游时可以有两台同名 team，光靠 activeTeamId 认不出来。
    */
   sessionId?: string | null;
 }>();
@@ -62,7 +56,6 @@ const avatarText = (name: string) => (name.trim()[0] ?? 'A').toUpperCase();
  *
  * 只用于菜单里列出各人格自己的配置：那些 team 没有"当前会话"上下文，拿
  * 会话覆盖去套它们是错的（会把本会话的覆盖显示到别人头上）。
- * **卡片**不用这个 —— 见下方 `currentModel`。
  */
 function resolveModel(team: { api_profile?: string | null }): string {
   const ref = team.api_profile;
@@ -76,37 +69,6 @@ function resolveModel(team: { api_profile?: string | null }): string {
 function teamModel(team: NonNullable<typeof state.teams>[number]): string {
   return resolveModel(team);
 }
-
-/**
- * 当前对话**实际生效**的模型（卡片主文本）。
- *
- * 走 `effectiveSessionApi` 的唯一口径（会话覆盖 → persona → 全局 → 顶层），
- * 与状态行徽标（`ChatView` 的 `apiEffective`）、侧栏会话卡片同源。
- *
- * 此前这里只读 `team.api_profile`，于是"设了会话级覆盖的对话"里卡片与徽标
- * 各说一套：徽标说 gpt、卡片说 deepseek（2026-11 报障，用户理解成"用了 gpt
- * 又被自动换回 deepseek"，实际是新开对话没有覆盖、回落 persona）。
- */
-const currentApi = computed(() =>
-  effectiveSessionApi(
-    state,
-    props.sessionId ?? null,
-    props.activeTeamId ?? current.value?.id ?? null,
-    sessionCore.value ?? current.value?.core ?? null,
-  ),
-);
-
-/** 卡片主文本：模型名；解析不到时回落人格级，避免卡片空一块。 */
-const currentModel = computed(() =>
-  currentApi.value.model || (current.value ? resolveModel(current.value) : ''),
-);
-
-/** 卡片悬停说明：这个模型从哪一层来（"为什么切了 agent 模型没变"的答案）。 */
-const currentModelTitle = computed(() => {
-  const { name, scope, label } = currentApi.value;
-  const profile = name ? ` · profile「${name}」` : '';
-  return `当前会话模型：${label || '未知'}\n来源：${scope}${profile}`;
-});
 
 function select(id: string, core: string | null) {
   open.value = false;
@@ -146,9 +108,6 @@ function select(id: string, core: string | null) {
         :title="coreDisplay(state, current?.core).title"
       >
         {{ coreDisplay(state, current?.core).name }}
-      </span>
-      <span v-if="currentModel" class="agent-card__model" :title="currentModelTitle">
-        {{ currentModel }}
       </span>
       <!-- 默认朝上（提示菜单向上弹出），打开时旋转 180° 朝下。
            线宽 2（§8：14px 显示档的标准线宽；2.5 仅用于 ≤12px 微图标补偿）；
@@ -220,9 +179,11 @@ function select(id: string, core: string | null) {
 .agent-card {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   height: 34px;
-  padding: 0 10px 0 4px;
+  /* 左内边距 = 头像四周的光学留白（与上下 4px 一致：1px 边框 + 3px）；
+     右 = 8px 让下拉箭头不贴边。 */
+  padding: 0 8px 0 3px;
   border: 1px solid var(--panel-glass-border);
   border-radius: 999px;
   background: color-mix(in srgb, var(--nm-surface-raised) 42%, transparent);
@@ -266,27 +227,24 @@ function select(id: string, core: string | null) {
 }
 
 .agent-card__name {
+  flex: 0 1 auto;
+  min-width: 0;
   max-width: 120px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.agent-card__model {
-  max-width: 150px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  /* 12px：与消息元信息、设置页同一档（2026-12 手机端体检）。 */
-  font-size: 12px;
-  color: var(--nm-text-secondary);
+  /* 与下方区域徽标的文本行高对齐（都按 16px 行盒居中，不随字体度量漂移）。 */
+  line-height: 16px;
 }
 
 /* 尺寸由 `:size="14"` 给，这里只管排版与旋转。 */
 .agent-card__caret {
   flex: 0 0 auto;
-  opacity: 0.7;
-  transition: transform 0.15s ease;
+  color: var(--nm-text-secondary);
+  transition: transform 0.15s ease, color 0.15s ease;
+}
+.agent-card:hover .agent-card__caret {
+  color: var(--nm-text-primary);
 }
 .agent-card__caret--rot {
   transform: rotate(180deg);
@@ -329,26 +287,24 @@ function select(id: string, core: string | null) {
   height: 24px;
   font-size: 12px;
 }
-.agent-card__region {
-  margin-left: 6px;
-  padding: 0 5px;
-  border-radius: 6px;
+/* 区域/上游徽标：卡片与菜单共用同一形状——固定 16px 行盒的胶囊，
+   文字垂直居中（与 `agent-card__name` 的 16px 行盒同高）。 */
+.agent-card__region,
+.agent-menu__core {
+  display: inline-flex;
+  align-items: center;
+  flex: 0 0 auto;
+  height: 16px;
+  padding: 0 6px;
+  border-radius: 999px;
   /* 10 → 12：与全局最小字号同档（2026-12 手机端体检）。窄屏隐藏，桌面仍显示。 */
   font-size: 12px;
-  line-height: 15px;
-  opacity: 0.7;
-  background: rgba(127, 127, 127, 0.18);
+  font-weight: 500;
+  line-height: 1;
+  letter-spacing: 0.01em;
   white-space: nowrap;
-}
-.agent-menu__core {
-  margin-left: 6px;
-  padding: 0 5px;
-  border-radius: 6px;
-  font-size: 12px;
-  line-height: 16px;
-  opacity: 0.7;
-  background: rgba(127, 127, 127, 0.18);
-  white-space: nowrap;
+  color: var(--nm-text-secondary);
+  background: color-mix(in srgb, var(--nm-text-secondary) 16%, transparent);
 }
 .agent-menu__name {
   flex: 1;
@@ -371,22 +327,14 @@ function select(id: string, core: string | null) {
 
 /* 窄屏收敛（2026-10 修复）：卡片曾是 213.9px / 359px 入口行（60%），
    把「会话 / 任务 / 模型」等按钮全挤进横滚。区域徽标信息冗余（菜单里每条
-   仍带），移动端隐藏；名字与模型名收紧后卡片 ≈120px，入口行一屏能露出
-   前 3 个按钮。 */
+   仍带），移动端隐藏；模型名已从卡片移除（只留名字 + 下拉三角），
+   卡片宽度不再吃入口行预算。 */
 @media (max-width: 767.98px) {
   .agent-card {
-    gap: 6px;
-    padding: 0 8px 0 3px;
+    padding: 0 6px 0 3px;
   }
   .agent-card__name {
     max-width: 84px;
-  }
-  /* 2026-12：模型名从 64 收到 46 —— 实测卡片 147px，超出「不吃掉入口行」
-     的 140 上限（5 个视口全部断言失败），而入口行是 375 屏上一屏能露出
-     几个按钮的唯一预算。完整的 provider/model 另有两处常驻：输入区上方的
-     状态行、以及本卡片向上弹出的菜单（带 title）。 */
-  .agent-card__model {
-    max-width: 46px;
   }
   .agent-card__region {
     display: none;
