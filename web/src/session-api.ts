@@ -44,7 +44,15 @@ export interface EffectiveSessionApi {
    * 全局/agent 设置但这条会话不跟随"。
    */
   explicit: boolean;
+  /**
+   * 是否存在**实际生效的独立指定**（会话级 profile 非空）。
+   *
+   * 与 `explicit` 区分：用户点过「跟随」时 `explicit=true` 但 `hasOverride=false`。
+   * 列表徽标只能看这个字段，否则「已取消覆盖」仍会显示成「固定使用某模型」。
+   */
+  hasOverride: boolean;
 }
+
 /**
  * 某台 Core 的会话级覆盖表（`session_id → profile`）。没有该 core 的数据 = 空表。
  *
@@ -84,6 +92,14 @@ export function poolForCore(
   core: string | null | undefined,
 ) {
   return state.apiPoolByCore?.[core ?? ''] ?? null;
+}
+
+/** 会话所属 Core 的供应商池；该 Core 池还没到时才回落管理面视图。 */
+export function profilesForCore(
+  state: AppState,
+  core: string | null | undefined,
+) {
+  return poolForCore(state, core)?.profiles ?? state.api?.profiles ?? [];
 }
 
 /**
@@ -220,7 +236,9 @@ export function effectiveSessionApi(
   // 引用可能带 `:模型`（`kimi:k3`）——按**供应商名**找配置，模型单独解析。
   const picked = parseApiRef(name);
   const profile = picked.name ? profiles?.find((item) => item.name === picked.name) : undefined;
-  if (!api && !profile) return { name, scope, label: '', provider: '', model: '', explicit };
+  if (!api && !profile) {
+    return { name, scope, label: '', provider: '', model: '', explicit, hasOverride: !!entry };
+  }
   // profile 命中 → 它自己的 provider/model。没命中分两种情况，都取顶层配置：
   //  · `name` 为空 = 本来就跟随顶层默认；
   //  · `name` 非空但池里没有 = 引用悬空（profile 被删/改名）。Core 的
@@ -230,9 +248,8 @@ export function effectiveSessionApi(
   // 模型优先级与 Core 一致：引用里的 `:模型` > 该配置的当前模型 > 顶层默认。
   const model = picked.model || profile?.model || api?.model || '';
   const label = !provider && !model ? '' : !provider ? model : !model ? provider : `${provider} / ${model}`;
-  return { name, scope, label, provider, model, explicit };
+  return { name, scope, label, provider, model, explicit, hasOverride: !!entry };
 }
-
 /**
  * profile 引用是否悬空（被删/改名）。
  *

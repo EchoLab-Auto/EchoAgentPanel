@@ -13,11 +13,11 @@ import NeumorphismCollapse from '@echolab-auto/ui-frame/components/NeumorphismCo
 import NeumorphismDivider from '@echolab-auto/ui-frame/components/NeumorphismDivider';
 import { NeumorphismFormItem } from '@echolab-auto/ui-frame/components/NeumorphismForm';
 import NeumorphismInput from '@echolab-auto/ui-frame/components/NeumorphismInput';
-import NeumorphismSelect from '@echolab-auto/ui-frame/components/NeumorphismSelect';
 import NeumorphismTable from '@echolab-auto/ui-frame/components/NeumorphismTable';
 import NeumorphismTextarea from '@echolab-auto/ui-frame/components/NeumorphismTextarea';
 import PanelIcon from './PanelIcon.vue';
 import SessionOverlay from './SessionOverlay.vue';
+import ModelProfileSelector from './ModelProfileSelector.vue';
 import type { TableColumn } from '@echolab-auto/ui-frame';
 import { state } from '../store';
 import {
@@ -30,7 +30,7 @@ import {
   toolGroupLabel,
 } from '../capabilities';
 import { sendCommand, sendPending } from '../connection';
-import { parseApiRef, poolForCore, sessionOverrideOf } from '../session-api';
+import { parseApiRef, profilesForCore } from '../session-api';
 import { releasePending, usePending } from '../pending';
 import LoadHint from './LoadHint.vue';
 import type { TeamInfo } from '../protocol';
@@ -93,22 +93,8 @@ const disabledSkills = ref<string[]>([]);
 const enabledModules = ref<string[]>([]);
 const enabledTools = ref<string[]>([]);
 const enabledSkills = ref<string[]>([]);
-/** Persona 级 API 供应商引用（'' = 跟随全局默认配置） */
-const apiProfile = ref<string>('');
-/**
- * 原引用里的 `:模型` 段（`kimi:k3` 的 `k3`）。
- *
- * ## 为什么要单独存
- *
- * 这个弹层的下拉只能选到**供应商**（选项来自池里的 `name`）。而 persona 的
- * `api_profile` 允许写成 `供应商:模型`（临时指定模型，不复制配置）。回填时
- * 如果只留供应商名，提交就会把用户的模型指定**静默抹掉**——那正是"我明明
- * 设了 k3，保存后变成 kimi 的默认模型"这类报障。
- *
- * 所以：显示按供应商名匹配（下拉才认得出选中项），提交时把这一段原样带回去。
- * 换了供应商就清空——`kimi` 的模型名写进 `deepseek` 没有意义。
- */
-const apiProfileModel = ref<string>('');
+/** Persona 级 API 引用（'' = 跟随全局默认；`供应商` 或 `供应商:模型`）。 */
+const apiReference = ref<string>('');
 
 watch(
   () => props.team,
@@ -121,10 +107,7 @@ watch(
     enabledModules.value = t.enabled_modules ?? [];
     enabledTools.value = t.enabled_tools ?? [];
     enabledSkills.value = t.enabled_skills ?? [];
-    // 引用可能是 `供应商:模型`：下拉按供应商名匹配，模型段单独留着原样回传。
-    const reference = parseApiRef(t.api_profile);
-    apiProfile.value = reference.name;
-    apiProfileModel.value = reference.model;
+    apiReference.value = t.api_profile ?? '';
   },
   // 打开即填：弹层按 `v-if` 重新挂载，首帧的 team 不会触发 watch 的"变化"。
   { immediate: true },
@@ -315,51 +298,27 @@ const CAP_SECTIONS = [
 const openSections = ref<string[]>(CAP_SECTIONS.map((s) => s.key));
 
 
-/** API 供应商选项（全局供应商池 + 跟随全局默认） */
-const apiProviderOptions = computed(() => {
-  const profiles = poolForCore(state, props.team.core)?.profiles ?? state.api?.profiles ?? [];
-  const opts: Array<{ label: string; value: string }> = [
-    { label: '跟随全局默认配置', value: '' },
-  ];
-  for (const p of profiles) {
-    const model = (p.name === apiProfile.value && apiProfileModel.value) || p.model;
-    opts.push({
-      label: `${p.name}（${p.provider} / ${model}${p.api_key_set ? '' : ' · 无 key'}）`,
-      value: p.name,
-    });
-  }
-  return opts;
+/** 该 Agent 所属 Core 的供应商池（多上游时不能读管理面那一台）。 */
+const agentProfiles = computed(() => profilesForCore(state, props.team.core));
+
+/** 当前选中 Agent 默认模型的展示摘要（含 `:模型` 的指定段）。 */
+const apiSummary = computed(() => {
+  const picked = parseApiRef(apiReference.value);
+  if (!picked.name) return '';
+  const profile = agentProfiles.value.find((item) => item.name === picked.name);
+  if (!profile) return '';
+  const model = picked.model || profile.model;
+  return [profile.provider, model].filter(Boolean).join(' / ');
 });
 
-/**
- * persona 的 API 供应商选择变化。
- *
- * 清掉原引用里的 `:模型` 段：换到另一家供应商后，旧的模型名对它没有意义
- * （`deepseek` 不会有 `k3`），带过去只会得到一句"模型不存在"。
- */
-function onApiProfileChange(next: string) {
-  if (next === apiProfile.value) return;
-  apiProfile.value = next;
-  apiProfileModel.value = '';
-}
-
-// 单独提交会话命令，不保存表单草稿；等待 Core 回推后再显示新模型。
-const hasOverride = computed(() => !!sessionOverrideOf(state, props.sessionId, props.team.core));
-const clearFailed = ref(false);
-function followAgent() {
-  if (!props.sessionId || !hasOverride.value) return;
-  clearFailed.value = !sendCommand(
-    { ClearSessionApi: { team_id: props.team.id, session_id: props.sessionId } },
-    props.team.core ?? undefined,
-  );
-}
+const saveFailed = ref(false);
 
 function save() {
   if (!name.value.trim()) return;
   // 按 (core, id) 定向：`SaveTeam` 的 payload 没有 team_id，`resolveTargetCore`
   // 的人格守卫（只看 team_id/session_id）识别不到归属——不显式带 core 就会落到
   // activeRegion，改的可能是另一台机器上同 id 的 agent（2026-10 多 Core 修复）。
-  sendCommand(
+  const ok = sendCommand(
     {
       SaveTeam: {
         id: props.team.id,
@@ -381,17 +340,16 @@ function save() {
         // "继承全局"（per-persona token 预算丢失）。
         memory_limit_tokens: props.team.memory_limit_tokens ?? null,
         context_window_tokens: props.team.context_window_tokens ?? null,
-        // 带上原有的 `:模型` 段（用户这次没改供应商时才有效）：
-        // `kimi` → `kimi:k3`，不把别人的模型指定吞掉。
-        api_profile: apiProfile.value
-          ? apiProfileModel.value
-            ? `${apiProfile.value}:${apiProfileModel.value}`
-            : apiProfile.value
-          : null,
+        api_profile: apiReference.value.trim() || null,
       },
     },
     props.team.core ?? undefined,
   );
+  if (!ok) {
+    saveFailed.value = true;
+    return;
+  }
+  saveFailed.value = false;
   emit('close');
 }
 </script>
@@ -445,22 +403,18 @@ function save() {
           <template v-if="effectiveApi?.label">
             <div class="agent-config__group-title">当前会话 · {{ effectiveApi.label }}</div>
             <p class="agent-config__hint">{{ effectiveApi.scope }}</p>
-            <template v-if="hasOverride">
-              <NeumorphismButton class="agent-config__follow" variant="glass" :size="30" @click="followAgent">
-                立即跟随 Agent 默认模型
-              </NeumorphismButton>
-              <p v-if="clearFailed" role="alert">切换请求未发送，请检查连接后重试。</p>
-              <p class="muted agent-config__hint">仅清除本会话的覆盖，使用已保存的默认模型，无需点保存。</p>
-            </template>
+            <p v-if="props.sessionId" class="muted agent-config__hint">
+              会话模型请在「当前会话 → 会话模型」中独立设置；此弹层只修改 Agent 默认值。
+            </p>
           </template>
-          <div class="agent-config__group-title">Agent 默认 API 供应商</div>
+          <div class="agent-config__group-title">Agent 默认模型</div>
           <p class="muted agent-config__hint">保存后影响所有跟随此 Agent 的会话，不改变单独指定的模型。</p>
-          <NeumorphismSelect
-            :model-value="apiProfile"
-            :options="apiProviderOptions"
-            :size="36"
-            @update:model-value="onApiProfileChange(String($event ?? ''))"
+          <ModelProfileSelector
+            v-model="apiReference"
+            :profiles="agentProfiles"
+            inherit-label="跟随全局默认配置"
           />
+          <p v-if="apiSummary" class="agent-config__hint">已选：{{ apiSummary }}</p>
         </div>
 
         <!-- 能力分区（ui-frame NeumorphismCollapse；pkg 分组 + 表格） -->
@@ -651,6 +605,7 @@ function save() {
       </div>
 
       <div class="agent-config__foot">
+        <p v-if="saveFailed" class="agent-config__save-error" role="alert">保存请求未发送，请检查连接后重试。</p>
         <NeumorphismButton :size="32" variant="glass" @click="emit('close')">取消</NeumorphismButton>
         <NeumorphismButton :size="32" variant="primary" @click="save">保存</NeumorphismButton>
       </div>

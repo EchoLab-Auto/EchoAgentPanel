@@ -161,6 +161,28 @@ describe('SessionSwitcher 会话切换', () => {
     expect(wrapper.findAll('.sw-item').length).toBeGreaterThan(1);
   });
 
+  it('显式跟随不显示固定模型徽标；只有非空独立指定才显示', () => {
+    state.api = {
+      provider: 'moonshot',
+      model: 'k3',
+      active_api: '',
+      profiles: [{ name: 'kimi', provider: 'moonshot', model: 'k3' }],
+    } as never;
+    state.activeRegion = null;
+    state.sessionApiOverridesByCore = {
+      '': {
+        'local:tui::local_user': '',
+        'qq:dm::1828980067': 'kimi',
+      },
+    };
+    const wrapper = mountSwitcher();
+    const evence = wrapper.findAll('.sw-item').find((b) => b.text().includes('Evence'))!;
+    expect(evence.find('.sw-api').text()).toBe('kimi');
+    const local = wrapper.findAll('.sw-item').find((b) => b.text().includes('local user'))!;
+    expect(local.find('.sw-api').exists()).toBe(false);
+    wrapper.unmount();
+  });
+
   it('运行中会话显示忙碌点', () => {
     state.activities = {
       'alix\u0000qq:dm::1828980067': { phase: 'thinking', detail: null, startedAt: 1, toolsCompleted: 0, subagentsCompleted: 0, promptTokens: 0, completionTokens: 0 },

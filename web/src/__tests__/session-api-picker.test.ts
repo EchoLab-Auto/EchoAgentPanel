@@ -1,15 +1,8 @@
-//! 会话级 API 的**入口位置**契约（2026-11 用户要求）。
+//! 会话级模型选择器契约。
 //!
-//! 位置演变（2026-11 用户两次调整后的终态）：
-//! ① 原位置：「会话」覆盖面板每行一个下拉——切会话时看不到当前用的是哪个
-//!    API，且行内下拉与行选中挤在一行（靠 `@click.stop` 分隔，容易配错）；
-//! ② 中间态：搬到输入区状态行的 API 徽标；
-//! ③ 终态（用户要求）：入口放在右侧边栏的**「当前会话」卡片**——配置属于
-//!    会话属性，和会话名 / 上下文容量在一起才合乎诊断顺序。输入区状态行只
-//!    保留只读展示。
-//!
-//! 本测试锁定：卡片行呈现、点开可改、命令定向、持久化边界如实标注，以及
-//! 「会话」面板不再有第二处入口。
+//! 入口在右侧「当前会话」卡片；配置弹层只改 Agent 默认值，不再承担清除会话
+//! 覆盖的动作。选择器使用统一的供应商 + 模型选择器，并按会话所属 Core 读取
+//! 供应商池；提交后等 Core 回推，不先改本地权威状态。
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { mount } from '@vue/test-utils';
@@ -22,7 +15,8 @@ vi.mock('../connection', () => ({
 
 import SessionApiPicker from '../components/SessionApiPicker.vue';
 import SessionSwitcher from '../components/SessionSwitcher.vue';
-import { state } from '../store';
+import ModelProfileSelector from '../components/ModelProfileSelector.vue';
+import { state, dispatch } from '../store';
 import { setSessionOverrideOptimistic } from '../session-api';
 import type { SessionInfo } from '../protocol';
 
@@ -30,9 +24,12 @@ const WORKSPACE = 'local:workspace:echo-agent/v:local_user';
 const TUI = 'local:tui::local_user';
 
 beforeEach(() => {
-  sendCommand.mockClear();
+  sendCommand.mockReset();
+  sendCommand.mockReturnValue(true);
   document.body.innerHTML = '';
   state.sessionApiOverridesByCore = { '': {}, 'core-a': {} };
+  state.apiPoolByCore = {};
+  state.activeRegion = null;
   state.teams = [{ id: 'alice', name: 'Alice', enabled: true, sessions: 0 } as never];
   state.activities = {};
   state.api = {
@@ -40,8 +37,8 @@ beforeEach(() => {
     provider: 'moonshot',
     model: 'k3',
     profiles: [
-      { name: 'kimi', provider: 'moonshot', model: 'k3' },
-      { name: 'deepseek', provider: 'deepseek', model: 'deepseek-v4-flash' },
+      { name: 'kimi', provider: 'moonshot', model: 'k3', models: ['k3', 'k3.1-pro'], api_key_set: true },
+      { name: 'deepseek', provider: 'deepseek', model: 'deepseek-v4-flash', models: [], api_key_set: true },
     ],
   } as never;
   state.sessions = [
@@ -66,22 +63,21 @@ function mountPicker(over: Record<string, unknown> = {}) {
   });
 }
 
-/**
- * 打开浮层并返回选项元素。
- *
- * 内容走 `Teleport` 到 body（浮层不能被困在输入区的 `overflow` 里），所以
- * 查询必须落在 document 上，而不是组件 wrapper 内。
- */
 async function openPicker(wrapper: ReturnType<typeof mountPicker>) {
   await wrapper.find('.api-picker__trigger').trigger('click');
   await nextTick();
   await nextTick();
-  return Array.from(document.querySelectorAll<HTMLElement>('.api-picker__option'));
+  return wrapper.findComponent(ModelProfileSelector);
 }
 
-describe('会话级 API：入口在「当前会话」侧栏卡片', () => {
+function applyButton(): HTMLButtonElement {
+  const button = document.querySelector<HTMLButtonElement>('.api-picker__apply');
+  expect(button, '应有应用按钮').toBeTruthy();
+  return button!;
+}
+
+describe('会话级模型：入口在「当前会话」侧栏卡片', () => {
   it('a) 卡片行显示当前生效的 provider/model，并标出来源层级', () => {
-    // Alice 的 api_profile = kimi → provider/model 取自该 profile
     state.teams = [
       { id: 'alice', name: 'Alice', enabled: true, sessions: 0, api_profile: 'kimi' },
     ] as never;
@@ -92,47 +88,59 @@ describe('会话级 API：入口在「当前会话」侧栏卡片', () => {
     wrapper.unmount();
   });
 
-  it('b) 点开 → 列出「跟随 persona」与全部 profile；选中即发 SetSessionApi', async () => {
+  it('b) 选择供应商后点应用 → 发 SetSessionApi；Core 回推前不改本地权威表', async () => {
     const wrapper = mountPicker();
-    const options = await openPicker(wrapper);
-    expect(options.length).toBe(3); // 跟随 agent 默认 + 两个 profile
-    expect(options[0]!.textContent).toContain('跟随 agent 默认');
-    // 顺序 = 供应商池原序（kimi 在前，deepseek 在后）
-    const deepseek = options.find((o) => o.textContent?.includes('deepseek'))!;
-    expect(deepseek, '供应商池里的 profile 都要能选').toBeTruthy();
-    // 选中 deepseek → 命令带 team/session/core（多上游必须定向）
-    deepseek.click();
+    const selector = await openPicker(wrapper);
+    expect(selector.props('profiles').map((p: { name: string }) => p.name)).toEqual([
+      'kimi',
+      'deepseek',
+    ]);
+    selector.vm.$emit('update:modelValue', 'deepseek');
     await nextTick();
+    applyButton().click();
+    await nextTick();
+
     expect(sendCommand).toHaveBeenCalledTimes(1);
     expect(sendCommand.mock.calls[0]![0]).toEqual({
       SetSessionApi: { team_id: 'alice', session_id: WORKSPACE, profile: 'deepseek' },
     });
     expect(sendCommand.mock.calls[0]![1]).toBe('core-a');
-    // 乐观更新：徽标立刻指向新值（不等 Core 回推）
+    // 不乐观改表：Core 拒绝或断线时界面不会先显示成功。
+    expect(state.sessionApiOverridesByCore['core-a']![WORKSPACE]).toBeUndefined();
+
+    dispatch({
+      SessionApiOverrides: {
+        core: 'core-a',
+        overrides: [{ session_id: WORKSPACE, profile: 'deepseek' }],
+      },
+    } as never);
     expect(state.sessionApiOverridesByCore['core-a']![WORKSPACE]).toBe('deepseek');
     wrapper.unmount();
   });
 
-  it('c) 选「跟随 agent 默认」→ 发 ClearSessionApi，本地留下显式继承标记', async () => {
+  it('c) 选择跟随 Agent 默认 → 发 ClearSessionApi，回推后留下显式继承标记', async () => {
     setSessionOverrideOptimistic(state, WORKSPACE, 'core-a', 'deepseek');
     const wrapper = mountPicker();
-    const options = await openPicker(wrapper);
-    options[0]!.click();
+    const selector = await openPicker(wrapper);
+    selector.vm.$emit('update:modelValue', '');
     await nextTick();
+    applyButton().click();
+    await nextTick();
+
     expect(sendCommand.mock.calls[0]![0]).toEqual({
       ClearSessionApi: { team_id: 'alice', session_id: WORKSPACE },
     });
-    // **保留空串，不是删键**：空串 = 用户明确选择跟随（Core 侧存成显式继承），
-    // 与"从未设过"是两种状态——删键会让工作区文档里的旧 api_profile 被迁回来。
+    dispatch({
+      SessionApiOverrides: {
+        core: 'core-a',
+        overrides: [{ session_id: WORKSPACE, profile: '' }],
+      },
+    } as never);
     expect(state.sessionApiOverridesByCore['core-a']![WORKSPACE]).toBe('');
     wrapper.unmount();
   });
 
-  it('d) 两条路径都承诺"重启后仍生效"（都由 Core 持久化）', async () => {
-    // 2026-11 之前这里断言过"非工作区会话：Panel 记住并在重连时重放"。
-    // 那套 localStorage 补偿已删除——Core 现在持久化全部通道的覆盖
-    // （`echo-session-api-{persona}.json` + `SessionApiOverrides` 事件），
-    // 所以对用户来说两条路径不再有区别。
+  it('d) 两条路径都承诺"重启后仍生效"', async () => {
     for (const sessionId of [WORKSPACE, TUI]) {
       const wrapper = mountPicker({ sessionId });
       await openPicker(wrapper);
@@ -144,73 +152,93 @@ describe('会话级 API：入口在「当前会话」侧栏卡片', () => {
     }
   });
 
-  it('d2) 选择后只发命令，不写任何本地存储（Core 是唯一作者）', async () => {
+  it('d2) 选择后只发命令，不写任何本地存储', async () => {
     localStorage.clear();
     const tui = mountPicker({ sessionId: TUI });
-    const options = await openPicker(tui);
-    // 索引 0 = 「跟随 agent 默认」，1 = kimi，2 = deepseek
-    options[2]!.click();
+    const selector = await openPicker(tui);
+    selector.vm.$emit('update:modelValue', 'deepseek');
+    await nextTick();
+    applyButton().click();
     await nextTick();
     expect(sendCommand).toHaveBeenCalledWith(
       { SetSessionApi: { team_id: 'alice', session_id: TUI, profile: 'deepseek' } },
       'core-a',
     );
-    // localStorage 里不该出现覆盖缓存：多浏览器场景下它会互相覆盖
     expect(JSON.stringify(localStorage)).not.toContain('deepseek');
     tui.unmount();
   });
 
-  // 2026-11 用户报「点开弹出的框超出边界，按不到」。
-  //
-  // 两个独立成因，都要钉住：
-  // ① 浮层写死 `position="top"`：内容比触发点上方的空间高时被顶到视口外
-  //    （实测 1440×900 下 y=-40，最上面两项点不到）→ 改用 `auto` 让库做
-  //    flip + 夹边；
-  // ② 选项全铺开 → 浮层高过视口 → 选项区改为独立滚动，高度按视口收缩。
-  it('e2) 浮层不用固定方位、选项区可滚动（防溢出视口）', async () => {
+  it('e2) 浮层用 auto 定位，并使用统一模型选择器（不再平铺长列表）', async () => {
     const wrapper = mountPicker();
-    // ① 方位交给 auto：写死 top/bottom 任一侧都可能在窄高窗口里溢出
     const popover = wrapper.findComponent({ name: 'NeumorphismPopover' });
     expect(popover.props('position')).toBe('auto');
-
-    // ② 选项包在滚动容器里（头部/脚注留在容器外，滚到哪儿都看得见归属）
     await openPicker(wrapper);
-    const list = document.querySelector('.api-picker__list');
-    expect(list, '选项必须包在可滚动的列表容器里').toBeTruthy();
-    expect(list!.querySelectorAll('.api-picker__option').length).toBe(3);
-    // 头部与脚注不在滚动区内
-    expect(list!.querySelector('.api-picker__head')).toBeNull();
-    expect(list!.querySelector('.api-picker__hint')).toBeNull();
+    expect(document.querySelector('.api-picker__panel')).toBeTruthy();
+    expect(document.querySelector('.api-picker__panel .model-profile-selector')).toBeTruthy();
+    expect(document.querySelector('.api-picker__option')).toBeNull();
     wrapper.unmount();
   });
 
-  it('e3) 选中即收起浮层（否则面板留在屏幕上，看着像没生效）', async () => {
+  it('e3) 应用后收起浮层', async () => {
     const wrapper = mountPicker();
-    const options = await openPicker(wrapper);
-    // 展开态：浮层出现在 body（Teleport），带 `--visible` 类。
+    const selector = await openPicker(wrapper);
     expect(document.querySelector('.nm-popover'), '先确认已展开').toBeTruthy();
-
-    options[1]!.click();
+    selector.vm.$emit('update:modelValue', 'kimi');
     await nextTick();
+    applyButton().click();
     await nextTick();
-    await new Promise((r) => setTimeout(r, 300)); // 等离场过渡跑完
+    await new Promise((r) => setTimeout(r, 300));
     await nextTick();
-
-    // NeumorphismPopover 没有受控 visible prop：只改本地 `open` 只会换箭头
-    // 图标，面板会留在屏幕上。这条断言覆盖"必须调它暴露的 hide()"。
     expect(document.querySelector('.nm-popover--visible')).toBeNull();
     expect(wrapper.find('.api-picker__trigger').attributes('aria-expanded')).toBe('false');
     wrapper.unmount();
   });
 
-  it('e) 回归：「会话」面板不再渲染会话级 API 下拉', () => {
-    // 曾经的 `.sw-api` 行内下拉必须彻底消失（否则两处入口会各说各话）。
+  it('f) 多 Core：供应商选项取会话所属 Core 的池，而不是管理面 state.api', async () => {
+    state.apiPoolByCore = {
+      'core-a': {
+        active_api: '',
+        profiles: [
+          {
+            name: 'core-a-only',
+            provider: 'local',
+            model: 'm1',
+            models: ['m1'],
+            base_url: '',
+            api_key_set: true,
+            thinking: 'disabled',
+            reasoning_effort: 'max',
+            proxy: 'auto',
+          },
+        ],
+      },
+    };
+    const wrapper = mountPicker();
+    const selector = await openPicker(wrapper);
+    expect(selector.props('profiles').map((p: { name: string }) => p.name)).toEqual(['core-a-only']);
+    wrapper.unmount();
+  });
+
+  it('g) 发送失败保留浮层并显示错误，不伪装成已切换', async () => {
+    sendCommand.mockReturnValue(false);
+    const wrapper = mountPicker();
+    const selector = await openPicker(wrapper);
+    selector.vm.$emit('update:modelValue', 'deepseek');
+    await nextTick();
+    applyButton().click();
+    await nextTick();
+    expect(document.querySelector('.api-picker__error')?.textContent).toContain('切换请求未发送');
+    expect(document.querySelector('.nm-popover--visible')).toBeTruthy();
+    expect(state.sessionApiOverridesByCore['core-a']![WORKSPACE]).toBeUndefined();
+    wrapper.unmount();
+  });
+
+  it('h) 回归：「会话」面板不再渲染会话级 API 下拉', () => {
     const wrapper = mount(SessionSwitcher, {
       props: { activeTeamId: 'alice', activeSessionId: WORKSPACE },
     });
     expect(wrapper.find('.sw-api').exists()).toBe(false);
     expect(wrapper.find('.nm-select').exists()).toBe(false);
-    // 会话行本身仍在
     expect(wrapper.findAll('.sw-item').length).toBeGreaterThan(0);
     wrapper.unmount();
   });

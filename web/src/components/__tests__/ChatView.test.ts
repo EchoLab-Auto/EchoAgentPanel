@@ -5,10 +5,11 @@
 //! 本测试锁定该契约，防止回归为 absolute/padding hack。
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { enableAutoUnmount, mount, flushPromises } from '@vue/test-utils';
+import { enableAutoUnmount, mount } from '@vue/test-utils';
 import { defineComponent, h, nextTick } from 'vue';
 import AgentConfigModal from '../AgentConfigModal.vue';
 import SessionApiPicker from '../SessionApiPicker.vue';
+import ModelProfileSelector from '../ModelProfileSelector.vue';
 import ChatView from '../ChatView.vue';
 import { state, dispatch } from '../../store';
 import { displayContentOf } from '../../state_domains/timeline';
@@ -515,27 +516,37 @@ describe('状态行（2026-10：从入口行浮条搬进输入区）', () => {
     wrapper.unmount();
   });
 
-  it('配置中清除本会话覆盖，回推后输入区与侧栏同步跟随', async () => {
+  it('在会话模型选择器中恢复跟随，回推后输入区与侧栏同步', async () => {
     state.teams = [{ id: 'EchoCode', name: 'EchoCode', core: 'core', api_profile: 'deepseek' }] as never;
+    state.apiPoolByCore = {};
     state.api = { profiles: [
-      { name: 'deepseek', provider: 'deepseek', model: 'deepseek-flash' },
-      { name: 'openai', provider: 'openai-chatgpt', model: 'gpt-6.3-astra' },
+      { name: 'deepseek', provider: 'deepseek', model: 'deepseek-flash', api_key_set: true },
+      { name: 'openai', provider: 'openai-chatgpt', model: 'gpt-6.3-astra', api_key_set: true },
     ] } as never;
     setSessionOverrideOptimistic(state, SESSION, 'core', 'openai');
     const props = { sessionId: SESSION, teamId: 'EchoCode', core: 'core' };
-    const sidebar = mount(SessionApiPicker, { props });
+    const sidebar = mount(SessionApiPicker, { props, attachTo: document.body });
     const view = mount(ChatView, { props: { sessionId: SESSION, activeTeamId: 'EchoCode' },
       global: { stubs: { AgentConfigModal } } });
-    await view.get('[title^="配置当前 Agent"]').trigger('click');
-    await flushPromises();
-    await view.get('.agent-config__follow').trigger('click');
+    await sidebar.find('.api-picker__trigger').trigger('click');
+    await nextTick();
+    await nextTick();
+    const selector = sidebar.findComponent(ModelProfileSelector);
+    selector.vm.$emit('update:modelValue', '');
+    await nextTick();
+    const apply = document.querySelector<HTMLButtonElement>('.api-picker__apply');
+    expect(apply).toBeTruthy();
+    apply!.click();
+    await nextTick();
     expect(sendCommand).toHaveBeenCalledWith({ ClearSessionApi: { team_id: 'EchoCode', session_id: SESSION } }, 'core');
+    // Core 回推前仍是旧值（无乐观更新）。
     expect(view.get('.chat-status__api').text()).toContain('gpt-6.3-astra');
     dispatch({ SessionApiOverrides: { core: 'core', overrides: [{ session_id: SESSION, profile: '' }] } } as never);
     await nextTick();
     expect(view.get('.chat-status__api').text()).toContain('deepseek-flash');
     expect(sidebar.get('.api-picker__label').text()).toContain('deepseek-flash');
     expect(view.find('.agent-config__follow').exists()).toBe(false);
+    document.body.innerHTML = '';
     view.unmount();
     sidebar.unmount();
   });

@@ -167,10 +167,11 @@ function apiBadge(session: SessionInfo & { core?: string | null }): string | nul
     session.team_id ?? props.activeTeamId ?? null,
     session.core ?? null,
   );
-  if (!effective.explicit) return null;
+  // 只有**非空覆盖**才显示徽标；「显式跟随」也是 explicit，但用户已经
+  // 取消独立指定，不能继续在列表里标成固定模型（否则像清除失败）。
+  if (!effective.hasOverride) return null;
   return effective.name || null;
 }
-
 /** 会话来源 Core（多上游聚合视图；null = 单上游不显示徽标）。 */
 function coreBadge(session: SessionInfo & { core?: string | null }): string | null {
   return state.knownCores.size > 0 && session.core ? session.core : null;

@@ -358,3 +358,12 @@ it('配置显示 Agent 指定型号，并单独注明会话覆盖', () => {
     state.apiPoolByCore = previous;
   }
 });
+
+it('配置 Agent 弹层只改默认模型，不再提供直接清除会话覆盖的按钮', () => {
+  const wrapper = mountModal();
+  expect(wrapper.find('.agent-config__follow').exists()).toBe(false);
+  expect(wrapper.text()).not.toContain('立即跟随 Agent 默认模型');
+  expect(wrapper.text()).toContain('Agent 默认模型');
+  expect(wrapper.find('.model-profile-selector').exists()).toBe(true);
+  wrapper.unmount();
+});
