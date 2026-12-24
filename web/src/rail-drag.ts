@@ -230,8 +230,11 @@ interface DOMRectLike {
 /**
  * 落点估算的回退值：真实值优先从计算样式读（`paddingOf` / `gapOf`），
  * 读不到（无样式环境/测试）才用这里——只在 CSS 一处定义列内边距与卡间距。
+ * 两者数值不同（内边距 28 给卡片投影留衰减空间，见 RailStack 的 `.rail-stack`；
+ * 卡间距 12 是 `.rail-stack__list` 的 gap），故各有一个回退值。
  */
-const RAIL_METRIC_FALLBACK_PX = 12;
+const RAIL_PADDING_FALLBACK_PX = 28;
+const RAIL_GAP_FALLBACK_PX = 12;
 
 /** 解析计算样式里的 px 值；空串（无样式环境）= 未知 → 回退。 */
 function cssPx(raw: string, fallback: number): number {
@@ -243,13 +246,13 @@ function cssPx(raw: string, fallback: number): number {
 
 /** 列容器的内边距（`.rail-stack` 的 padding）：落点几何的基准。 */
 function paddingOf(rail: RailRegistration): number {
-  return cssPx(getComputedStyle(rail.el).paddingTop, RAIL_METRIC_FALLBACK_PX);
+  return cssPx(getComputedStyle(rail.el).paddingTop, RAIL_PADDING_FALLBACK_PX);
 }
 
 /** 卡片间距（列内列表的 `row-gap`）：与 CSS 的 gap 同源。 */
 function gapOf(rail: RailRegistration): number {
   const list = rail.el.querySelector('.rail-stack__list');
-  return cssPx(list ? getComputedStyle(list).rowGap : '', RAIL_METRIC_FALLBACK_PX);
+  return cssPx(list ? getComputedStyle(list).rowGap : '', RAIL_GAP_FALLBACK_PX);
 }
 
 /** 列容器的内容区左上角（= 列矩形 + 其内边距）。 */

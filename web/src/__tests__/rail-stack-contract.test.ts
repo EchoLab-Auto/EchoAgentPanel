@@ -56,6 +56,21 @@ describe('RailStack 堆叠与动画契约', () => {
     expect(padding).toBeLessThanOrEqual(stackPad);
   });
 
+  it('列内边距 ≥ 投影衰减距离（2026-12「交界硬边」）：列宽随之加宽，卡片宽度不变', () => {
+    const stackRule = style.match(/\.rail-stack\s*\{([^}]*)\}/)?.[1] ?? '';
+    const pad = Number(stackRule.match(/padding:\s*(\d+)px/)?.[1]);
+    // elevation=2 的深色投影 8+20=28px 才淡完——内边距比它小就会把投影切成硬边
+    expect(pad).toBeGreaterThanOrEqual(28);
+    // 列宽 = 卡片宽 + 两侧内边距：卡片宽度（300）不因加内边距被压窄
+    expect(chatView).toMatch(/const RAIL_CARD_WIDTH = 300;/);
+    expect(chatView).toMatch(/const RAIL_WIDTH = RAIL_CARD_WIDTH \+ RAIL_PADDING \* 2;/);
+    const railPad = Number(chatView.match(/const RAIL_PADDING = (\d+);/)?.[1]);
+    expect(railPad).toBe(pad);
+    // 空列投放框/空态占位与卡片边界同几何（inset 跟内边距走）
+    expect(style).toMatch(/\.rail-stack__empty-drop\s*\{[^}]*inset:\s*28px/);
+    expect(style).toMatch(/\.rail-stack__empty-hint\s*\{[^}]*inset:\s*28px/);
+  });
+
   it('动画只用 transform/opacity，且有 prefers-reduced-motion 降级', () => {
     expect(style).toMatch(/@media \(prefers-reduced-motion: reduce\)/);
     // 展开动画 = transform + opacity（不写 height/width 过渡）

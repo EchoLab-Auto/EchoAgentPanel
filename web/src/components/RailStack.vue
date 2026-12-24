@@ -538,7 +538,11 @@ const isEmpty = computed(() => visibleCards.value.length === 0);
    卡片是悬浮圆角矩形（毛玻璃），间距由 gap 提供。
    堆叠规则（顺序/折叠/最小高度/溢出的唯一来源）：
    - 展开卡最小高度 = --rail-card-min-h（可在此调，勿散落到 JS）；
-   - 内边距 12px 与列表 gap 12px 是拖动落点几何的基准（rail-drag 从计算样式读，不再复制常量）。 */
+   - 内边距 28px 与列表 gap 12px 是拖动落点几何的基准（rail-drag 从计算样式读，不再复制常量）。
+   - 为什么内边距是 28px 而不是 12px（2026-12 用户报「卡片与对话区交界有一条突兀分界线」）：
+     卡片 elevation=2 的深色投影是「偏移 8 + 模糊 20」，沿右下方要 ~28px 才淡完；
+     内边距 12px 时投影在列边界被 overflow 硬切，切出一条约 10px 宽的暗带。
+     列宽（ChatView 的 RAIL_WIDTH）同步加宽同样的差值，卡片宽度保持 300px 不变。 */
 .rail-stack {
   --rail-card-min-h: 80px;
   position: relative;
@@ -546,7 +550,7 @@ const isEmpty = computed(() => visibleCards.value.length === 0);
   flex-direction: column;
   height: 100%;
   min-height: 0;
-  padding: 12px;
+  padding: 28px;
   overflow: hidden;
 }
 /* 内层列表承担 flex 布局：TransitionGroup 直接子元素即「槽位」，
@@ -567,13 +571,13 @@ const isEmpty = computed(() => visibleCards.value.length === 0);
   /* 阴影完整环绕（2026-10-16，用户报告「直角阴影」）：滚动视口（本元素的
      矩形边界）会把卡片的 box-shadow 沿边界硬裁——卡片左右边缘、首卡顶部
      与视口齐平时，阴影只剩「下侧一条被直线切断的残带」。负 margin + 等量
-     padding 把滚动视口外扩到列容器 padding 边界（= .rail-stack 的 12px）：
+     padding 把滚动视口外扩到列容器 padding 边界（= .rail-stack 的 28px）：
      阴影四边重新获得显示空间，而内容盒（卡片 / 分隔条 / FLIP 几何）零位移
      （两者在排版上冲抵），滚动范围与拖拽落点几何不变。
      ⚠️ 本值与 .rail-stack 的 padding 成对——后者调整时须同步；外扩超出其
      padding 的部分仍会被 .rail-stack 的 overflow: hidden 裁掉。 */
-  margin: -12px;
-  padding: 12px;
+  margin: -28px;
+  padding: 28px;
 }
 
 /* 槽位（卡片 + 其上分隔条）：展开态按 flexGrow 分配空间；折叠态收缩为横条；
@@ -616,11 +620,12 @@ const isEmpty = computed(() => visibleCards.value.length === 0);
 .rail-slot-leave-to {
   transform: scale(0.98);
 }
-/* 离场元素脱离文档流：其余卡片平滑上移补位（不产生跳变） */
+/* 离场元素脱离文档流：其余卡片平滑上移补位（不产生跳变）
+   left/right = .rail-stack 的 padding（离场时与卡片左右缘对齐） */
 .rail-slot-leave-active {
   position: absolute;
-  left: 12px;
-  right: 12px;
+  left: 28px;
+  right: 28px;
 }
 
 /* 布局（经透传类施加在 NeumorphismCard 根节点上；阴影由库的 elevation 提供）
@@ -781,12 +786,13 @@ const isEmpty = computed(() => visibleCards.value.length === 0);
   box-shadow: 0 0 8px color-mix(in srgb, var(--panel-accent) 60%, transparent);
   pointer-events: none;
 }
-/* 末尾线（相对 rail-stack 定位；内容底 = 容器底 - 12px padding） */
+/* 末尾线（相对 rail-stack 定位；内容底 = 容器底 - 28px padding。
+   横向 = 28 + 4，与槽位内指示线的 left/right: 4px 同一口径） */
 .rail-stack__drop-line--end {
   top: auto;
-  bottom: 11px;
-  left: 16px;
-  right: 16px;
+  bottom: 27px;
+  left: 32px;
+  right: 32px;
 }
 
 /* 减少动态效果：卡片进出/重排/展开的过渡一律取消（保留即时的状态切换与
@@ -808,7 +814,7 @@ const isEmpty = computed(() => visibleCards.value.length === 0);
 /* 空列投放框：拖动中提示「拖到此处」（虚线圆角，悬停高亮由容器负责） */
 .rail-stack__empty-drop {
   position: absolute;
-  inset: 12px;
+  inset: 28px;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -820,11 +826,11 @@ const isEmpty = computed(() => visibleCards.value.length === 0);
 }
 
 /* 空列空态（未拖动）：列由「登记卡片」保活，卡片全被门控藏起时的占位。
-   与投放框同几何（inset 12px 对齐卡片边界），虚线更淡——是「说明」而不是
+   与投放框同几何（inset 28px 对齐卡片边界），虚线更淡——是「说明」而不是
    「操作提示」；文字分行排布，窄列里也不折成一行挤爆。 */
 .rail-stack__empty-hint {
   position: absolute;
-  inset: 12px;
+  inset: 28px;
   display: flex;
   flex-direction: column;
   align-items: center;
