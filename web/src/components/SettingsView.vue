@@ -208,10 +208,6 @@ const { phase: skillPhase, loading: skillLoading } = usePending('settings:skills
 const { phase: toolPhase, loading: toolLoading } = usePending('settings:tools');
 const { phase: modulePhase, loading: moduleLoading } = usePending('settings:modules');
 const { phase: teamPhase, loading: teamLoading } = usePending('settings:teams');
-const settingsLoading = computed(
-  () =>
-    skillLoading.value || toolLoading.value || moduleLoading.value || teamLoading.value,
-);
 onUnmounted(() => {
   releasePending('settings:skills');
   releasePending('settings:tools');
@@ -2768,8 +2764,6 @@ watch(
         <span class="caps-nav-label">{{ cat.label }}</span>
         <span v-if="cat.count !== null" class="caps-count">{{ cat.count }}</span>
       </button>
-      <div class="caps-nav-spacer" />
-      <NeumorphismButton :size="32" variant="glass" :loading="settingsLoading" @click="refresh">刷新</NeumorphismButton>
       <span v-if="navScrollable && !navAtEnd" class="caps-nav__more" aria-hidden="true">›</span>
     </nav>
 
@@ -4620,10 +4614,6 @@ watch(
 .caps-count--soft {
   margin-left: auto;
 }
-.caps-nav-spacer {
-  flex: 1;
-}
-
 /* ── 工作区外壳 ── */
 .caps-body {
   flex: 1;
@@ -5764,14 +5754,6 @@ watch(
   .caps-list-item {
     min-height: 44px;
   }
-  .caps-nav-spacer {
-    display: none;
-  }
-  /* 「刷新」按钮不随 tab 滚动出视野？——保持随行（tab 条右端），简化实现 */
-  .caps-nav > .nm-button {
-    flex: 0 0 auto;
-  }
-
   /* 「右边还有分类」提示（2026-11）：sticky 右贴边，不随内容滚走；左缘渐隐
      用 mask（不引入新色值，深浅主题都成立）；pointer-events: none 避免挡住
      最后一个 tab 的点击。与 ChatView 的 `.entry-row__more` 同一套配方。 */
