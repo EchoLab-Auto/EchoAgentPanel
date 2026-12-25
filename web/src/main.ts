@@ -11,6 +11,7 @@ import {
 import App from './App.vue';
 import { hydrateTrunkCache, installTrunkCacheAutosave } from './trunk-cache';
 import { startUpstreamsPolling } from './upstreams';
+import { startSessionSync } from './session-list';
 import { installChunkErrorGuard } from './lazy';
 import { installFrameBudget } from './frame-budget';
 import './styles.css';
@@ -31,6 +32,9 @@ hydrateTrunkCache();
 installTrunkCacheAutosave();
 // 上游 Core 连接状态（连接状态卡 / 设置页共用）：启动即轮询。
 startUpstreamsPolling();
+// 会话列表基线：连上/重连/切运行区域时自动向会话模块拉一次（不再依赖
+// 「会话」按钮的 hover 才触发——见 session-list.ts 的注释）。
+startSessionSync();
 
 const app = createApp(App);
 

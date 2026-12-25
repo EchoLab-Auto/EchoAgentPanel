@@ -36,6 +36,7 @@ export {
   panelEntryActions,
   panelInlineTool,
   panelLinkAction,
+  notifyPanelExtensionsResync,
   panelSessionBusy,
   panelToolIcon,
   panelToolPresentation,

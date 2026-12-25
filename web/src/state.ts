@@ -1563,25 +1563,36 @@ export function reduce(state: AppState, event: BackendEvent, entry?: string): Ap
     case 'InstanceStateChanged': {
       if (!managementCoreCurrent(state, payloadCore(event))) return state;
       const e = (event as { InstanceStateChanged: { instance_name: string; connected: boolean; self_id: string | null } }).InstanceStateChanged;
-      upsertInstance(state, {
-        name: e.instance_name,
-        display_name: e.instance_name,
-        // `InstanceStateChanged` 只带连接态；其余字段沿用现有条目（由
-        // `AdapterList` / `instance_info` 填充）。生成的 `InstanceStatus`
-        // 是**完整**形状，所以缺的部分显式给空值，而不是靠可选性蒙混。
-        persona: null,
-        metadata: [],
-        platform: null,
-        ui: null,
-        session_labels: null,
-        connected: e.connected,
-        // `InstanceStateChanged` only fires while the instance is running; a
-        // disconnected client still means the instance process is up.
-        running: true,
-        self_id: e.self_id,
-        bind_address: '',
-        started_at: null,
-      });
+      // 2026-12 修：这条事件**只带连接态**（connected / self_id）。此前为了
+      // 凑出完整的 `InstanceStatus`，把 platform / session_labels / ui /
+      // persona / metadata 全写成 null / [] 再浅合并进旧条目——`upsertInstance`
+      // 用 `{ ...旧, ...新 }` 合并，那些空值直接把真实值覆盖清空：用一阵子后
+      // 会话分组标题变成「私聊/群聊」、实例面板字段少一半，只有重新拉到
+      // 整份 `InstanceList` 才恢复。
+      //
+      // 现在：已有条目只改它真携带的两三个字段；没有条目才用这份最小形状
+      // 新建（其余字段缺省 undefined，等 `InstanceList` 补齐）。
+      const index = state.instances.findIndex((a) => a.name === e.instance_name);
+      if (index >= 0) {
+        state.instances[index] = {
+          ...state.instances[index],
+          connected: e.connected,
+          // `InstanceStateChanged` only fires while the instance is running; a
+          // disconnected client still means the instance process is up.
+          running: true,
+          self_id: e.self_id,
+        };
+      } else {
+        state.instances.push({
+          name: e.instance_name,
+          display_name: e.instance_name,
+          connected: e.connected,
+          running: true,
+          self_id: e.self_id,
+          bind_address: '',
+          started_at: null,
+        });
+      }
       return state;
     }
     case 'InstanceList': {
@@ -2680,15 +2691,6 @@ export function reduce(state: AppState, event: BackendEvent, entry?: string): Ap
     }
     default:
       return state;
-  }
-}
-
-function upsertInstance(state: AppState, entry: InstanceStatus) {
-  const index = state.instances.findIndex((a) => a.name === entry.name);
-  if (index >= 0) {
-    state.instances[index] = { ...state.instances[index], ...entry };
-  } else {
-    state.instances.push(entry);
   }
 }
 

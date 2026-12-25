@@ -24,6 +24,7 @@
 import { ref, watch } from 'vue';
 import { invokeService } from './panel-services';
 import { state } from './store';
+import { notifyPanelExtensionsResync } from './extensions/registry';
 import {
   panelUiStatus,
   setPanelUiStatus,
@@ -470,9 +471,12 @@ export function startPanelUiLoading(): () => void {
     void loadPanelExtensions().then(() => {
       if (done) return;
       const phase = panelUiStatus.value.phase;
-      // unavailable = 服务还没就绪；其余状态都表示「清单已拿到」——重试只会
-      // 重复同一个失败（坏 bundle / 版本不符），没有意义。
-      if (phase !== 'unavailable') {
+      // unavailable = 服务还没就绪；partial / failed = 清单拿到了但**有
+      // bundle 没加载成功**（部署瞬间的 404 / 超时、模块服务刚重启）——这
+      // 两种也值得按同一节奏再试几轮（2026-12 修：此前一次失败就收工，
+      // 那个模块的入口直接消失到手动「重新加载」或 F5）。
+      // version-mismatch / ready 才是终态：版本对不上，重试只会拿到同一句话。
+      if (phase !== 'unavailable' && phase !== 'partial' && phase !== 'failed') {
         finish();
         return;
       }
@@ -570,4 +574,8 @@ export async function reloadPanelExtensions(): Promise<void> {
     return;
   }
   await loadPanelExtensions();
+  // 「重新加载」不能只重跑幂等的加载（已加载的会被跳过）：扩展内存里的
+  // 投影（git 卡 / 清单 / 文档快照…）若已经脏了，要靠这次通知让它们自己
+  // 重拉一份新基线——否则按钮点了等于没点，还是只能 F5（2026-12）。
+  notifyPanelExtensionsResync('reload');
 }

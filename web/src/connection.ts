@@ -25,6 +25,7 @@ import {
 import { resetServiceCalls } from './panel-services';
 import { resetModuleOps } from './module-ops';
 import { observeEventSeq, resetEventSeq } from './event-seq';
+import { notifyPanelExtensionsResync } from './extensions/registry';
 import { FRAME_GZIP_PARAM, FrameDecoder, frameGzipQuery } from './ws-codec';
 import { expirePendingMessages } from './state_domains/timeline';
 import {
@@ -395,7 +396,19 @@ function handleFrameText(text: string): void {
         `(最新 seq=${observation.last})，按游标补拉 timeline`,
     );
     requestTimelineResync(core);
+    // 丢的帧不只影响时间线：扩展的投影（git 状态 / 文件树 / 清单 / 文档
+    // 快照…）也收不到那几帧了。壳自己补不了（壳不认识它们的数据），只能
+    // 通知扩展自己重拉（2026-12）。节流 4s，与时间线补拉同节奏。
+    resyncExtensionsAfterGap();
   }
+}
+
+let lastExtensionResyncAt = 0;
+function resyncExtensionsAfterGap(): void {
+  const now = Date.now();
+  if (now - lastExtensionResyncAt < 4000) return;
+  lastExtensionResyncAt = now;
+  notifyPanelExtensionsResync('gap');
 }
 
 /**

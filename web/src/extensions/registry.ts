@@ -223,6 +223,18 @@ export interface PanelExtensionHooks {
    * 异步的事（切视图 → 请求数据），先在这里同步决定"我接了"再开始做。
    */
   linkAction?(href: string, context: PanelSlotContext): boolean;
+  /**
+   * 宿主通知：「你的投影可能过期了，请自己重拉」。
+   *
+   * 何时调用（2026-12 补）：事件流跳号（丢了 N 帧，壳自己只能补时间线）、
+   * 用户点设置页的「重新加载扩展」。
+   *
+   * 为什么需要：扩展的数据投影（workspace 的 git/文件/会话、checklist 的
+   * 清单、prodoc 的快照…）各自活在扩展内存里，壳的 reducer 看不到、替不了
+   * 它补——此前这些状态一旦因丢帧变脏，只能整页 F5。各扩展的 `resync` 只需
+   * 照自己 `setup` 里"重连后怎么重建"的做法重跑一遍。
+   */
+  resync?(reason: 'gap' | 'reload'): void;
 }
 
 export interface PanelExtension {
@@ -515,6 +527,21 @@ export function panelInlineTool(
     }
   }
   return null;
+}
+
+/**
+ * 通知全部扩展：数据可能过期了，各自重拉（`hooks.resync`）。
+ *
+ * 单个扩展抛错不影响其它扩展（一个扩展的 bug 不该让整个面板的重同步失败）。
+ */
+export function notifyPanelExtensionsResync(reason: 'gap' | 'reload'): void {
+  for (const extension of extensions.value) {
+    try {
+      extension.hooks?.resync?.(reason);
+    } catch (error) {
+      console.error(`[panel-extension:${extension.id}] resync failed`, error);
+    }
+  }
 }
 
 export function overlayId(extensionId: string, id: string): string {

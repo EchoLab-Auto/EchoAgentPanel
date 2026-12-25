@@ -3,7 +3,7 @@
 //! 流程：RequestSelfUpdate → updater service 构建/替换/重启（Graceful
 //! Drain 保当前回复完整）→ 轮询 SelfUpdateStatus 观察；看到 restarting
 //! 即停止轮询（服务即将重启，后续验证属新 turn）。
-import { onUnmounted, ref } from 'vue';
+import { onMounted, onUnmounted, ref, watch } from 'vue';
 import NeumorphismButton from '@echolab-auto/ui-frame/components/NeumorphismButton';
 import NeumorphismCard from '@echolab-auto/ui-frame/components/NeumorphismCard';
 import NeumorphismSpinner from '@echolab-auto/ui-frame/components/NeumorphismSpinner';
@@ -127,13 +127,27 @@ function refreshStatus() {
 }
 
 // 监听 SelfUpdateStatus 事件（state.selfUpdateStatus 由 state.ts reduce 写入）。
-import { watch } from 'vue';
 watch(
   () => state.selfUpdateStatus,
   ev => {
     if (ev) onStatusEvent(ev as SelfUpdateStatus);
   },
   { immediate: true },
+);
+
+// 进入页面就问一次（2026-12 修）：状态只在 Core 进程内，不在 RequestState
+// 快照里，也不持久化；不主动问的话，页面打开后一直显示「空闲」，上次更新
+// 的结果要等用户手点「刷新状态」才出现。
+onMounted(() => sendCommand('RequestSelfUpdateStatus'));
+
+// 重连后再问一次：更新推进到 restarting 时上面已停掉轮询（服务即将重启），
+// 等新进程起来、面板自动重连后，界面还停在「重启中…」——不补这一问永远
+// 收敛不到「已更新 / 失败」。
+watch(
+  () => state.connected,
+  connected => {
+    if (connected) sendCommand('RequestSelfUpdateStatus');
+  },
 );
 
 onUnmounted(stopPoll);

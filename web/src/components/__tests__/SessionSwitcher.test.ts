@@ -118,7 +118,7 @@ describe('SessionSwitcher 会话切换', () => {
     const evence = wrapper.findAll('.sw-item').find((b) => b.text().includes('Evence'));
     expect(evence).toBeTruthy();
     await evence!.trigger('click');
-    expect(wrapper.emitted('select')?.[0]).toEqual(['qq:dm::1828980067']);
+    expect(wrapper.emitted('select')?.[0]).toEqual(['qq:dm::1828980067', null]);
   });
 
 

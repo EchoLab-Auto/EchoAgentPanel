@@ -916,11 +916,12 @@ function toolPackageDisabled(t: ToolInfo): boolean {
   return !!t.package && disabledModuleIds.value.has(t.package);
 }
 
-/** 工具行内快速开关（不改变选中）。 */
 function quickToggleTool(tool: ToolInfo, enabled: boolean) {
-  sendCommand({ ToggleTool: { name: tool.name, enabled } });
+  // 定向到工具页当前选中的**管理节点**：不带 targetCore 会兜底落到运行区域，
+  // 用户在多上游下切到另一台机器再点启停，要么改错机器（同名工具），要么
+  // 目标节点根本没有这个工具而静默失败（2026-12 修）。
+  sendCommand({ ToggleTool: { name: tool.name, enabled } }, toolCoreEffective.value ?? undefined);
 }
-
 /** 工具使用面（被谁使用）：按 TeamsList 反查（与技能同一套四态）。 */
 const toolUsageRows = computed(() => {
   const tool = selectedTool.value;
@@ -1494,12 +1495,14 @@ const moduleInfoOpen = ref(false);
 function jumpToCategory(cat: CategoryKey, name: string) {
   activeCategory.value = cat;
   resetTransient();
+  // 取数用**当前节点的 catalog**（工具/模块按管理节点归档），不读兼容视图
+  // `state.tools` / `state.modules`——多上游下那可能是另一台机器的最后一份。
   if (cat === 'tool') {
-    selectedTool.value = state.tools.find((t) => t.name === name) ?? null;
+    selectedTool.value = toolCatalog.value.find((t) => t.name === name) ?? null;
   } else if (cat === 'skill') {
     selectedSkill.value = state.skills.find((s) => s.name === name) ?? null;
   } else if (cat === 'module') {
-    selectedModule.value = state.modules.find((p) => p.id === name) ?? null;
+    selectedModule.value = moduleCatalog.value.find((p) => p.id === name) ?? null;
   }
 }
 
@@ -2474,7 +2477,8 @@ function moduleRestartNote(p: ModuleInfo): string {
 
 // ── 工具启停 ──
 function toggleTool(tool: ToolInfo, enabled: boolean) {
-  sendCommand({ ToggleTool: { name: tool.name, enabled } });
+  // 同 quickToggleTool：必须带上工具页当前的管理节点。
+  sendCommand({ ToggleTool: { name: tool.name, enabled } }, toolCoreEffective.value ?? undefined);
 }
 
 // ── 外部 Git 来源 skill 管理 ──
@@ -2486,6 +2490,7 @@ const gitName = ref('');
 const gitBranch = ref('');
 
 function openGitModal() {
+  gitInstallError.value = '';
   gitModalOpen.value = true;
 }
 
@@ -2493,18 +2498,29 @@ function openGitModal() {
 // 弹层在此期间保持打开并显示进度——否则用户面对的是两分钟静默，无从判断
 // 是"在跑"还是"点了没反应"（2026-10-18 实查：HTTPS 不可达时正是如此）。
 const gitInstalling = ref(false);
+const gitInstallError = ref('');
 const gitInstallStartedAt = ref(0);
 const gitInstallElapsed = ref(0);
 const gitInstallSlow = ref(false);
 let gitInstallTimer: ReturnType<typeof setInterval> | null = null;
+
+/** Core 侧 git 克隆的硬超时是 120s；超过它再等几秒就按失败处理。 */
+const GIT_INSTALL_TIMEOUT_SECS = 135;
 
 function stopGitInstallTimer() {
   if (gitInstallTimer) clearInterval(gitInstallTimer);
   gitInstallTimer = null;
 }
 
+function endGitInstall(error = '') {
+  gitInstalling.value = false;
+  stopGitInstallTimer();
+  if (error) gitInstallError.value = error;
+}
+
 function startGitInstallWatch() {
   gitInstalling.value = true;
+  gitInstallError.value = '';
   gitInstallStartedAt.value = Date.now();
   gitInstallElapsed.value = 0;
   gitInstallSlow.value = false;
@@ -2513,6 +2529,12 @@ function startGitInstallWatch() {
     const secs = Math.round((Date.now() - gitInstallStartedAt.value) / 1000);
     gitInstallElapsed.value = secs;
     gitInstallSlow.value = secs >= 20;
+    // 2026-12 修：失败路径 Core 只回一条 Notice（toast），不发 SkillsList；
+    // 之前「安装中」只由技能名集合变化复位 → 失败后按钮永远转圈、取消被禁，
+    // 只能 F5。这里兜底两道：收到失败 toast 立刻收尾 + 超过 Core 硬超时收尾。
+    if (secs >= GIT_INSTALL_TIMEOUT_SECS) {
+      endGitInstall('安装超时（Core 侧最长等 120s），请检查仓库地址与网络后重试。');
+    }
   }, 500);
 }
 
@@ -2521,12 +2543,24 @@ watch(
   () => state.skills.map((s) => s.name).join('\u0000'),
   () => {
     if (!gitInstalling.value) return;
-    gitInstalling.value = false;
-    stopGitInstallTimer();
+    endGitInstall();
     gitUrl.value = '';
     gitName.value = '';
     gitBranch.value = '';
     gitModalOpen.value = false;
+  },
+);
+
+/** 失败回执（Core 只发 Notice → toast）：文本命中安装失败即解除「安装中」。 */
+watch(
+  () => state.toasts[state.toasts.length - 1]?.id,
+  () => {
+    if (!gitInstalling.value) return;
+    const last = state.toasts[state.toasts.length - 1];
+    if (!last || last.kind !== 'error') return;
+    if (/install skill source failed/i.test(last.text)) {
+      endGitInstall(last.text);
+    }
   },
 );
 
@@ -2558,6 +2592,10 @@ async function removeGitSource(skill: SkillInfo) {
   )
     return;
   sendCommand({ RemoveSkillSource: { name: skill.name } });
+  // 移除来源记录后 Core（旧版本）只回一条 Notice、不推 SkillsList：徽标/详情
+  // 的「Git 来源」/筛选计数全靠清单，不补拉就只能 F5（2026-12 修：Core 侧也
+  // 补了 emit_list，这里再兜一道，按命令队列顺序排在移除之后）。
+  refreshSkills();
 }
 
 // ── 新建 / 编辑 / 保存 / 删除 ──
@@ -2669,7 +2707,8 @@ function refreshTools() {
   sendPending('RequestToolsList', 'settings:tools', toolCoreEffective.value ?? undefined);
 }
 function refreshModules() {
-  sendPending('RequestModulesList', 'settings:modules');
+  // 与切节点时的拉取同口径：带上当前管理节点，否则多上游下会落回运行区域。
+  sendPending('RequestModulesList', 'settings:modules', moduleCoreEffective.value ?? undefined);
 }
 function refreshTeams() {
   sendPending('RequestTeamsList', 'settings:teams');
@@ -2698,42 +2737,45 @@ onMounted(async () => {
   syncNavScroll();
 });
 
-// 列表更新后，保持选中的对象指向最新数据
+// 列表更新后，保持选中的对象**重绑到最新那份数据**（2026-12 修）。
+//
+// 这里原来只对 skills / tools 重绑、对 teams 只做"没了就清空"，modules 完全
+// 没有；而详情区读的都是 `selectedXxx` 这个 ref——它存的是**上一份对象**
+// 的快照。列表被新事件整体替换后，详情继续显示旧内容；点「编辑」还会把旧值
+// 回填进表单，再保存就把刚落盘的改动盖回去（智能体启停按钮第二次点无效、模块
+// 重启后详情不变，都是这个根因）。
+//
+// 身份：skills 按 name；tools 按 name（取当前管理节点的 catalog）；modules
+// 按 id（catalog 已是当前节点的）；teams 按 (core, id)（多 Core 下不能让
+// 另一台机器上同 id 的条目顶替选中项——2026-10 多 Core 交互修复）。
+// 真被删了才清空。
 watch(
   () => state.skills,
   () => {
-    if (selectedSkill.value) {
-      const found = state.skills.find((s) => s.name === selectedSkill.value!.name);
-      if (found) selectedSkill.value = found;
-      else selectedSkill.value = null;
-    }
+    if (!selectedSkill.value) return;
+    const cur = selectedSkill.value;
+    selectedSkill.value = state.skills.find((s) => s.name === cur.name) ?? null;
   },
 );
-watch(
-  () => state.tools,
-  () => {
-    if (selectedTool.value) {
-      const found = state.tools.find((t) => t.name === selectedTool.value!.name);
-      if (found) selectedTool.value = found;
-      else selectedTool.value = null;
-    }
-  },
-);
+watch(toolCatalog, (catalog) => {
+  if (!selectedTool.value) return;
+  const cur = selectedTool.value;
+  selectedTool.value = catalog.find((t) => t.name === cur.name) ?? null;
+});
+watch(moduleCatalog, (catalog) => {
+  if (!selectedModule.value) return;
+  const cur = selectedModule.value;
+  selectedModule.value = catalog.find((p) => p.id === cur.id) ?? null;
+});
 watch(
   () => state.teams,
-  () => {
+  (teams) => {
     if (!selectedTeam.value) return;
     const cur = selectedTeam.value;
-    // 身份是 (core, id)：只按 id 校验会让"另一台机器上同 id 的条目"顶替
-    // 当前选中项——后续编辑/删除继续打向正确的 core 才对，选中项必须是
-    // 同一台机器上的那一条（2026-10 多 Core 交互修复）。
-    const kept = state.teams.some(
-      (t) => t.id === cur.id && (t.core ?? null) === (cur.core ?? null),
-    );
-    if (!kept) {
-      selectedTeam.value = null;
-      teamEditing.value = false;
-    }
+    const found =
+      teams.find((t) => t.id === cur.id && (t.core ?? null) === (cur.core ?? null)) ?? null;
+    selectedTeam.value = found;
+    if (!found) teamEditing.value = false;
   },
 );
 </script>
@@ -4497,6 +4539,7 @@ watch(
             <template v-if="gitInstallSlow">（已超过 20s，网络慢或不可达；Core 侧最长等 120s）</template>
           </span>
         </div>
+        <p v-if="gitInstallError" class="su-error" role="alert">{{ gitInstallError }}</p>
         <p v-if="!gitInstalling" class="muted caps-hint">
           私有仓库 / 内网仓库建议用 SSH 地址（<code>git@github.com:org/repo.git</code>）：
           HTTPS 若被网络阻断，只能在 120s 超时后失败。

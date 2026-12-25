@@ -111,6 +111,7 @@ function open(overlayId: string): void {
         :is="item.overlay.component"
         :team-id="props.teamId"
         :session-id="props.sessionId"
+        :core="slotContext.core"
         @select-session="(id: string) => { emit('selectSession', id); emit('close'); }"
       />
     </SessionOverlay>

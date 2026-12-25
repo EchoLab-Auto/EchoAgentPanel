@@ -31,7 +31,7 @@ const props = defineProps<{
   activeSessionId: string;
 }>();
 
-const emit = defineEmits<{ select: [id: string] }>();
+const emit = defineEmits<{ select: [id: string, core: string | null] }>();
 
 interface SessionTag {
   group: string;
@@ -145,8 +145,9 @@ function isBusy(session: SessionInfo & { core?: string | null }): boolean {
 }
 
 function pick(session: SessionInfo & { core?: string | null }) {
-  // 运行区域由 App.onSessionPick 依据会话归属同步（派生量，不在这里手动设）。
-  emit('select', session.id);
+  // 把**这一行自己的归属 core** 一起交出去：多上游下两台机器可以有同名会话，
+  // 只传 id 会让 App 靠"猜"落到另一台（点 B 台的会话却切到 A 台的同名会话）。
+  emit('select', session.id, session.core ?? null);
 }
 
 /**

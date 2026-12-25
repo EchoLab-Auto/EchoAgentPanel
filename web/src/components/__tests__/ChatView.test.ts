@@ -277,7 +277,7 @@ describe('ChatView 布局契约', () => {
     expect(item).toBeTruthy();
     item!.click();
     await nextTick();
-    expect(wrapper.emitted('selectSession')?.[0]).toEqual(['qq:dm::1828980067']);
+    expect(wrapper.emitted('selectSession')?.[0]).toEqual(['qq:dm::1828980067', null]);
     wrapper.unmount();
   });
 

@@ -19,6 +19,7 @@ import {
 } from './state';
 import { pushOptimisticUser } from './state_domains/timeline';
 import { teamKey } from './keys';
+import { syncActiveTab } from './chat-tabs';
 import { requestActiveRegionManagement, requestTimeline, sendCommand, startConnection } from './connection';
 import { scheduleNode } from './scheduler';
 import type { PendingFile } from './protocol';
@@ -461,6 +462,11 @@ function cancelWork() {
 
 function selectSession(id: string, reason = 'select') {
   setActiveSession(id, reason);
+  // 2026-12 修：`setActiveSession` 在「点回的正是当前会话」时早退
+  // （`activeSessionId.value === next`），ChatView 的 watch 也就不会触发、
+  // 不会重新登记标签——表现为「关掉最后一个标签后再点同一会话，标签不再
+  // 出现」。这里无论值变没变都补一次（`syncActiveTab` 幂等）。
+  syncActiveTab(activeRegion.value, activeTeamId.value, id);
   setView('chat');
 }
 
@@ -495,18 +501,25 @@ function onTabSelect(sessionId: string, teamId: string | null, core: string | nu
   selectSession(sessionId, 'tab-select');
 }
 
-function onSessionPick(id: string) {
+function onSessionPick(id: string, core: string | null = null) {
   // 会话归属 core 即当前 agent 的归属 core：同名 team 跨 core 时，选中
   // 另一 core 的会话必须同步钉住 core，否则事件过滤会漏掉该会话的推送。
   if (id !== 'global') {
-    const candidates = state.sessions.filter((s) => s.id === id) as Array<{
-      core?: string | null;
-    }>;
-    // 归属不唯一时不猜（同名会话跨 core 是两个实体）：保持当前区域，
-    // 由用户在选择器里明确点哪一行（点哪行就带哪行的 core）。
-    const owner = pickSessionCore(state, candidates);
-    if (owner && owner !== activeRegion.value) {
-      applyActiveTeam(activeTeamId.value, owner);
+    if (core) {
+      // 2026-12 修：用户在会话切换器点的是**具体哪一行**，那一行自己带着
+      // 归属 core（`SessionSwitcher.pick` 传上来的）——直接用它，不再猜。
+      // 此前只传 id，多上游下同名会话会落到当前区域那台（点 B 变 A）。
+      if (core !== activeRegion.value) applyActiveTeam(activeTeamId.value, core);
+    } else {
+      const candidates = state.sessions.filter((s) => s.id === id) as Array<{
+        core?: string | null;
+      }>;
+      // 归属不唯一时不猜（同名会话跨 core 是两个实体）：保持当前区域，
+      // 由用户在选择器里明确点哪一行（点哪行就带哪行的 core）。
+      const owner = pickSessionCore(state, candidates);
+      if (owner && owner !== activeRegion.value) {
+        applyActiveTeam(activeTeamId.value, owner);
+      }
     }
   }
   beforeSessionPick(id);

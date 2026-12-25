@@ -348,7 +348,7 @@ const emit = defineEmits<{
   send: [content: string, images: string[], files: PendingFile[]];
   cancel: [];
   selectTeam: [id: string | null, core: string | null];
-  selectSession: [id: string];
+  selectSession: [id: string, core?: string | null];
   /** 标签切换：目标是三元组，App 需同时钉住 core / team（见 chat-tabs.ts）。 */
   selectTab: [sessionId: string, teamId: string | null, core: string | null];
   openShellDetail: [sessionId: string, core: string | null];
@@ -535,6 +535,14 @@ const connected = computed(() => state.connected);
  */
 function toggleSessions() {
   if (entryOverlay.value !== 'sessions') void requestSessions(null);
+  toggleOverlay('sessions');
+}
+
+/** 标签条 `+` 打开会话面板：此前直接 `toggleOverlay('sessions')` 绕过了上面
+ *  的基线拉取（面板内容可能是很久以前的），改为同一入口。 */
+function openSessionsOverlay() {
+  if (entryOverlay.value === 'sessions') return;
+  void requestSessions(null);
   toggleOverlay('sessions');
 }
 
@@ -1228,9 +1236,9 @@ function syncEntryScroll(): void {
   entryAtEnd.value = el.scrollLeft >= max - 2;
 }
 
-function pickSession(id: string) {
+function pickSession(id: string, core: string | null = null) {
   closeOverlay();
-  emit('selectSession', id);
+  emit('selectSession', id, core);
 }
 
 // 入口行按钮随工具可用性增减（会话/工作区/任务/实例各有 v-if），任一变化都要重算。
@@ -2309,7 +2317,7 @@ function mediaSrc(img: string): string {
   >
     <!-- 会话标签条（2026-11）：点选 = 切到该 (core, team, session)；`+` 打开
          已有的「会话」覆盖面板挑一个（不新增第二套选择器）。 -->
-    <ChatTabs @select="onTabSelect" @create="toggleOverlay('sessions')" />
+    <ChatTabs @select="onTabSelect" @create="openSessionsOverlay" />
     <!-- 上下文入口：输入框上方左侧，磨砂玻璃按钮 -->
     <div
       ref="entryRowRef"
