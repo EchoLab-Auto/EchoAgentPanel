@@ -563,8 +563,8 @@ export function sessionMessagesFor(state: AppState, sessionId: string, teamId: s
   //
   // 1. 工具行命中快照 → 就地修补（同一行，不新增）；
   // 2. 其它条目命中快照 → 视为已覆盖，不新增；
-  // 3. 水位线内（seq ≤ baseSeq）但判据没命中 → 视为已覆盖（快照被瘦身）；
-  //    **推理例外**（两侧都可能被 elide，宁可多显示一条也不丢）；
+  // 3. 水位线内（seq ≤ baseSeq）但判据没命中 → 视为已覆盖（快照被瘦身 / 被截掉
+  //    了一段）；快照**不完整**时推理同样如此（见下方第 3 步的长注释）；
   // 4. 其余 = 快照之后的新条目 → 先把快照剩余条目铺完，再按窗口顺序追加。
   const out = hist.messages.slice();
   // **匹配索引**：此前是「每条窗口消息 × 全表线性扫」——实测 3000 条历史 +
@@ -626,15 +626,21 @@ export function sessionMessagesFor(state: AppState, sessionId: string, teamId: s
       flushThrough(coveredIndex); // 已铺出过则是空操作（游标不回退）
       continue;
     }
-    // 3) 水位线内但判据没命中 → 视为已覆盖（快照被瘦身 / 被 limit 截断）。
-    //    **快照被截断（hist.truncated）时推理也不例外**：`SessionHistory` 带
-    //    limit（默认 300 条），早于快照开头的窗口条目同样在水位线内、同样
-    //    命不中。若把推理放过去（曾「永不按水位线丢」），它们会被当成
-    //    「快照之后的新条目」接到会话末尾（2026-12 事故：答完之后挂着的一排
-    //    「思考」chip）。
-    //    未截断时推理保留豁免——旧版 Core 的快照不含推理（hist 里没有推理
+    // 3) 水位线内但判据没命中 → 视为已覆盖（快照被瘦身 / 被截掉了一段）。
+    //    **快照不完整时推理也不例外**，两种"不完整"：
+    //    · `hist.truncated`：`SessionHistory` 带 limit（默认 300 条）截断；
+    //    · `hist.hasOlder` / `olderUnavailable`：快照只含最近一次压缩之后的
+    //      一段（压缩前的条目要「展开」才会回来）。
+    //    两种情况下早于快照开头的窗口条目同样在水位线内、同样命不中。若把
+    //    推理放过去（曾「永不按水位线丢」），它们会被当成「快照之后的新条目」
+    //    接到会话末尾（2026-12 事故：答完之后挂着的一排「思考」chip；
+    //    2026-12-25：压缩过的会话把压缩前的 326 条旧推理接在最新回答下面，
+    //    最末一条正是 17:47:59 那段）。
+    //    快照完整时推理保留豁免——旧版 Core 的快照不含推理（hist 里没有推理
     //    条目），不能按水位线丢，否则「看不到思考 chip」（2026-10 事故）。
-    if (withinWatermark && (w.role !== 'reasoning' || hist.truncated === true)) continue;
+    const snapshotPartial =
+      hist.truncated === true || hist.hasOlder === true || hist.olderUnavailable === true;
+    if (withinWatermark && (w.role !== 'reasoning' || snapshotPartial)) continue;
     // 4) 快照之后的新条目：先把快照剩余条目按原序铺完，再按窗口顺序追加
     //    （不再按 time 找锚点——顺序由 Core 的日志顺序保证）。
     if (!appending) {

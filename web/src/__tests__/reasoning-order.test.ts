@@ -9,9 +9,11 @@
 //!
 //! - 快照里已有的推理（含线上瘦身后的截断文本）→ 被认领，不重复；
 //! - 快照之后的新推理 → 接在末尾（按窗口顺序）；
-//! - 水位线内（seq ≤ baseSeq）未命中的推理：快照**未截断**时保留豁免（旧版
-//!   Core 的快照不含推理）；快照**被 limit 截断**时视为已覆盖（否则更早的
-//!   推理会被当成「快照之后的新条目」接到会话末尾）。
+//! - 水位线内（seq ≤ baseSeq）未命中的推理：快照**完整**时保留豁免（旧版
+//!   Core 的快照不含推理）；快照**不完整**时视为已覆盖（否则更早的推理会被
+//!   当成「快照之后的新条目」接到会话末尾）。不完整 = 被 limit 截断
+//!   （`truncated`），或只含最近一次压缩之后的一段（`hasOlder` /
+//!   `olderUnavailable`）。
 import { describe, it, expect, beforeEach } from 'vitest';
 import { state } from '../store';
 import { sessionMessagesFor } from '../state';
@@ -140,5 +142,58 @@ describe('推理的时序位置（快照顺序即权威顺序）', () => {
 
     const out = sessionMessagesFor(state, SID, TEAM);
     expect(roles(out)).toEqual(['user', 'backend']);
+  });
+
+  it('快照只含压缩边界之后的一段（hasOlder）时：压缩前的旧推理同样不接到末尾', () => {
+    // 现场（2026-12-25）：会话 17:48 被压缩过（replaced_count 2220）。
+    // SessionHistory 派生只含压缩边界之后的一段（61 条、truncated=false、
+    // has_older=true）；窗口里压缩前的 326 条推理 seq 仍在水位线内、又不在
+    // 快照里 → 旧条件只看 truncated，把 18:30:36 的回答下面接出一排「思考」，
+    // 最末一条是 17:47:59 那段。
+    state.sessionHistory[histKey()] = {
+      messages: [
+        msg({
+          key: 'h0',
+          role: 'system',
+          content: '上下文已压缩 · 替换 2220 条事件',
+          time: 0,
+          archive: 'echo-sessions-base-precompact.json',
+        }),
+        msg({ key: 'h1', role: 'reasoning', content: '压缩后的新推理', time: 200 }),
+        msg({ key: 'h2', role: 'backend', content: '最新回答', time: 210 }),
+      ],
+      total: 3,
+      truncated: false,
+      hasOlder: true,
+      baseSeq: 9000,
+    };
+    state.trunk = [
+      msg({ key: 'r1', role: 'reasoning', content: '压缩前的旧推理', time: 105, seq: 8000 }),
+      msg({ key: 'b1', role: 'backend', content: '最新回答', time: 210, seq: 9000 }),
+    ];
+
+    const out = sessionMessagesFor(state, SID, TEAM);
+    expect(out.map((m) => m.content)).toEqual([
+      '上下文已压缩 · 替换 2220 条事件',
+      '压缩后的新推理',
+      '最新回答',
+    ]);
+  });
+
+  it('归档被轮转清理（olderUnavailable）时：水位线内未命中的旧推理也不接到末尾', () => {
+    state.sessionHistory[histKey()] = {
+      messages: [msg({ key: 'h1', role: 'backend', content: '回答', time: 300 })],
+      total: 1,
+      truncated: false,
+      hasOlder: false,
+      olderUnavailable: true,
+      baseSeq: 9000,
+    };
+    state.trunk = [
+      msg({ key: 'r1', role: 'reasoning', content: '压缩前的旧推理', time: 105, seq: 8000 }),
+    ];
+
+    const out = sessionMessagesFor(state, SID, TEAM);
+    expect(roles(out)).toEqual(['backend']);
   });
 });
