@@ -94,6 +94,7 @@ const CredentialSettings = lazy(
  */
 import PanelUiExtensions from './PanelUiExtensions.vue';
 import ModuleInstallDialog from './ModuleInstallDialog.vue';
+import McpServersPanel from './McpServersPanel.vue';
 
 const UNCATEGORIZED = '未分类';
 const TOOL_BUILTIN = '内置工具';
@@ -3124,6 +3125,10 @@ watch(
 
           <!-- 工具：工作台分组（按包 / 按分类 / 平铺）+ 双行行卡 -->
           <template v-else-if="activeCategory === 'tool'">
+            <!-- MCP 服务器管理区（2026-12）：列 MCP 模块的 server 清单 + 状态，
+                 可增删改 / 启停；写用户覆盖层，保存后自动重载。它自带取数，
+                 与工具列表互不依赖——保存成功通知本页重拉一次工具清单。 -->
+            <McpServersPanel :core="toolCoreEffective" @changed="refreshTools" />
             <LoadHint :phase="toolPhase" label="工具清单" @retry="refreshTools" />
             <div v-for="g in toolWorkbenchGroups" :key="g.key" class="caps-list-group">
               <div class="caps-list-group__head" @click="toggleGroup('tool:' + g.key)">

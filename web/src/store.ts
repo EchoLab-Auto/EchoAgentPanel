@@ -9,6 +9,7 @@ import { initialState, reduce, type AppState } from './state';
 import type { BackendEvent } from './protocol';
 import { resolvePendingEvent } from './pending';
 import { consumeServiceResult } from './panel-services';
+import { consumeModuleInvokeResult } from './module-ops';
 import type { SessionInfo, TeamInfo } from './protocol';
 
 export const state = reactive(initialState()) as AppState;
@@ -37,6 +38,9 @@ export function dispatch(event: BackendEvent, core: string | null = null, entry?
   // 未命中（别的窗口发起的 / 已超时放弃的）也返回 false，继续走下面的注入
   // 与 reducer：那条分支对未知事件是忽略，不会出错。
   if (consumeServiceResult(event)) return;
+  // 模块方法回执（`InvokeModuleOp` → `ModuleInvokeResult`）：按 (module, method)
+  // 配对（见 module-ops.ts）。与上面那条一样：命中即消费掉，不落进 state。
+  if (consumeModuleInvokeResult(event)) return;
   // 多上游聚合视图：会话事件注入来源 core（复合键第三维度，防止
   // A/B 两 Core 上同名会话（如各自的 local:tui）互相覆盖）。
   if (core && 'SessionUpdated' in (event as object)) {

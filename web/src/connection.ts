@@ -23,6 +23,7 @@ import {
   takeHeldForTeam,
 } from './team-guard';
 import { resetServiceCalls } from './panel-services';
+import { resetModuleOps } from './module-ops';
 import { observeEventSeq, resetEventSeq } from './event-seq';
 import { FRAME_GZIP_PARAM, FrameDecoder, frameGzipQuery } from './ws-codec';
 import { expirePendingMessages } from './state_domains/timeline';
@@ -253,6 +254,7 @@ export function startConnection(): void {
       // 必须 **reject** 而不是静默清表——调用方的 `await` 会挂住，视图的
       // 加载态就永远收不掉（2026-11 工作区「看不到文件浏览器」的同款形状）。
       resetServiceCalls('与后端断开');
+      resetModuleOps('与后端断开');
       // Toast 去风暴（2026-10 巡检）：仅"已连接后掉线"的首次弹提示
       // ——此前每次 onclose 都弹（服务宕机时每 ≤30s 一条刷屏）。断开
       // 期间的重试不再提示；重连成功由 onopen 的「已连接」提示收尾。
