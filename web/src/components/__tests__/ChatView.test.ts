@@ -301,6 +301,58 @@ describe('ChatView 布局契约', () => {
     expect(btn).toBeUndefined();
   });
 
+  describe('入口行「上下文」按钮的显隐判据', () => {
+    const originalModules = state.modules;
+    const originalTeams = state.teams;
+    afterEach(() => {
+      state.modules = originalModules;
+      state.teams = originalTeams;
+    });
+
+    it('会话视图提供模块已挂载即显示 —— 不看人格能力白名单（Coder-002 回归）', () => {
+      // 回归：Coder-002 的 enabled_modules 没有 echo-agent.management.panel
+      // （列的是 echo-agent.echo-team.coder-002），旧判据
+      // teamModuleEnabled(team, 'echo-agent.management.panel') 会把按钮藏掉；
+      // 但提供该命令域的 echo-agent.transcript 是进程级模块，与人格白名单无关。
+      state.teams = [
+        {
+          id: 'Coder-002',
+          name: 'Coder-002',
+          enabled: true,
+          enabled_modules: ['echo-agent.echo-team.coder-002'],
+        },
+      ] as never;
+      state.modules = [
+        { id: 'echo-agent.transcript', kind: 'interaction', gating: 'process' },
+        { id: 'echo-agent.management.panel', kind: 'management', gating: 'process' },
+      ] as never;
+      const wrapper = mountChatView();
+      const btn = wrapper.findAll('.ctx-entry').find((b) => b.text().includes('上下文'));
+      expect(btn, '上下文按钮应对 Coder-002 可见').toBeTruthy();
+      wrapper.unmount();
+    });
+
+    it('模块清单未到（握手 / 切区域重置）时照常显示，不闪', () => {
+      state.teams = [{ id: 'Coder-002', name: 'Coder-002', enabled: true }] as never;
+      state.modules = [];
+      const wrapper = mountChatView();
+      const btn = wrapper.findAll('.ctx-entry').find((b) => b.text().includes('上下文'));
+      expect(btn, '清单为空时不应提前把按钮藏掉').toBeTruthy();
+      wrapper.unmount();
+    });
+
+    it('会话视图提供模块都不在时隐藏', () => {
+      state.teams = [{ id: 'alix', name: 'Alix', enabled: true }] as never;
+      state.modules = [
+        { id: 'echo-agent.workspace', kind: 'tool', gating: 'persona' },
+      ] as never;
+      const wrapper = mountChatView();
+      const btn = wrapper.findAll('.ctx-entry').find((b) => b.text().includes('上下文'));
+      expect(btn).toBeUndefined();
+      wrapper.unmount();
+    });
+  });
+
   it('发送事件携带空 images（无附件时）', () => {
     const wrapper = mountChatView();
     const sendBtn = wrapper.find('.chat-view__send');

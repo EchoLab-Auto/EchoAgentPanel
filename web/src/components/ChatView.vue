@@ -41,7 +41,12 @@ import { sendCommand } from '../connection';
 import { formatTime, toChatMessage, type ChatMessageWithImages } from '../chat-adapter';
 import AgentSwitcher from './AgentSwitcher.vue';
 import { sessionScopedKey, teamKey } from '../keys';
-import { isInstanceModuleKind, teamModuleEnabled, teamToolAvailable } from '../capabilities';
+import {
+  isInstanceModuleKind,
+  moduleMounted,
+  teamModuleEnabled,
+  teamToolAvailable,
+} from '../capabilities';
 import {
   ownsInstanceUi,
   panelInlineTool,
@@ -1199,10 +1204,26 @@ watch(instanceAvailable, (available) => {
   if (!available && entryOverlay.value === 'instance') closeOverlay();
 });
 
-/** 上下文按钮显隐：management.panel 模块对当前 agent 启用才显示 */
-const contextAvailable = computed(() =>
-  teamModuleEnabled(currentTeam.value, 'echo-agent.management.panel'),
-);
+/**
+ * 上下文按钮显隐：看「会话视图命令域」的提供模块在当前 Core 上有没有挂载。
+ *
+ * 这里**不能**用 teamModuleEnabled(team, …) 判：该命令域（RequestContext /
+ * RequestTrunkTimeline / RequestSessionHistory …）的提供者
+ * `echo-agent.transcript`（2026-11 S8 外置）与旧 Core 的
+ * `echo-agent.management.panel` 都是 kind = interaction / management 的
+ * **进程级**模块——enabled_modules 是人格能力白名单，管不着它们。此前判
+ * management.panel 的结果是：Coder-002 的白名单里没列它（列的是
+ * echo-agent.echo-team.coder-002），按钮就被藏了，可 Core 明明能回
+ * ContextSnapshot。
+ *
+ * 模块清单为空（握手期 / 切区域刚被 resetManagementState 清空）时按「有」
+ * 处理：不在数据到达前闪一下。
+ */
+const CONTEXT_VIEW_MODULE_IDS = ['echo-agent.transcript', 'echo-agent.management.panel'];
+const contextAvailable = computed(() => {
+  if (state.modules.length === 0) return true;
+  return CONTEXT_VIEW_MODULE_IDS.some((id) => moduleMounted(state, id));
+});
 
 /** 当前智能体名下的会话（去重团队归属，供「会话」按钮显隐）。 */
 const teamSessions = computed(() => {
