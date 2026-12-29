@@ -1063,7 +1063,13 @@ enabled: boolean,
 /**
  * Owning package id (e.g. "echo-agent.instance.qq"); None = standalone.
  */
-package?: string | null, };
+package?: string | null, 
+/**
+ * 归属模块 id：非 None = 该工具**随这个模块的人格勾选**生效（模块附带
+ * 接入的 MCP server）——面板不出独立开关，折叠显示在模块名下；门控只看
+ * `enabled_modules`（不看 `enabled_tools` / `disabled_tools`）。
+ */
+module?: string | null, };
 export type TeamInfo = { id: string, 
 /**
  * 来源节点身份（federation NodeId）。多节点聚合时人格身份 = (node_id, id)。

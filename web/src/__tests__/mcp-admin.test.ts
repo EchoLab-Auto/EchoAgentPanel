@@ -122,6 +122,18 @@ describe('mcp-admin：归一与上线形状', () => {
     expect(stdio.args).toEqual(['-y', 'pkg']);
   });
 
+  it('归属模块 module：有值原样上线、缺省不带该键（ServerSpec 认它）', () => {
+    const wire = toWireServer(config({ module: 'echo-agent.prodoc' }));
+    expect(wire.module).toBe('echo-agent.prodoc');
+    const plain = toWireServer(config());
+    expect('module' in plain).toBe(false);
+    // 回执字段读得到（normalizeServer 归一成 string | null）
+    expect(normalizeServer({ name: 'prodoc', module: ' echo-agent.prodoc ' }).module).toBe(
+      'echo-agent.prodoc',
+    );
+    expect(normalizeServer({ name: 'fs' }).module).toBeNull();
+  });
+
   it('toWireServer 丢掉 status（模块 deny_unknown_fields 会拒）', () => {
     const wire = toWireServer({ ...config(), status: { state: 'ready', tools: 1 } } as McpServerConfig);
     expect('status' in wire).toBe(false);

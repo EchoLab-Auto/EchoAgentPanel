@@ -303,6 +303,17 @@ export function moduleMounted(state: AppState, moduleId: string): boolean {
   return state.modules.some((m) => m.id === moduleId);
 }
 
+/**
+ * 模块附带接入的 MCP 工具（`ToolInfo.module`）的**归属模块 id**；普通工具返回 null。
+ *
+ * 这类工具**没有独立开关**：随归属模块在智能体里的勾选（`enabled_modules`）生效。
+ * 面板把它们从「包 / 工具」的勾选清单里摘出来，折叠显示在模块名下（用模块名）。
+ */
+export function toolOwnerModule(tool: { module?: string | null }): string | null {
+  const moduleId = tool.module;
+  return typeof moduleId === 'string' && moduleId.trim() ? moduleId.trim() : null;
+}
+
 /** 当前 agent 的 team（去主智能体：无 id 时回退列表首个；(core, id) 精确匹配）。 */
 export function currentTeam(state: AppState): TeamInfo | null | undefined {
   return activeTeam(state);

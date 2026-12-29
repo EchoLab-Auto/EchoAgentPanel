@@ -36,6 +36,12 @@ export type McpTransport = 'stdio' | 'http';
 /** 一个 MCP server 的配置（与模块侧 `ServerSpec` 的线格式一一对应）。 */
 export interface McpServerConfig {
   name: string;
+  /**
+   * 归属模块 id（`modules.toml` 里 server 配的 `module`）：有值 = 它的工具随
+   * 该模块在智能体里的勾选生效（面板不给独立开关）。面板表单不改它，只原样
+   * 保留。
+   */
+  module?: string | null;
   transport: McpTransport;
   command: string | null;
   args: string[];
@@ -115,6 +121,7 @@ export function normalizeServer(value: unknown): McpServer {
   const transport: McpTransport = raw.transport === 'http' ? 'http' : 'stdio';
   return {
     name: typeof raw.name === 'string' ? raw.name : '',
+    module: typeof raw.module === 'string' && raw.module.trim() ? raw.module.trim() : null,
     transport,
     command: typeof raw.command === 'string' ? raw.command : null,
     args: stringArray(raw.args),
@@ -144,9 +151,14 @@ export function toWireServer(server: McpServerConfig): McpServerConfig {
   const rawTimeout = Number(server.call_timeout_secs);
   const timeout =
     Number.isFinite(rawTimeout) && rawTimeout > 0 ? Math.max(1, Math.round(rawTimeout)) : 120;
+  // `module` 只在有值时带上：空/缺省 = 不归属任何模块（ServerSpec 有
+  // deny_unknown_fields，`null` 会被当成未知形状拒掉与否取决于 serde —— 省掉最稳）。
+  const owner = typeof server.module === 'string' ? server.module.trim() : '';
+  const ownerField = owner ? { module: owner } : {};
   if (server.transport === 'http') {
     return {
       name,
+      ...ownerField,
       transport: 'http',
       command: null,
       args: [],
@@ -161,6 +173,7 @@ export function toWireServer(server: McpServerConfig): McpServerConfig {
   const cwd = server.cwd?.trim();
   return {
     name,
+    ...ownerField,
     transport: 'stdio',
     command: (server.command ?? '').trim(),
     args: [...server.args],

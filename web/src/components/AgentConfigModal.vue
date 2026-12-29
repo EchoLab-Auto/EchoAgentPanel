@@ -28,6 +28,7 @@ import {
   toolDescriptionText,
   toolDisplayName,
   toolGroupLabel,
+  toolOwnerModule,
 } from '../capabilities';
 import { sendCommand, sendPending } from '../connection';
 import { parseApiRef, profilesForCore } from '../session-api';
@@ -139,18 +140,36 @@ interface GroupedItem {
  * 工具名和被截断的说明挤在最后。这里把"来源"收进组标题与行内徽标，名称与
  * 介绍位留给内容（判据在 capabilities.ts，纯展示，不影响勾选键）。 */
 const toolItems = computed<GroupedItem[]>(() =>
-  state.tools.map((t) => {
-    const description = t.description || '（无描述）';
-    return {
-      key: t.name,
-      name: toolDisplayName(t.name, t.package),
-      description: toolDescriptionText(description),
-      fullDescription: description,
-      prefix: toolAliasPrefix(t.name, t.package) ?? undefined,
-      group: toolGroupLabel(t.package, state.modules, '独立工具'),
-    };
-  }),
+  // 模块附带接入的 MCP 工具（`t.module`）没有独立开关——随模块勾选生效，
+  // 不在工具清单里出现（折叠显示在下方 `attachedMcpGroups`）。
+  state.tools
+    .filter((t) => !toolOwnerModule(t))
+    .map((t) => {
+      const description = t.description || '（无描述）';
+      return {
+        key: t.name,
+        name: toolDisplayName(t.name, t.package),
+        description: toolDescriptionText(description),
+        fullDescription: description,
+        prefix: toolAliasPrefix(t.name, t.package) ?? undefined,
+        group: toolGroupLabel(t.package, state.modules, '独立工具'),
+      };
+    }),
 );
+
+/** 模块附带接入的 MCP（`ToolInfo.module`）：按归属模块分组、折叠显示在模块名下。 */
+const attachedMcpGroups = computed(() => {
+  const map = new Map<string, { id: string; name: string; tools: string[] }>();
+  for (const t of state.tools) {
+    const moduleId = toolOwnerModule(t);
+    if (!moduleId) continue;
+    if (!map.has(moduleId)) {
+      map.set(moduleId, { id: moduleId, name: packageLabel(moduleId, state.modules), tools: [] });
+    }
+    map.get(moduleId)!.tools.push(t.name);
+  }
+  return [...map.values()].sort((a, b) => a.name.localeCompare(b.name, 'en'));
+});
 /** 工具搜索：名字 / 别名前缀 / 描述全文都能命中（联邦工具按短名也查得到）。 */
 const toolSearch = ref('');
 const filteredToolItems = computed<GroupedItem[]>(() => {
@@ -547,6 +566,18 @@ function save() {
                 </template>
               </NeumorphismTable>
             </div>
+            <!-- 模块附带接入的 MCP：没有独立开关（随模块勾选）——折叠显示、用模块名。 -->
+            <details
+              v-for="g in attachedMcpGroups"
+              :key="g.id"
+              class="agent-config__attached-mcp"
+            >
+              <summary class="agent-config__attached-mcp-summary">
+                {{ g.name }}<span class="agent-config__attached-mcp-count">{{ g.tools.length }} 项</span>
+                <span class="muted">跟随模块勾选</span>
+              </summary>
+              <div class="agent-config__attached-mcp-members muted">{{ g.tools.join('、') }}</div>
+            </details>
           </template>
 
           <template #header-skills>
@@ -669,6 +700,27 @@ function save() {
   padding: 6px 10px;
   background: color-mix(in srgb, var(--nm-text-primary) 5%, transparent);
   border-bottom: 1px solid var(--nm-border-subtle);
+}
+/* 模块附带的 MCP（折叠显示、无独立开关） */
+.agent-config__attached-mcp {
+  border: 1px dashed var(--nm-border-subtle);
+  border-radius: 10px;
+  padding: 6px 10px;
+  margin-bottom: 8px;
+  font-size: 12px;
+}
+.agent-config__attached-mcp-summary {
+  cursor: pointer;
+  color: var(--nm-text-secondary);
+  font-weight: 600;
+}
+.agent-config__attached-mcp-count {
+  margin-left: 6px;
+  font-weight: 500;
+}
+.agent-config__attached-mcp-members {
+  margin-top: 4px;
+  font-size: 11px;
 }
 /* 表格融入玻璃面：库的 wrapper 自带实底 + 内凹投影（设计为落在页面底色上），
    弹层内改成透明（保留结构/间距/悬浮行），避免在磨砂面上贴一块实色块 */

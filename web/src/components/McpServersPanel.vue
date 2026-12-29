@@ -123,6 +123,7 @@ async function runChange(
 function toConfig(server: McpServer): McpServerConfig {
   return {
     name: server.name,
+    module: server.module ?? null,
     transport: server.transport,
     command: server.command,
     args: [...server.args],
@@ -398,6 +399,12 @@ async function submitForm(): Promise<void> {
     formError.value = errorText(error);
     return;
   }
+  // `module`（归属模块）不在表单里：编辑已有 server 时原样保留（表单重建的
+  // config 只有表单字段，丢了它这个 server 就不再跟随模块了）。
+  if (editingName.value !== null) {
+    const existing = servers.value.find((item) => item.name === editingName.value);
+    if (existing?.module) config = { ...config, module: existing.module };
+  }
 
   const next = servers.value.map((item) => toConfig(item));
   const original = editingName.value;
@@ -526,6 +533,12 @@ async function submitForm(): Promise<void> {
           <div class="mcp-row__sub" :title="rowTitle(s)">
             <span class="mcp-row__status">{{ statusLabel(s) }}</span>
             <span class="mcp-row__transport">{{ transportLabel(s) }}</span>
+            <span
+              v-if="s.module"
+              class="mcp-row__module"
+              :title="`归属模块 ${s.module}：它的工具随该模块在智能体里的勾选生效（没有独立开关）`"
+              >跟随模块 {{ s.module }}</span
+            >
           </div>
         </div>
 

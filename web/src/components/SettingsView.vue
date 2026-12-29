@@ -52,6 +52,7 @@ import {
   moduleCheckboxState,
   federationPeerOf,
   toolGroupLabel,
+  toolOwnerModule,
 } from '../capabilities';
 import { federatedPeerLabel } from '../federation-names';
 import { sendCommand, sendPending } from '../connection';
@@ -1853,7 +1854,9 @@ const capabilityModuleWritableKeys = computed(() =>
 const capabilityPackages = computed(() => {
   const map = new Map<string, { tools: string[]; skills: string[] }>();
   for (const t of state.tools) {
-    if (!t.package) continue;
+    // 模块附带的 MCP 工具（`t.module`）：随模块勾选生效，没有独立开关——不进
+    // 包勾选清单（见 capabilityAttachedMcpGroups）。
+    if (!t.package || toolOwnerModule(t)) continue;
     if (!map.has(t.package)) map.set(t.package, { tools: [], skills: [] });
     map.get(t.package)!.tools.push(t.name);
   }
@@ -1868,6 +1871,23 @@ const capabilityPackages = computed(() => {
     tools: v.tools,
     skills: v.skills,
   }));
+});
+
+/**
+ * 模块附带接入的 MCP（`ToolInfo.module`）：按归属模块分组——**没有独立开关**
+ * （随模块在「模块」区的勾选），只在包区折叠显示、标题用模块名。
+ */
+const capabilityAttachedMcpGroups = computed(() => {
+  const map = new Map<string, { id: string; name: string; tools: string[] }>();
+  for (const t of state.tools) {
+    const moduleId = toolOwnerModule(t);
+    if (!moduleId) continue;
+    if (!map.has(moduleId)) {
+      map.set(moduleId, { id: moduleId, name: packageLabel(moduleId, state.modules), tools: [] });
+    }
+    map.get(moduleId)!.tools.push(t.name);
+  }
+  return [...map.values()].sort((a, b) => a.name.localeCompare(b.name, 'en'));
 });
 
 function isPackageFullyEnabled(pkg: { tools: string[]; skills: string[] }): boolean {
@@ -1921,6 +1941,8 @@ const CATEGORY_LABEL: Record<string, string> = {
 const capabilityToolGroups = computed(() => {
   const groups = new Map<string, { key: string; label: string; cat: string }[]>();
   for (const t of state.tools) {
+    // 模块附带的 MCP 工具：没有独立开关（随模块勾选），不在工具清单里出现。
+    if (toolOwnerModule(t)) continue;
     const cat = t.category || 'builtin';
     if (!groups.has(cat)) groups.set(cat, []);
     groups.get(cat)!.push({ key: t.name, label: t.name, cat });
@@ -1934,9 +1956,9 @@ const capabilityToolGroups = computed(() => {
     }));
 });
 
-// 能力工具选项：全部工具平铺。
+// 能力工具选项：全部工具平铺（模块附带的 MCP 工具除外——它们随模块勾选）。
 const capabilityToolOptions = computed(() =>
-  state.tools.map((t) => ({ key: t.name, label: t.name })),
+  state.tools.filter((t) => !toolOwnerModule(t)).map((t) => ({ key: t.name, label: t.name })),
 );
 const capabilitySkillOptions = computed(() =>
   state.skills.map((s) => ({ key: s.name, label: s.name })),
@@ -4064,7 +4086,8 @@ watch(
                   <NeumorphismDivider dashed inset />
                   <div class="sec-sub">包（Package）</div>
                   <p class="muted caps-hint">
-                    同一个包的工具+技能作为一个整体，勾选/取消即同时开关包内所有成员。
+                    同一个包的工具+技能作为一个整体，勾选/取消即同时开关包内所有成员；
+                    模块附带的 MCP 随模块勾选（折叠在模块名下），不单独出开关。
                   </p>
                   <div v-for="pkg in capabilityPackages" :key="pkg.id" class="caps-tool-group">
                     <div class="caps-tool-group__head">
@@ -4082,7 +4105,26 @@ watch(
                       工具：{{ pkg.tools.join('、') || '—' }}；技能：{{ pkg.skills.join('、') || '—' }}
                     </div>
                   </div>
-                  <span v-if="capabilityPackages.length === 0" class="muted">（无包可勾选）</span>
+                  <!-- 模块附带接入的 MCP（`ToolInfo.module`）：没有独立开关——随
+                       模块勾选生效；保留显示：折叠、标题用模块名。 -->
+                  <details
+                    v-for="g in capabilityAttachedMcpGroups"
+                    :key="g.id"
+                    class="caps-tool-group caps-attached-mcp"
+                  >
+                    <summary class="caps-attached-mcp__summary">
+                      {{ g.name }}<span class="caps-attached-mcp__count">{{ g.tools.length }} 项</span>
+                      <span class="muted caps-attached-mcp__hint">跟随模块勾选</span>
+                    </summary>
+                    <div class="muted caps-pkg-members caps-attached-mcp__members">
+                      工具：{{ g.tools.join('、') }}
+                    </div>
+                  </details>
+                  <span
+                    v-if="capabilityPackages.length === 0 && capabilityAttachedMcpGroups.length === 0"
+                    class="muted"
+                    >（无包可勾选）</span
+                  >
 
                   <NeumorphismDivider dashed inset />
                   <div class="sec-sub">工具</div>
@@ -5046,6 +5088,26 @@ watch(
 .caps-pkg-members {
   font-size: 12px;
   padding-left: 26px;
+}
+/* 模块附带的 MCP（折叠显示、无独立开关）：summary 就是那一行标题。 */
+.caps-attached-mcp__summary {
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--nm-text-secondary);
+  margin-bottom: 4px;
+}
+.caps-attached-mcp__count {
+  margin-left: 6px;
+  font-weight: 500;
+  color: var(--nm-text-secondary);
+}
+.caps-attached-mcp__hint {
+  margin-left: 6px;
+  font-weight: 400;
+}
+.caps-attached-mcp__members {
+  padding-left: 16px;
 }
 
 /* Git 安装弹层（原工具条内联表单，2026-09-23 改为弹层） */
