@@ -4993,6 +4993,21 @@ watch(
   grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
   gap: 6px;
 }
+/* 2026-12 修：长名字（mcp__github__create_pull_request_review、node-01m7sp2m__bash
+   等）会越出 170px 的格子、叠到邻居选项的文字上（实测 53/126 项溢出）。
+   做法：格子允许缩（min-width: 0）+ 标签在格子内折行（连续下划线靠
+   overflow-wrap: anywhere 才有断点）+ 勾选框与第一行文字对齐。 */
+.caps-checkbox-grid--grid :deep(.nm-checkbox) {
+  min-width: 0;
+  max-width: 100%;
+  align-items: flex-start;
+}
+.caps-checkbox-grid--grid :deep(.nm-checkbox__label) {
+  min-width: 0;
+  max-width: 100%;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
 /* 折叠面板内的表单行间距压缩 */
 .team-editor :deep(.nm-collapse__content-inner) {
   padding: 10px 12px;
