@@ -1882,9 +1882,23 @@ function isPackageFullyEnabled(pkg: { tools: string[]; skills: string[] }): bool
 function togglePackage(pkg: { tools: string[]; skills: string[] }) {
   const enabled = isPackageFullyEnabled(pkg);
   if (enabled) {
-    // 取消整个包：从白名单去除包内成员
-    teamFormEnabledTools.value = teamFormEnabledTools.value.filter((t) => !pkg.tools.includes(t));
-    teamFormEnabledSkills.value = teamFormEnabledSkills.value.filter((sk) => !pkg.skills.includes(sk));
+    // 取消整个包：从白名单去除包内成员。
+    // 空名单 = 不限制（全选）——和单项勾选（toggleAllowlist）一样，第一次取消
+    // 必须**先以全量初始化**再减：直接过滤空数组是空操作，点了没反应。
+    // 只动本包真有成员的维度：只含技能的包不该顺手把工具名单写成全量
+    // （语义等价，但以后新增的工具就不会自动进来了）。
+    if (pkg.tools.length) {
+      const base = teamFormEnabledTools.value.length
+        ? teamFormEnabledTools.value
+        : capabilityToolOptions.value.map((o) => o.key);
+      teamFormEnabledTools.value = base.filter((t) => !pkg.tools.includes(t));
+    }
+    if (pkg.skills.length) {
+      const base = teamFormEnabledSkills.value.length
+        ? teamFormEnabledSkills.value
+        : capabilitySkillOptions.value.map((o) => o.key);
+      teamFormEnabledSkills.value = base.filter((sk) => !pkg.skills.includes(sk));
+    }
   } else {
     // 启用整个包：加入全部成员（保持其它白名单）
     const tSet = new Set(teamFormEnabledTools.value);
