@@ -83,6 +83,7 @@ let pollTimer: number | undefined;
 function stateMeta(s: string): { variant: 'success' | 'error' | 'info' | 'warning' | 'default'; label: string } {
   switch (s) {
     case 'updated': return { variant: 'success', label: '已更新' };
+    case 'installed': return { variant: 'success', label: '已安装' };
     case 'running': return { variant: 'info', label: '更新中…' };
     case 'restarting': return { variant: 'warning', label: '重启中…' };
     case 'failed':
@@ -281,7 +282,10 @@ onUnmounted(stopPoll);
   color: var(--nm-text-secondary, #888);
   margin-top: var(--panel-space-4);
 }
-.su-field > span {
+/* 只钉**标签列**（第一个 span）。此前写的是 `.su-field > span`——它的优先级
+   (0,1,1) 盖过下面 `.su-field__value { flex: 1 }` (0,1,0)，值列也被压成
+   固定 40px，长文本（版本哈希 / 进度文案）逐字折行挤成竖条（2026-12 截图）。 */
+.su-field > span:first-child {
   flex: 0 0 40px;
 }
 .su-field__value {
