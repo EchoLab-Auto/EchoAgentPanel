@@ -1062,19 +1062,23 @@ function usageWindowResetText(w: ApiUsageWindow): string {
 }
 
 /**
- * 行内倒计时的紧凑写法（h / min，排在百分比后面省空间）：`4h37min` /
- * `37min` / `2h`。满 24 小时也折成小时（`98h`）不引入第三个单位——宽度
- * 可预期，窄卡片里进度条不会被挤没。分钟向上取整：剩 1 秒也显示 `1min`。
+ * 行内倒计时的紧凑写法（day / h / min，排在百分比后面省空间）：
+ * `3day 12h 5min` / `4h 37min` / `37min` / `2h`。零的单位省略；满 24 小时
+ * 折成 day——`164h` 这种写法没人能一眼换算成「差 6 天」。分钟向上取整：
+ * 剩 1 秒也显示 `1min`。
  */
 function usageWindowResetShort(w: ApiUsageWindow): string {
   const remaining = usageWindowRemaining(w);
   if (remaining > 0) {
     const totalMinutes = Math.ceil(remaining / 60);
-    const hours = Math.floor(totalMinutes / 60);
+    const days = Math.floor(totalMinutes / 1440);
+    const hours = Math.floor((totalMinutes % 1440) / 60);
     const minutes = totalMinutes % 60;
-    if (hours === 0) return `${minutes}min`;
-    if (minutes === 0) return `${hours}h`;
-    return `${hours}h${minutes}min`;
+    const parts: string[] = [];
+    if (days > 0) parts.push(`${days}day`);
+    if (hours > 0) parts.push(`${hours}h`);
+    if (minutes > 0) parts.push(`${minutes}min`);
+    return parts.join(' ');
   }
   // 时间点已过但新数据还没到（自动重查马上会补）。
   if (w.reset_at > 0) return '即将重置';
@@ -1848,7 +1852,7 @@ watch(
             <div v-if="balanceKindFor(profile) !== 'none'" class="profile-card__balance">
               <div class="profile-card__balance-col">
                 <!-- 多窗口用量（`usage` 能力；OpenCode Go 的 5 小时 / 周 / 月窗口）：
-                     每窗一行 = 标签 + 进度条 + 已用百分比 + 重置倒计时（h/min 紧凑写法，
+                     每窗一行 = 标签 + 进度条 + 已用百分比 + 重置倒计时（day/h/min 紧凑写法，
                      排在百分比后面；长写法在 tooltip）。 -->
                 <div
                   v-if="usageWindowsOf(profile.name).length"
@@ -2363,7 +2367,7 @@ watch(
 .profile-card__balance button {
   flex: 0 0 auto;
 }
-/* 多窗口用量（`usage` 能力）：每窗一行 = 标签 + 进度条 + 百分比 + 倒计时（h/min）。 */
+/* 多窗口用量（`usage` 能力）：每窗一行 = 标签 + 进度条 + 百分比 + 倒计时（day/h/min）。 */
 .profile-card__usage-windows {
   display: flex;
   flex-direction: column;
@@ -2388,7 +2392,7 @@ watch(
   font-weight: 600;
   white-space: nowrap;
 }
-/* 重置倒计时：排在百分比后（h/min 紧凑写法，如 `4h37min`），不靠悬停 tooltip。
+/* 重置倒计时：排在百分比后（day/h/min 紧凑写法，如 `4day 2h 37min`），不靠悬停 tooltip。
    长写法（「4 小时 37 分后重置」）留在行 title 里。字号沿用行的 12px 档。 */
 .profile-card__usage-window-reset {
   color: var(--nm-text-secondary);
