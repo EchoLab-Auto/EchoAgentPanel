@@ -1,3 +1,4 @@
+import { reduceShell } from './state_domains/shell';
 import { oneLine, truncate, summarizeArguments, summarizeTimerEvent } from './state_domains/helpers';
 import { activity, setPhase } from './state_domains/orchestration';
 import { pushTo, finishToolMessage, settleRunningTools, toDisplayMessage, toDisplayMessages, patchToolMessageAt, mergeTimelineEntry, displayContentOf, parseSubagentEvent, startSubagentRun, finishSubagentRun, appendStreamDelta, settleStream, freezeStreams, claimOptimisticUser, type SubagentEventInfo } from './state_domains/timeline';
@@ -1030,23 +1031,7 @@ export interface UpstreamSshStatus {
   local_port: number | null;
 }
 
-/// 每个 shell 会话保留的命令条数上限（FIFO 淘汰最旧）。
-export const SHELL_ENTRIES_LIMIT = 200;
-
-/// 单条命令累积输出的**尾部长**上限（超出则丢头部）。
-///
-/// 为什么按"尾部"截断：终端视图贴底跟随（`ShellPanel` 自动滚到底），用户看的
-/// 永远是最后若干屏；`cat 一个大文件` 或长跑构建日志会让 `output` 无界增长
-/// （每条 chunk 都 `+=` 进 reactive 图，且整段渲染进 `<pre>`），是"开久了卡"
-/// 的一个真实来源。
-export const SHELL_OUTPUT_TAIL = 64 * 1024;
-
-/** 追加一段输出，只保留尾部 [`SHELL_OUTPUT_TAIL`] 个字符（超限时加省略标记）。 */
-export function appendBoundedOutput(current: string, chunk: string): string {
-  const next = current + chunk;
-  if (next.length <= SHELL_OUTPUT_TAIL) return next;
-  return `…（较早的输出已省略）\n${next.slice(next.length - SHELL_OUTPUT_TAIL)}`;
-}
+export { SHELL_ENTRIES_LIMIT, SHELL_OUTPUT_TAIL, appendBoundedOutput } from './state_domains/shell';
 
 /// 一个"运行区域"（= 一个承载 agent 的 Core）。
 export interface RegionInfo {
@@ -1559,7 +1544,9 @@ export function upsertSessionInto(
 
 export function reduce(state: AppState, event: BackendEvent, entry?: string): AppState {
   if (!acceptPanelEvent(event)) return state;
-  switch (Object.keys(event)[0]) {
+  const tag = Object.keys(event)[0];
+  if (reduceShell(state, tag, event)) return state;
+  switch (tag) {
     case 'InstanceStateChanged': {
       if (!managementCoreCurrent(state, payloadCore(event))) return state;
       const e = (event as { InstanceStateChanged: { instance_name: string; connected: boolean; self_id: string | null } }).InstanceStateChanged;
@@ -2487,79 +2474,6 @@ export function reduce(state: AppState, event: BackendEvent, entry?: string): Ap
         });
       }
       state.teams = merged;
-      return state;
-    }
-    case 'ShellSessionsList': {
-      const e = (event as {
-        ShellSessionsList: {
-          sessions: import('./protocol').ShellSessionInfo[];
-          core?: string | null;
-        };
-      }).ShellSessionsList;
-      // 会话 id 是 per-core 的 `sh-{seq}`（每个 core 都从 sh-1 起）：按
-      // core 合并，只替换本 core 的切片，避免清掉其他 core 的 shell。
-      const cores = new Set<unknown>();
-      for (const s of e.sessions) cores.add(s.core ?? null);
-      if (cores.size === 0) cores.add(e.core ?? null);
-      const kept = state.shellSessions.filter(
-        (s) => !cores.has((s as { core?: string | null }).core ?? null),
-      );
-      state.shellSessions = [...kept, ...e.sessions];
-      const live = new Set(e.sessions.map((s) => sessionKey(s.core, s.session_id)));
-      for (const key of Object.keys(state.shellTerminals)) {
-        const coreOf = key.includes('\u0000') ? key.slice(0, key.indexOf('\u0000')) : null;
-        if (cores.has(coreOf) && !live.has(key)) delete state.shellTerminals[key];
-      }
-      return state;
-    }
-    case 'ShellSessionStarted': {
-      const e = (event as { ShellSessionStarted: { session: import('./protocol').ShellSessionInfo } }).ShellSessionStarted;
-      const core = e.session.core ?? null;
-      const idx = state.shellSessions.findIndex(
-        (s) => s.session_id === e.session.session_id && (s.core ?? null) === core,
-      );
-      if (idx >= 0) state.shellSessions[idx] = e.session;
-      else state.shellSessions.push(e.session);
-      state.shellTerminals[sessionKey(core, e.session.session_id)] ??= [];
-      return state;
-    }
-    case 'ShellExecStarted': {
-      const e = (event as { ShellExecStarted: { session_id: string; seq: number; command: string; core?: string | null } }).ShellExecStarted;
-      const entries = (state.shellTerminals[sessionKey(evtCore(e), e.session_id)] ??= []);
-      entries.push({ seq: e.seq, command: e.command, status: 'running', output: '' });
-      // 条数上限（2026-10 内存治理）：一个常驻 shell 会跑成百上千条命令，
-      // 每条都留着**完整输出**——终端视图只显示尾部，旧的既占内存又拖慢渲染
-      // （`ShellPanel` 对每条 entry 都渲染一个 <pre>）。按 FIFO 只留最近 N 条。
-      if (entries.length > SHELL_ENTRIES_LIMIT) {
-        entries.splice(0, entries.length - SHELL_ENTRIES_LIMIT);
-      }
-      return state;
-    }
-    case 'ShellExecOutput': {
-      const e = (event as { ShellExecOutput: { session_id: string; seq: number; chunk: string; core?: string | null } }).ShellExecOutput;
-      const entries = state.shellTerminals[sessionKey(evtCore(e), e.session_id)];
-      if (!entries) return state;
-      const entry = entries.find((t) => t.seq === e.seq);
-      if (entry) entry.output = appendBoundedOutput(entry.output, e.chunk);
-      return state;
-    }
-    case 'ShellExecDone': {
-      const e = (event as { ShellExecDone: { session_id: string; seq: number; success: boolean; elapsed_ms: number; core?: string | null } }).ShellExecDone;
-      const entries = state.shellTerminals[sessionKey(evtCore(e), e.session_id)];
-      const entry = entries?.find((t) => t.seq === e.seq);
-      if (entry) {
-        entry.status = entry.output.includes('timeout after') ? 'timeout' : e.success ? 'done' : 'failed';
-        entry.elapsed_ms = e.elapsed_ms;
-      }
-      return state;
-    }
-    case 'ShellSessionClosed': {
-      const e = (event as { ShellSessionClosed: { session_id: string; reason: string; core?: string | null } }).ShellSessionClosed;
-      const core = evtCore(e);
-      state.shellSessions = state.shellSessions.filter(
-        (s) => !(s.session_id === e.session_id && (s.core ?? null) === core),
-      );
-      delete state.shellTerminals[sessionKey(core, e.session_id)];
       return state;
     }
     // ── 实例泛化（02a §6.2）：统一 op 结果配对与状态文档写入 ────────────
