@@ -1395,7 +1395,7 @@ const moduleWorkbenchGroups = computed(() => {
   const SEMANTIC_HINT: Record<string, string | undefined> = {
     gated: '禁用 = 其包内全部工具/技能对所有智能体不可见',
     channel: '平台连接与管理通道；管理面禁用会切断 Panel 通信（受保护）',
-    mode: '互斥模式：每智能体的循环模式在「智能体」配置里选；此处全局停用 = 卸载 echo-loop 驱动（两个都停回退内置循环）',
+    mode: '互斥模式：每智能体的循环模式在「智能体」配置里选；此处全局停用 = 停止 echo-loop 驱动（两个都停回退内置循环）',
     other: undefined,
   };
   const ORDER: Record<string, number> = { gated: 0, channel: 1, mode: 2, other: 3 };
@@ -1461,36 +1461,29 @@ const moduleUsageRows = computed(() => {
   return rows;
 });
 
-/**
- * 卸载影响文案（按门控语义分派）。
- *
- * 没有"禁用"这个动作了，所以文案回答的是「**卸载**它会让什么消失」——
- * 那是用户真正要知道的后果（改 `modules.toml` 或删配置后重启 Core 才发生）。
- */
+// 区分安装管理权限与运行期重启能力。
 const moduleImpactText = computed(() => {
   const p = selectedModule.value;
   if (!p) return '';
   if (moduleProtected(p)) {
-    return '「管理面」模块承载 Panel ↔ Core 的 management 通道：卸载即断连自锁（无法经界面恢复），所以它只能随 Core 一起启停。';
+    return '「管理面」模块承载 Panel ↔ Core 的 management 通道：停止即断连自锁（无法经界面恢复），所以它只能随 Core 一起启停。';
   }
-  if (moduleIsExternalEntry(p)) {
-    const members = moduleMembers(p);
-    const tools = members.tools.length;
-    const running = moduleRunStatus(p) === 'ready' || moduleRunStatus(p) === 'not_ready';
-    return `外部模块（独立进程）：由 \`modules.toml\` 的 \`[[module]]\` 条目定义，随 Core 启动拉起、随 Core 退出停止${tools > 0 ? `，带来 ${tools} 个工具` : ''}。运行期只能重启（重新握手），不能就地卸载${
-      running ? '。' : '；**它现在没有在跑**，热替换没有可用的子进程句柄，改配置后要重启 Core 服务。'
-    }`;
+  const manager = moduleManager(p);
+  if (manager === '框架管理') return '由框架管理，随框架更新，不能从面板卸载或覆盖。重启不会更新程序。';
+  if (manager === '未知来源') return '未知来源，无法确认安装管理权限，面板不提供卸载操作。';
+  if (moduleCanUninstall(p)) {
+    return '由面板管理。卸载会移除模块登记、包文件和面板界面，保留配置与凭证；重启不会删除文件。';
   }
   const sem = moduleSemantic(p);
   if (sem === 'gated') {
     const members = moduleMembers(p);
-    return `整包门控：它带来 ${members.tools.length} 个工具、${members.skills.length} 个技能；卸载后这些能力对所有智能体都不可见（含白名单内的智能体）。`;
+    return `整包门控：它带来 ${members.tools.length} 个工具、${members.skills.length} 个技能；停止后这些能力对所有智能体都不可见（含白名单内的智能体）。`;
   }
   if (sem === 'channel') {
-    return '平台通道：卸载即撤销该实例 / 管理通道注册，对应平台会话与连接停止。';
+    return '平台通道：停止即撤销该实例 / 管理通道注册，对应平台会话与连接停止。';
   }
   if (sem === 'mode') {
-    return '循环模块：提供 echo-loop 驱动与 `loop` 服务，卸载后 Agent 没有 turn 驱动（启动期就会明确失败）。';
+    return '循环模块：提供 echo-loop 驱动与 `loop` 服务，停止后 Agent 没有 turn 驱动（启动期就会明确失败）。';
   }
   return '进程内模块：随 Core 启动挂载，改动需要重启 Core 生效。';
 });
@@ -2282,7 +2275,7 @@ function toggleSkill(skill: SkillInfo, enabled: boolean) {
 // `ToggleModule`（2026-11 核实）。清单只包含启用项，关闭的条目不在清单中，所以"在线启停"这条通用路径在协议层就不存在——旧文档里的
 // 「行内快速启停」是历史残留，别再照着它开按钮。
 //
-// 唯一可做的运行期操作是「重启」（卸下 → 重新挂载），**而且不是处处能重启**：
+// 运行期操作包括「重启」（卸下 → 重新挂载），**而且不是处处能重启**：
 // 见 [`moduleRestartBlockedReason`]——受保护模块与"没有在跑的外部模块"都
 // 没有后端路径，UI 不给能点的按钮。
 const MANAGEMENT_PANEL_MODULE_ID = 'echo-agent.management.panel';
@@ -2310,6 +2303,9 @@ function moduleRestartBlockedReason(p: ModuleInfo): string {
     return '「管理面」模块承载 Panel ↔ Core 的 management 通道：重启会先断开这条通道，Core 也直接拒绝。恢复只能重启 Core 服务。';
   }
   const status = moduleRunStatus(p);
+  if (moduleManager(p) === '框架管理' && (status === 'failed' || moduleRawState(p) === 'stopped')) {
+    return '框架管理的模块未运行，无法热替换。请检查框架安装和程序路径，修复后重启 Core 服务。';
+  }
   if (status === 'failed') {
     return moduleIsExternalEntry(p)
       ? '这个外部模块没有在跑（没有可热替换的子进程句柄）：改好 modules.toml 的 command / args 后重启 Core 服务。'
@@ -2369,15 +2365,24 @@ function openModuleAdd() {
   moduleAddOpen.value = true;
 }
 
-/**
- * 能否在面板里卸载：只有外部条目（`modules.toml` 的 stdio 子进程模块）。
- *
- * 内置模块（编译进 Core / `kind = "builtin"`）没有可删的登记行，Core 也
- * 直接拒绝；受保护的管理面模块不能动。其余子进程入口不够格——实例门控壳是
- * `subprocess + builtin`，有它自己的启停通道。
- */
+// 安装管理独立于代码仓库、配置层与进程形态。旧 Core 缺记录时不推断来源。
+const panelInstallLabels = new Map([
+  ['dir', '本地文件夹'], ['git', 'Git 仓库'], ['package', '二进制包'], ['upload', '上传的二进制包'],
+]);
+const frameworkInstallLabels = new Map([
+  ['framework_binary', '框架二进制发行'], ['framework_source', '框架源码安装'],
+]);
+
+function moduleManager(p: ModuleInfo) {
+  if (p.builtin) return '内置';
+  const kind = p.install?.kind ?? '';
+  if (frameworkInstallLabels.has(kind)) return '框架管理';
+  if (panelInstallLabels.has(kind)) return '面板管理';
+  return '未知来源';
+}
+
 function moduleCanUninstall(p: ModuleInfo): boolean {
-  return moduleIsExternalEntry(p) && !moduleProtected(p);
+  return moduleManager(p) === '面板管理' && moduleIsExternalEntry(p) && !moduleProtected(p);
 }
 
 /**
@@ -2387,45 +2392,26 @@ function moduleCanUninstall(p: ModuleInfo): boolean {
  */
 async function uninstallModule(p: ModuleInfo) {
   if (!moduleCanUninstall(p)) return;
+  const core = moduleCoreEffective.value;
   const ok = await confirmDialog(
     `卸载外部模块「${p.name}」（${p.id}）？\n\n会删除 modules.toml 里它的登记行、面板安装的包文件与面板界面；模块数据（配置 / 凭证）保留。`,
     { title: '卸载模块', danger: true, confirmText: '卸载' },
   );
-  if (!ok) return;
-  sendCommand({ UninstallModule: { id: p.id } }, moduleCoreEffective.value ?? undefined);
+  if (!ok || core !== moduleCoreEffective.value) return;
+  // 确认期间可能收到新清单，不能沿用旧的管理权限。
+  const current = moduleCatalog.value.find((m) => m.id === p.id);
+  if (!current || !moduleCanUninstall(current)) return;
+  sendCommand({ UninstallModule: { id: p.id } }, core ?? undefined);
 }
 
-// ── 模块安装方式（`ModuleInfo.install`：面板「添加模块」的安装记录）──
-/**
- * 安装方式的人读标签（`ModuleInfo.install.kind`）。
- *
- * 未知值原样返回——新 Core 加了安装方式时，界面宁可显示原始码也不要变成空白。
- */
-const MODULE_INSTALL_KIND_LABELS: Record<string, string> = {
-  dir: '本地文件夹',
-  git: 'Git 仓库',
-  package: '二进制包',
-  upload: '上传的二进制包',
-};
-function moduleInstallKindLabel(kind: string): string {
-  return MODULE_INSTALL_KIND_LABELS[kind] ?? (kind || '未知方式');
-}
-
-/**
- * 安装方式一句话：「本地文件夹 · /path」「Git 仓库 · https://…（分支 main）」
- * 「二进制包 · /path.tar.gz」「上传的二进制包 · x.tar.gz」。
- *
- * 空串 = 不是经面板安装的（内置模块 / 手写 modules.toml 的条目；旧 Core 也不
- * 发 `install` 字段）。
- */
 function moduleInstallSummary(p: ModuleInfo): string {
-  const install = p.install;
-  if (!install) return '';
-  const label = moduleInstallKindLabel(install.kind ?? '');
-  const detail = (install.detail ?? '').trim();
-  const branch = (install.branch ?? '').trim();
-  const head = detail ? `${label} · ${detail}` : label;
-  return branch ? `${head}（分支 ${branch}）` : head;
+  const manager = moduleManager(p);
+  if (manager === '内置') return '内置模块';
+  const { kind = '', detail = '', branch } = p.install ?? {};
+  const label = frameworkInstallLabels.get(kind) ?? panelInstallLabels.get(kind) ?? kind;
+  const path = manager === '框架管理' && detail ? `程序路径：${detail}` : detail;
+  const summary = [manager, label, path].filter(Boolean).join(' · ');
+  return kind === 'git' && branch?.trim() ? `${summary}（分支 ${branch.trim()}）` : summary;
 }
 
 /** 安装时间（unix 秒 → 本地时间字符串；0 / 缺失 = 空串）。 */
@@ -3005,7 +2991,7 @@ watch(
         <button
           type="button"
           class="caps-chip"
-          title="添加外部模块：本地文件夹 / Git 仓库 / 二进制包（校验、写入 modules.toml 并热重载）"
+          title="添加面板管理的模块：本地文件夹 / Git 仓库 / 二进制包，不能覆盖框架管理的模块"
           @click="openModuleAdd"
         >
           添加模块
@@ -3329,6 +3315,9 @@ watch(
                         :title="`包内 ${moduleMembers(p).tools.length} 工具 · ${moduleMembers(p).skills.length} 技能`"
                       >
                         {{ moduleMembers(p).tools.length }} 工具 · {{ moduleMembers(p).skills.length }} 技能
+                      </span>
+                      <span class="caps-mark caps-mark--system" :title="moduleInstallSummary(p)">
+                        {{ moduleManager(p) }}
                       </span>
                       <span
                         v-if="moduleIsSubprocess(p)"
@@ -4204,7 +4193,7 @@ watch(
               </div>
               <div class="detail-actions">
                 <NeumorphismTag v-if="moduleIsSubprocess(selectedModule)" variant="info" :size="11">
-                  外部模块 · 独立进程
+                  独立进程
                 </NeumorphismTag>
                 <span
                   v-if="moduleProtected(selectedModule)"
@@ -4229,7 +4218,7 @@ watch(
                   <PanelIcon name="refresh" size="xs" />
                   重启
                 </NeumorphismButton>
-                <!-- 卸载：只有外部条目（modules.toml 的 stdio 模块）给入口 -->
+                <!-- 仅面板管理且未受保护的外部条目允许卸载 -->
                 <NeumorphismButton
                   v-if="moduleCanUninstall(selectedModule)"
                   :size="32"
@@ -4245,8 +4234,7 @@ watch(
 
             <p class="skill-detail__desc">{{ selectedModule.description || '（无描述）' }}</p>
 
-            <!-- 安装方式（只有面板「添加模块」装的才有）：直接摆在详情头部，不必展开技术信息 -->
-            <div v-if="selectedModule.install" class="module-install-meta">
+            <div class="module-install-meta">
               <span class="muted">安装方式</span>
               <code class="module-def-path" :title="moduleInstallSummary(selectedModule)">{{ moduleInstallSummary(selectedModule) }}</code>
               <span v-if="moduleInstalledAt(selectedModule)" class="muted">· {{ moduleInstalledAt(selectedModule) }}</span>
@@ -4259,7 +4247,7 @@ watch(
                 <strong>{{ moduleIsExternalEntry(selectedModule) ? '启动失败（进程没起来）' : '挂载失败（已跳过挂载）' }}</strong>
                 <p>{{ moduleMountError(selectedModule) }}</p>
                 <p class="muted">
-                  常见原因：`modules.toml` 里的 `command` 路径不存在/不可执行、模块进程启动后握手失败。
+                  <template v-if="moduleIsExternalEntry(selectedModule)">请检查程序路径、执行权限与进程握手日志。</template>
                   <template v-if="moduleCanRestart(selectedModule)">修好后点「重启」即可重试，无需重启 Core。</template>
                   <template v-else>
                     这个模块**没有可热替换的实例**（进程内重挂载走不到它，外部条目的热替换需要一个在跑的子进程），
@@ -4366,18 +4354,16 @@ watch(
                   <code>{{ moduleRuntimeLabel(selectedModule) }}</code>
                 </div>
                 <div class="skill-source__row">
-                  <span class="muted">来源</span>
+                  <span class="muted">代码来源</span>
                   <code>{{ MODULE_ORIGIN_LABELS[moduleOrigin(selectedModule)] }}</code>
                 </div>
-                <!-- 安装方式：面板「添加模块」装的显示方式 + 详情 + 时间；否则如实说没有记录 -->
+                <!-- 与详情头部共用安装摘要 -->
                 <div class="skill-source__row">
                   <span class="muted">安装方式</span>
                   <code
-                    v-if="moduleInstallSummary(selectedModule)"
                     class="module-def-path"
                     :title="moduleInstallSummary(selectedModule)"
                   >{{ moduleInstallSummary(selectedModule) }}</code>
-                  <code v-else class="muted">未通过面板安装（内置或手写 modules.toml）</code>
                 </div>
                 <div v-if="moduleInstalledAt(selectedModule)" class="skill-source__row">
                   <span class="muted">安装时间</span>
@@ -5370,7 +5356,7 @@ watch(
 .module-def-path {
   word-break: break-all;
 }
-/* 详情头部：安装方式（只有面板「添加模块」装的模块才有这一行） */
+/* 详情头部：安装方式 */
 .module-install-meta {
   display: flex;
   align-items: baseline;

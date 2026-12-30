@@ -793,7 +793,7 @@ describe('SettingsView 模块工作台', () => {
     expect(row.text()).not.toContain('运行中');
   });
 
-  it('外部条目：影响文案说明它由 modules.toml 定义、只能重启不能卸载', async () => {
+  it('外部条目：无安装记录不推断来源或授予卸载权限', async () => {
     state.modules = [
       ...state.modules,
       {
@@ -815,8 +815,8 @@ describe('SettingsView 模块工作台', () => {
     const row = wrapper.findAll('.caps-skill-item').find((r) => r.text().includes('示例外部模块'))!;
     await row.trigger('click');
     const impact = wrapper.find('.module-impact').text();
-    expect(impact).toContain('modules.toml');
-    expect(impact).toContain('只能重启');
+    expect(impact).toContain('未知来源');
+    expect(impact).toContain('不提供卸载');
   });
 
   it('技术信息：定义文件 / 启动命令 / 环境变量键名（排查「为什么不起来」）', async () => {

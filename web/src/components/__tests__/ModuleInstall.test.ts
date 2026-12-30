@@ -3,7 +3,7 @@
 // - 「添加模块」按钮打开弹层（三种来源页签：本地文件夹 / Git 仓库 / 二进制包）；
 // - 提交后发 `InstallModule`（source 的 kind 跟页签走）；
 // - 进行中的安装进度（state.moduleInstall）在弹层里显示；
-// - 外部条目（subprocess + 非内置）详情有「卸载」，确认后发 `UninstallModule`；
+// - 面板管理的外部条目详情有「卸载」，确认后发 `UninstallModule`；
 // - 内置 / 受保护模块没有「卸载」入口。
 
 import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
@@ -114,6 +114,7 @@ describe('设置 → 模块：添加模块', () => {
 
     const dialog = document.body.querySelector('.module-add');
     expect(dialog).toBeTruthy();
+    expect(dialog!.textContent).toContain('不能从面板卸载或覆盖');
     const tabButtons = Array.from(document.body.querySelectorAll<HTMLButtonElement>('.module-add button'));
     const gitTab = tabButtons.find((b) => b.textContent?.trim() === 'Git 仓库');
     expect(gitTab).toBeTruthy();
@@ -205,6 +206,7 @@ describe('设置 → 模块：卸载', () => {
         builtin: false,
         runtime: 'subprocess',
         repo_origin: 'external',
+        install: { kind: 'git', detail: 'repo', installed_at: 0 },
         state: 'ready',
       }),
     ];
@@ -216,7 +218,7 @@ describe('设置 → 模块：卸载', () => {
     vi.mocked(confirmDialog).mockResolvedValue(true);
   });
 
-  it('外部条目详情有「卸载」：确认后发 UninstallModule', async () => {
+  it('面板管理的外部条目详情有「卸载」：确认后发 UninstallModule', async () => {
     const wrapper = await openModules();
     const row = wrapper.findAll('.caps-skill-item').find((r) => r.text().includes('任务清单'))!;
     await row.trigger('click');
@@ -283,12 +285,14 @@ describe('设置 → 模块：安装方式', () => {
     const meta = wrapper.find('.module-install-meta');
     expect(meta.exists()).toBe(true);
     expect(meta.text()).toContain('安装方式');
+    expect(meta.text()).toContain('面板管理');
+    expect(wrapper.find('.module-impact').text()).toContain('保留配置与凭证');
     expect(meta.text()).toContain('Git 仓库');
     expect(meta.text()).toContain('https://github.com/EchoLab-Auto/agent-module-checklist.git');
     expect(meta.text()).toContain('分支 main');
   });
 
-  it('技术信息里的「安装方式」行：面板安装的有来源，内置模块写未通过面板安装', async () => {
+  it('技术信息里的「安装方式」行：面板安装的有来源，内置模块标明内置', async () => {
     const wrapper = await openModules();
 
     // 面板安装的模块
@@ -311,28 +315,68 @@ describe('设置 → 模块：安装方式', () => {
       .find((t) => t.text().includes('技术信息'))!;
     if (!wrapper.find('.skill-source').exists()) await infoTitle.trigger('click');
     const rowsBuiltin = wrapper.findAll('.skill-source__row').map((r) => r.text());
-    expect(rowsBuiltin.some((t) => t.includes('安装方式') && t.includes('未通过面板安装'))).toBe(true);
-    expect(wrapper.find('.module-install-meta').exists()).toBe(false);
+    expect(rowsBuiltin.some((t) => t.includes('安装方式') && t.includes('内置模块'))).toBe(true);
+    expect(wrapper.find('.module-install-meta').text()).toContain('内置模块');
   });
 
-  it('安装方式文案：本地文件夹 / 二进制包 / 上传 各有标签', async () => {
-    state.modules = [
-      mod({
-        id: 'echo-agent.a',
-        name: 'A 模块',
-        tag: 'outside',
-        builtin: false,
-        runtime: 'subprocess',
-        repo_origin: 'external',
-        state: 'ready',
-        install: { kind: 'dir', detail: '/root/src/agent-module-a', branch: null, installed_at: 1_700_000_100 },
-      }),
-    ];
+  it.each([
+    ['dir', '本地文件夹'], ['package', '二进制包'], ['upload', '上传的二进制包'],
+  ])('面板管理：%s 显示来源且可卸载', async (kind, label) => {
+    state.modules[0].install = { kind, detail: '/pkg', installed_at: 0 };
     const wrapper = await openModules();
-    const row = wrapper.findAll('.caps-skill-item').find((r) => r.text().includes('A 模块'))!;
+    const row = wrapper.findAll('.caps-skill-item').find((r) => r.text().includes('任务清单'))!;
+    expect(row.text()).toContain('面板管理');
     await row.trigger('click');
+    expect(wrapper.find('.module-install-meta').text()).toContain(`${label} · /pkg`);
+    expect(wrapper.find('.detail-actions').text()).toContain('卸载');
+  });
+
+  it.each([
+    ['framework_binary', '框架二进制发行', 0],
+    ['framework_source', '框架源码安装', 1700000000],
+  ] as const)('%s：框架维护，显示程序路径和有效时间，只允许就绪时重启', async (kind, label, installed_at) => {
+    state.modules[0].install = { kind, detail: '/opt/bin/tool', installed_at };
+    const wrapper = await openModules();
+    const row = wrapper.findAll('.caps-skill-item').find((r) => r.text().includes('任务清单'))!;
+    expect(row.text()).toContain('框架管理');
+    await row.trigger('click');
+    const summary = `框架管理 · ${label} · 程序路径：/opt/bin/tool`;
+    expect(wrapper.find('.module-install-meta').text()).toContain(summary);
+    expect(wrapper.find('.module-impact').text()).toContain('随框架更新，不能从面板卸载或覆盖');
+    expect(wrapper.find('.detail-actions').text()).not.toContain('卸载');
+    await wrapper.find('.module-info__head').trigger('click');
+    expect(wrapper.find('.skill-source').text()).toContain(summary);
+    expect(wrapper.find('.skill-source').text().includes('安装时间')).toBe(Boolean(installed_at));
+    await wrapper.findAll('.detail-actions button').find(b => b.text().includes('重启'))!.trigger('click');
+    expect(sentCommands()).toContainEqual({ RestartModule: { id: 'echo-agent.checklist' } });
+    state.modules[0].state = 'stopped';
     await wrapper.vm.$nextTick();
-    expect(wrapper.find('.module-install-meta').text()).toContain('本地文件夹');
-    expect(wrapper.find('.module-install-meta').text()).toContain('/root/src/agent-module-a');
+    expect(row.find('.module-restart-btn').exists()).toBe(false);
+    expect(wrapper.text()).toContain('检查框架安装');
+  });
+
+  it.each([undefined, null, 'future'])('来源不明 %s：不推断手写或面板管理', async (kind) => {
+    state.modules[0].install = kind == null ? kind : { kind, detail: '/example', installed_at: 0 };
+    const wrapper = await openModules();
+    const row = wrapper.findAll('.caps-skill-item').find((r) => r.text().includes('任务清单'))!;
+    expect(row.text()).toContain('未知来源');
+    await row.trigger('click');
+    await wrapper.find('.module-info__head').trigger('click');
+    expect(wrapper.text()).not.toContain('手写');
+    expect(wrapper.find('.skill-source').text()).toContain('未知来源');
+    if (kind) expect(wrapper.find('.module-install-meta').text()).toContain('future · /example');
+    expect(wrapper.find('.detail-actions').text()).not.toContain('卸载');
+  });
+
+  it('确认卸载时清单变为框架管理，不发送旧命令', async () => {
+    const wrapper = await openModules();
+    await wrapper.findAll('.caps-skill-item').find(r => r.text().includes('任务清单'))!.trigger('click');
+    vi.mocked(confirmDialog).mockImplementationOnce(async () => {
+      state.modules = [{ ...state.modules[0], install: { kind: 'framework_binary', detail: '/bin/tool', installed_at: 0 } }];
+      return true;
+    });
+    await wrapper.findAll('.detail-actions button').find(b => b.text().includes('卸载'))!.trigger('click');
+    await flushPromises();
+    expect(sentCommands()).not.toContainEqual({ UninstallModule: { id: 'echo-agent.checklist' } });
   });
 });

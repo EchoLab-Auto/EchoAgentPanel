@@ -174,7 +174,8 @@ function submit() {
   >
     <div class="module-add">
       <p class="module-add__hint">
-        外部模块以独立进程运行。安装会校验包内容、写入 <code>modules.toml</code> 并自动热重载，不需要重启 Core。
+        通过此处安装的模块由面板管理。Core 校验后写入 <code>modules.toml</code> 并自动热重载。
+        框架管理的模块随框架更新，不能从面板卸载或覆盖。
       </p>
 
       <NeumorphismSegmented
