@@ -18,6 +18,8 @@ use tokio::time::Instant;
 use tokio_tungstenite::{connect_async_with_config, tungstenite::client::IntoClientRequest};
 use tracing::{debug, info, warn};
 
+mod router;
+
 /// 心跳间隔：每 30s 向两侧各发一次 Ping。
 const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(30);
 /// 收割阈值：一侧超过 3 个心跳周期（90s）没有任何帧（含 Pong）→ 判定半死，
@@ -973,7 +975,7 @@ async fn bridge(
     // 每上游一条「浏览器→Core」转发任务（命令按壳路由/无壳广播）与
     // 「Core→浏览器」加壳转发任务（汇合进单一 mpsc 出口）。
     let (event_tx, mut event_rx) = tokio::sync::mpsc::channel::<BrowserMessage>(256);
-    let (cmd_tx, mut cmd_rx) = tokio::sync::mpsc::channel::<(CommandRoute, String)>(256);
+    let (cmd_tx, cmd_rx) = tokio::sync::mpsc::channel::<(CommandRoute, String)>(256);
 
     let reap_after = reap_after();
     let links: Arc<tokio::sync::RwLock<std::collections::HashMap<String, CoreLink>>> =
@@ -1548,111 +1550,13 @@ async fn bridge(
         });
     }
 
-    // 命令路由泵：浏览器命令 → 目标上游（无壳 = 广播全部在线上游）。
-    // 目标表是动态 links（管理面增删即时生效）。
-    let route_pump = {
-        let links = links.clone();
-        let replay = broadcast_replay.clone();
-        // 丢命令时要给浏览器回执（见 `reject_to_browser`）：路由泵需要自己
-        // 一份出口句柄。**必须在 `drop(event_tx)` 之前克隆**——否则出口
-        // 引用计数提前归零，浏览器读侧会把「没有人再发事件」当成正常关闭。
-        let event_tx_for_cmds = event_tx.clone();
-        tokio::spawn(async move {
-            while let Some((route, text)) = cmd_rx.recv().await {
-                match route {
-                    CommandRoute::Target(name) => {
-                        // 定向命令：目标链路**异步**建立（页面刚开、远端上游
-                        // 跨网络建链慢），握手期命令可能先于链路建成到达。
-                        // **有界等待链路就绪**吸收建链竞态；上游确实离线时
-                        // 到点丢弃并告警。
-                        let deadline = Instant::now() + LINK_READY_WAIT;
-                        loop {
-                            let sender = {
-                                let links = links.read().await;
-                                links.get(&name).map(|link| link.cmd_tx.clone())
-                            };
-                            if let Some(tx) = sender {
-                                let _ = tokio::time::timeout(SEND_TIMEOUT, tx.send(text)).await;
-                                break;
-                            }
-                            if Instant::now() >= deadline {
-                                let command = command_name(&text);
-                                warn!(
-                                    core = %name,
-                                    command = %command,
-                                    waited_ms = LINK_READY_WAIT.as_millis() as u64,
-                                    "targeted command dropped: upstream link not ready"
-                                );
-                                reject_to_browser(
-                                    &event_tx_for_cmds,
-                                    &format!(
-                                        "命令 {command} 未发送：上游 {name} 的链路未就绪（正在重连），稍后会自动恢复"
-                                    ),
-                                );
-                                break;
-                            }
-                            tokio::time::sleep(LINK_READY_POLL).await;
-                        }
-                    }
-                    CommandRoute::Broadcast => {
-                        // 客户端显式声明的广播（只读发现命令）。
-                        // 先记入重放缓冲（供晚建成的链路补投——见
-                        // BroadcastReplay），再向当前在线链路扇出。
-                        replay.lock().await.remember(&text);
-                        let links = links.read().await;
-                        for link in links.values() {
-                            let _ =
-                                tokio::time::timeout(SEND_TIMEOUT, link.cmd_tx.send(text.clone()))
-                                    .await;
-                        }
-                    }
-                    CommandRoute::Unwrapped => {
-                        // 无意图壳：仅单上游语义下放行（此时加壳开关为 false，
-                        // 前端发的就是裸帧）；多上游下拒绝——不猜测命令语义。
-                        //
-                        // 链路异步建立：握手期命令可能先于链路建成到达（页面
-                        // 加载即打引导请求）。**有界等待链路就绪**吸收毫秒级
-                        // 建链竞态；上游确实离线时到点仍丢弃（附告警）。
-                        let deadline = Instant::now() + LINK_READY_WAIT;
-                        loop {
-                            let sender = {
-                                let links = links.read().await;
-                                if links.len() > 1 {
-                                    // 名字必带：这条命令**不会**送到任何上游，
-                                    // 前端也收不到任何回执（静默丢弃）——不知道
-                                    // 是哪条命令丢了，就只能靠刷新重发来试。
-                                    let command = command_name(&text);
-                                    warn!(
-                                        command = %command,
-                                        links = links.len(),
-                                        "rejected untargeted command (need {{core}} or {{broadcast:true}} envelope)"
-                                    );
-                                    reject_to_browser(
-                                        &event_tx_for_cmds,
-                                        &format!(
-                                            "命令 {command} 未发送：多上游（{} 条在线链路）下无法确定目标 Agent，请先选择 Agent 后重试",
-                                            links.len()
-                                        ),
-                                    );
-                                    break;
-                                }
-                                links.values().next().map(|link| link.cmd_tx.clone())
-                            };
-                            if let Some(tx) = sender {
-                                let _ = tokio::time::timeout(SEND_TIMEOUT, tx.send(text)).await;
-                                break;
-                            }
-                            if Instant::now() >= deadline {
-                                warn!("untargeted command dropped: upstream link not ready");
-                                break;
-                            }
-                            tokio::time::sleep(LINK_READY_POLL).await;
-                        }
-                    }
-                }
-            }
-        })
+    // 在释放主出口前克隆回执通道；任务的中止与收尾仍由 bridge 负责。
+    let router = router::Router {
+        links: links.clone(),
+        replay: broadcast_replay.clone(),
+        events: event_tx.clone(),
     };
+    let route_pump = tokio::spawn(router.run(cmd_rx));
 
     // 路由泵已持有自己的出口克隆，此处方可释放主句柄。
     drop(event_tx);

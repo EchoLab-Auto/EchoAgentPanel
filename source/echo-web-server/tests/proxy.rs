@@ -954,3 +954,52 @@ async fn small_frames_are_never_compressed() {
     }
     ws.close(None).await.unwrap();
 }
+
+#[tokio::test]
+async fn ambiguous_command_is_rejected_without_disrupting_target_order() {
+    use serde_json::{json, Value};
+    tokio::time::timeout(std::time::Duration::from_secs(8), async {
+        let mut upstreams = Vec::new();
+        for name in ["a", "b"] {
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            upstreams.push((name, format!("ws://{}", listener.local_addr().unwrap())));
+            tokio::spawn(fake_core(listener));
+        }
+        let url = spawn_panel_multi(upstreams).await;
+        let (mut ws, _) = tokio_tungstenite::connect_async(url).await.unwrap();
+        // 分别等两条链路回显，不用 sleep 猜测在线数，也不引入广播重放。
+        for name in ["a", "b"] {
+            let probe = json!({"core": name, "frame": {"ready": name}});
+            ws.send(WsMessage::Text(probe.to_string().into()))
+                .await
+                .unwrap();
+            assert_eq!(
+                serde_json::from_str::<Value>(&next_text(&mut ws).await).unwrap(),
+                probe
+            );
+        }
+        ws.send(WsMessage::Text(r#"{"RequestState":null}"#.into()))
+            .await
+            .unwrap();
+        let error: Value = serde_json::from_str(&next_text(&mut ws).await).unwrap();
+        assert_eq!(error["type"], "event");
+        assert!(error.get("core").is_none());
+        assert!(error["payload"]["Error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("RequestState"));
+        for n in 1..=3 {
+            let cmd = json!({"core":"b", "frame":{"index":n}});
+            ws.send(WsMessage::Text(cmd.to_string().into()))
+                .await
+                .unwrap();
+        }
+        for n in 1..=3 {
+            let reply: Value = serde_json::from_str(&next_text(&mut ws).await).unwrap();
+            assert_eq!(reply, json!({"core":"b", "frame":{"index":n}}));
+        }
+        ws.close(None).await.unwrap();
+    })
+    .await
+    .expect("routing test timed out");
+}
