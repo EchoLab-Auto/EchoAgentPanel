@@ -1,0 +1,17 @@
+[
+  ["/", "/assets/index-CHecbJNP.js", "public, max-age=31536000, immutable"],
+  ["/panel/", "/panel/assets/fonts/x-Ab_-0123.woff2", "public, max-age=31536000, immutable"],
+  ["/panel/", "/panel/assets/x-123456789.js", "no-cache"],
+  ["/", "/assets/x-1234567.js", "no-cache"],
+  ["/", "/assets/x-12345678", "no-cache"],
+  ["/", "/assets/x-12345678.", "no-cache"],
+  ["/", "/assets/x-12345678.j_s", "no-cache"],
+  ["/", "/assets/x-12345678.js.map", "no-cache"],
+  ["/", "/assets/x-12345678.html", "no-store, no-cache, must-revalidate"],
+  ["/panel/", "/panel/other/assets/x-12345678.js", "public, max-age=300"],
+  ["/panel/", "/panelx/assets/x-12345678.js", "public, max-age=300"],
+  ["/", "/panel-extensions/assets/x-12345678.js", "no-cache"],
+  ["/", "/assets/panel-extensions/x-12345678.js", "no-cache"],
+  ["/", "/assets/panel-sdk.js", "no-cache"],
+  ["/panel/", "/panel/assets/ui-frame/NeumorphismButton.js", "no-cache"]
+]

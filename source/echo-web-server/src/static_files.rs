@@ -217,30 +217,28 @@ async fn real_path_within(root: &Path, candidate: &Path) -> Option<(PathBuf, Pat
 
 /// 文件名是否带有**内容哈希**（Vite 产物形如 `index-CHecbJNP.js`）。
 ///
-/// 判据：文件 stem 里存在「`-` + 至少 8 个 `[A-Za-z0-9_-]` 到结尾」的片段。
+/// 判据：与 web/public/sw.js 一致：`-` + 恰好 8 位 base64url + 点 + ASCII 字母数字扩展名。
 ///
 /// 为什么要判：`assets/` 下**并非全部**带哈希——面板 import map 的共享入口必须是
 /// 固定名字（`panel-vue.js` / `ui-frame/NeumorphismButton.js` …），扩展按裸标识符
 /// 引用它们，名字一变全部失联（见 `web/panel-shared.entries.json`）。把它们也标
 /// 成 immutable，就等于承诺「这个 URL 的字节永不变化」，而事实是每次重建都变。
 fn content_hashed(path: &Path) -> bool {
-    let Some(stem) = path.file_stem().and_then(|stem| stem.to_str()) else {
+    let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
         return false;
     };
-    for (index, ch) in stem.char_indices().rev() {
-        if ch != '-' {
-            continue;
-        }
-        let tail = &stem[index + 1..];
-        if tail.len() >= 8
-            && tail
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
-        {
-            return true;
-        }
-    }
-    false
+    let Some((stem, ext)) = name.rsplit_once('.') else {
+        return false;
+    };
+    // 哈希自身也能含 '-'，不能按最后一个 '-' 切分。
+    let bytes = stem.as_bytes();
+    !ext.is_empty()
+        && ext.bytes().all(|b| b.is_ascii_alphanumeric())
+        && bytes.len() >= 9
+        && bytes[bytes.len() - 9] == b'-'
+        && bytes[bytes.len() - 8..]
+            .iter()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
 }
 
 /// 静态文件的 `Cache-Control` 策略（纯函数，便于单测钉住）。
@@ -268,7 +266,11 @@ fn cache_control_for(relative: &Path, content_hashed: bool, in_extensions: bool)
         return "no-store, no-cache, must-revalidate";
     }
     let in_assets = relative.starts_with("assets");
-    if in_assets && content_hashed {
+    if in_assets
+        && content_hashed
+        && !in_extensions
+        && !relative.iter().any(|c| c == "panel-extensions")
+    {
         // 内容哈希文件名 → 永久强缓存；新构建换名，天然免过期。
         return "public, max-age=31536000, immutable";
     }
@@ -675,6 +677,21 @@ mod tests {
             "manifest.webmanifest",
         ] {
             assert!(!content_hashed(Path::new(name)), "{name} 应判为不带哈希");
+        }
+    }
+
+    #[test]
+    fn shared_asset_cache_cases() {
+        let cases: Vec<(String, String, String)> = serde_json::from_str(include_str!(
+            "../../../web/src/__tests__/asset-cache-cases.json"
+        ))
+        .unwrap();
+        for (base, path, expected) in cases {
+            let relative = strip_base(&path, &base).trim_start_matches('/');
+            let inner = extensions_inner(relative);
+            let file = Path::new(inner.unwrap_or(relative));
+            let policy = cache_control_for(file, content_hashed(file), inner.is_some());
+            assert_eq!(policy, expected, "{base} -> {path}");
         }
     }
 

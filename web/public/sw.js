@@ -26,11 +26,11 @@ function shellKey() {
 
 /** 路径属于动态端点 / 扩展资源：SW 不参与。 */
 function isDynamicPath(pathname) {
-  const scopePath = new URL(self.registration.scope).pathname;
   return (
-    pathname.startsWith(`${scopePath}api/`) ||
-    pathname.startsWith(`${scopePath}ws`) ||
-    pathname.startsWith(`${scopePath}media/`) ||
+    pathname.startsWith('api/') ||
+    pathname.startsWith('ws') ||
+    pathname.startsWith('media/') ||
+    pathname.startsWith('panel-extensions/') ||
     pathname.includes('/panel-extensions/')
   );
 }
@@ -97,13 +97,16 @@ self.addEventListener('fetch', (event) => {
   if (request.method !== 'GET') return;
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
-  if (isDynamicPath(url.pathname)) return;
+  const scopePath = new URL(self.registration.scope).pathname;
+  if (!url.pathname.startsWith(scopePath)) return;
+  const relative = url.pathname.slice(scopePath.length);
+  if (isDynamicPath(relative)) return;
 
   if (request.mode === 'navigate') {
     event.respondWith(handleNavigate(request));
     return;
   }
-  if (url.pathname.includes('/assets/') && HASHED_ASSET.test(url.pathname)) {
+  if (relative.startsWith('assets/') && !relative.endsWith('.html') && HASHED_ASSET.test(relative)) {
     event.respondWith(handleHashedAsset(request));
   }
 });
