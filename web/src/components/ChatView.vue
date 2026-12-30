@@ -9,6 +9,7 @@
 //! 打包"被解散，组合权归产品）。
 //! 多模态：支持图片粘贴 / 文件选择，data URL 随消息发送给 Core。
 
+import { useChatViewport } from './useChatViewport';
 import {
   computed,
   nextTick,
@@ -844,7 +845,7 @@ function updateKeyboardInset() {
  *        表现就是「有时贴住、有时不贴」。
  *
  * 本版：单次纠偏。每次调用只测量一次、写一次值，**不做递归**。
- * 节拍由常驻监控（startKeyboardMonitor）提供 —— 它每 100ms 调一次，
+ * 节拍由常驻监控（viewportMonitor）提供 —— 它每 100ms 调一次，
  * 足够覆盖 iOS 键盘动画、输入法切换、表情键盘等所有高度变化，
  * 也不存在「计数耗尽」这种失败模式。
  *
@@ -986,59 +987,15 @@ function reportAnomaly(reason: string, detail: Record<string, unknown>): void {
   }
 }
 
-/**
- * 常驻监控（2026-11 第五版）：**组件挂载即启动，卸载才停**。
- *
- * 为什么不再「聚焦时启动、失焦时停止」（上一版的做法，被真机打回）：
- * 那条链有三个可断的点，每个都会让输入区永久不贴：
- *
- *   ① **失焦即停轮询**。iOS Safari 在键盘态里 `document.activeElement`
- *      并非始终指向输入框 —— 点键盘候选栏、切换输入法、点「听写」，
- *      甚至键盘自己的 accessory bar 都可能触发 blur。一旦 `closest()` 判假，
- *      轮询被 `stopKeyboardTracking()` 干掉，之后键盘高度再怎么变都没人管。
- *   ② **启动入口只有 touchstart / pointerdown / focusin**。若页面加载时
- *      输入框已有焦点、或用外接键盘 Tab 聚焦，这三个事件都不发生，
- *      监控从未启动过。
- *   ③ 上一版还有共享的 `syncRounds` 迭代计数，耗尽后静默放弃。
- *
- * 常驻后这些问题一起消失：不看焦点、不看事件，只按节拍照常测量。
- * 代价是每秒 10 次 `getBoundingClientRect` + 一次比较（键盘态），
- * 收敛后不写任何状态 —— 可忽略。
- *
- * 节拍：键盘态 100ms（覆盖键盘动画、高度切换）；有焦点 100ms
- * （尽早发现键盘弹出）；其余 500ms（只为兜住意外，比如 `--app-h` 被写坏）。
- */
-let monitorId: number | null = null;
-
-function startKeyboardMonitor(): void {
-  if (monitorId !== null) return;
-  const tick = () => {
-    monitorId = null;
+const viewportMonitor = useChatViewport({
+  measure() {
     updateKeyboardInset();
     syncComposerToViewport();
-    const focused = !!document.activeElement?.closest('.chat-composer-float');
-    const gap = keyboardVisible.value || focused ? 100 : 500;
-    monitorId = window.setTimeout(tick, gap);
-  };
-  monitorId = window.setTimeout(tick, 0);
-}
-
-/** 屏幕旋转：延后一拍让布局稳定，再校正 `--app-h` 并重算一次键盘态。 */
-function onOrientationChange(): void {
-  window.setTimeout(() => {
-    healAppHeight();
-    updateKeyboardInset();
-    syncComposerToViewport();
-  }, 300);
-}
-
-function stopKeyboardMonitor(): void {
-  if (monitorId !== null) {
-    window.clearTimeout(monitorId);
-    monitorId = null;
-  }
-  healAppHeight();
-}
+  },
+  healAppHeight,
+  keyboardVisible: () => keyboardVisible.value,
+  composerFocused: () => !!document.activeElement?.closest('.chat-composer-float'),
+});
 
 /**
  * 把 `--app-h` 拉回真实 innerHeight。
@@ -1061,11 +1018,7 @@ let viewEffectsAttached = false;
 function attachViewEffects(): void {
   if (viewEffectsAttached) return;
   viewEffectsAttached = true;
-  // 常驻监控（不看焦点、不看事件，见 startKeyboardMonitor 的注释）
-  startKeyboardMonitor();
-  // 旋转后确认一次 --app-h（基准本身由 viewportBaseline() 惰性维护，
-  // 见其注释：不能挂在 resize 上无条件更新，那会被键盘自身的 resize 覆盖）。
-  window.addEventListener('orientationchange', onOrientationChange);
+  viewportMonitor.start();
   // 拖选监听：选区出现即临时关 blur（输入框未聚焦时也可能拖选已输入文本）。
   document.addEventListener('selectionchange', onSelectionChange);
   // 软键盘：**不判断 isMobile**（2026-10-29 修复）。
@@ -1115,8 +1068,7 @@ function attachViewEffects(): void {
 function detachViewEffects(): void {
   if (!viewEffectsAttached) return;
   viewEffectsAttached = false;
-  stopKeyboardMonitor();
-  window.removeEventListener('orientationchange', onOrientationChange);
+  viewportMonitor.stop();
   ctxObserver?.disconnect();
   ctxObserver = null;
   rootObserver?.disconnect();
