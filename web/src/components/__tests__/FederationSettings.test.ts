@@ -7,8 +7,8 @@
 //! - 会话迁移（P3-2b）：会话 + 人格 + 目标 peer
 //! - 连出诊断（2026-10 地址漂移事故）：离线 peer 显示连续失败/最后在线；
 //!   对端宣告地址与配置不同时给出「改用此地址」一键修复
-import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { mount } from '@vue/test-utils';
+import { describe, it, expect, beforeEach, afterEach, afterAll, vi } from 'vitest';
+import { disableAutoUnmount, enableAutoUnmount, mount } from '@vue/test-utils';
 
 vi.mock('../../connection', () => {
   const sendCommand = vi.fn();
@@ -18,6 +18,19 @@ vi.mock('../../connection', () => {
 import FederationSettings, { wizardTimeouts } from '../FederationSettings.vue';
 import { state } from '../../store';
 import { sendCommand } from '../../connection';
+
+// 先卸载组件，避免监听器在恢复共享 store 时继续响应。
+enableAutoUnmount(afterEach);
+afterAll(disableAutoUnmount);
+
+beforeEach(() => {
+  const { upstreams, federations, federationInvites, federation, federationInvite, recentErrors } = state;
+  const timeouts = { ...wizardTimeouts };
+  return () => {
+    Object.assign(state, { upstreams, federations, federationInvites, federation, federationInvite, recentErrors });
+    Object.assign(wizardTimeouts, timeouts);
+  };
+});
 
 function peer(
   name: string,

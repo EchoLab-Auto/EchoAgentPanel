@@ -65,14 +65,20 @@ function dirOf(node_id: string, nodes: NodeFixture[] = []): FederationDirectory 
   return { ...directory(nodes), node_id };
 }
 
-describe('联邦自动发现（目录 → 派生接入点）', () => {
-  beforeEach(() => {
-    state.upstreams = [];
-    state.federationDirectories = {};
-    state.federationDirectoryAt = {};
-    state.regions = {};
-  });
+beforeEach(() => {
+  const { upstreams, federations, federationDirectories, federationDirectoryAt, regions } = state;
+  // 握手身份优先于目录和区域；目录用例从无握手快照的状态开始。
+  state.upstreams = [];
+  state.federations = {};
+  state.federationDirectories = {};
+  state.federationDirectoryAt = {};
+  state.regions = {};
+  return () => {
+    Object.assign(state, { upstreams, federations, federationDirectories, federationDirectoryAt, regions });
+  };
+});
 
+describe('联邦自动发现（目录 → 派生接入点）', () => {
   it('地址优先取对端宣告值，其次取本机视角的拨号地址', () => {
     expect(
       candidateUrl(
@@ -148,13 +154,6 @@ describe('按 node_id 去重（同机不同地址）', () => {
   const discovered = (name: string, url: string) => ({
     ...upstream(name, url),
     source: 'discovered' as const,
-  });
-
-  beforeEach(() => {
-    state.upstreams = [];
-    state.federationDirectories = {};
-    state.federationDirectoryAt = {};
-    state.regions = {};
   });
 
   it('应答节点自己的 node_id 就是它的身份（不依赖会话/人格是否先到）', () => {
