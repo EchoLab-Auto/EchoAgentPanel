@@ -30,6 +30,7 @@ import {
   toolGroupLabel,
   toolOwnerModule,
 } from '../capabilities';
+import { cannotDisableAll, groupState, isAllowed, toggleSelection, writableKeys } from '../capability-selection';
 import { sendCommand, sendPending } from '../connection';
 import { parseApiRef, profilesForCore } from '../session-api';
 import { releasePending, usePending } from '../pending';
@@ -91,6 +92,7 @@ const description = ref('');
 const systemPrompt = ref('');
 const disabledTools = ref<string[]>([]);
 const disabledSkills = ref<string[]>([]);
+const selectionBlocked = ref(0);
 const enabledModules = ref<string[]>([]);
 const enabledTools = ref<string[]>([]);
 const enabledSkills = ref<string[]>([]);
@@ -105,6 +107,7 @@ watch(
     systemPrompt.value = t.system_prompt ?? '';
     disabledTools.value = t.disabled_tools ?? [];
     disabledSkills.value = t.disabled_skills ?? [];
+    selectionBlocked.value = 0;
     enabledModules.value = t.enabled_modules ?? [];
     enabledTools.value = t.enabled_tools ?? [];
     enabledSkills.value = t.enabled_skills ?? [];
@@ -217,7 +220,7 @@ const moduleItems = computed<GroupedItem[]>(() =>
 );
 /** 可写的键（只读项不进白名单——它们从来不受人格控制）。 */
 const moduleWritableKeys = computed(() =>
-  moduleItems.value.filter((i) => !i.readonly).map((i) => i.key),
+  writableKeys(moduleItems.value),
 );
 /** 按分组聚合成表格模型（组名 + 成员；无分组归入「其他」） */
 interface GroupedTable {
@@ -242,41 +245,15 @@ const toolGroups = computed(() => groupBy(filteredToolItems.value));
 const skillGroups = computed(() => groupBy(skillItems.value));
 const moduleGroups = computed(() => groupBy(moduleItems.value));
 
-/** 白名单语义：列表为空 = 全部启用（全选状态） */
-function isItemOn(list: string[], key: string): boolean {
-  return list.length === 0 || list.includes(key);
+function selectionState(list: string[], group: GroupedTable) {
+  return groupState(list, writableKeys(group.items));
 }
-/** 组内是否全部可写项都已启用（只读项恒为"开"，不参与判定）。 */
-function isGroupOn(list: string[], group: GroupedTable): boolean {
-  const writable = group.items.filter((i) => !i.readonly);
-  if (!writable.length) return true; // 整组只读 → 恒显示为勾住
-  return list.length === 0 || writable.every((i) => list.includes(i.key));
-}
-/** 组内部分启用（用于 checkbox 的 indeterminate 态） */
-function isGroupPartial(list: string[], group: GroupedTable): boolean {
-  if (list.length === 0) return false;
-  const writable = group.items.filter((i) => !i.readonly);
-  if (!writable.length) return false;
-  const on = writable.filter((i) => list.includes(i.key)).length;
-  return on > 0 && on < writable.length;
-}
-/** 整组是否只读（禁用组级勾选框）。 */
-function isGroupReadonly(group: GroupedTable): boolean {
-  return group.items.every((i) => i.readonly);
-}
-/** 切换单项（白名单为空时先以全量初始化再切换） */
-function toggleItem(list: string[], all: string[], key: string): string[] {
-  const base = list.length ? list : [...all];
-  return base.includes(key) ? base.filter((k) => k !== key) : [...base, key];
-}
-/** 切换整组（只读项不写进白名单——它们从来不受人格控制）。 */
-function toggleGroup(list: string[], all: string[], group: GroupedTable): string[] {
-  const keys = group.items.filter((i) => !i.readonly).map((i) => i.key);
-  if (!keys.length) return list;
-  const base = list.length ? list : [...all];
-  const on = keys.every((k) => base.includes(k));
-  if (on) return base.filter((k) => !keys.includes(k));
-  return [...new Set([...base, ...keys])];
+
+function applySelection(list: string[], all: string[], keys: string[]): string[] {
+  const next = toggleSelection(list, all, keys);
+  // 拒绝时模型不变，用 key 复位库复选框的原生 checked 状态。
+  selectionBlocked.value = next === null ? selectionBlocked.value + 1 : 0;
+  return next ?? list;
 }
 
 // ── 能力表格（ui-frame NeumorphismTable）：行数据即 GroupedItem ──
@@ -296,16 +273,12 @@ function rowKeyOf(row: Record<string, unknown>): string {
 function isRowOn(list: string[], row: Record<string, unknown>): boolean {
   // 只读行恒显示为勾住（它是进程级能力，"这个人格能不能用"不由白名单决定）。
   if (row.readonly === true) return true;
-  return isItemOn(list, rowKeyOf(row));
+  return isAllowed(list, rowKeyOf(row));
 }
 function toggleRow(list: string[], all: GroupedItem[], row: Record<string, unknown>): string[] {
   // 只读行：勾不动。它是进程级能力，"这个人格能不能用"不由白名单决定。
   if (row.readonly === true) return list;
-  return toggleItem(
-    list,
-    all.filter((i) => !i.readonly).map((i) => i.key),
-    rowKeyOf(row),
-  );
+  return applySelection(list, writableKeys(all), [rowKeyOf(row)]);
 }
 
 /** 能力分区（可折叠；默认全展开） */
@@ -448,12 +421,13 @@ function save() {
             <div v-for="g in moduleGroups" :key="g.group" class="agent-config__pkg">
               <div class="agent-config__pkg-head">
                 <NeumorphismCheckbox
-                  :model-value="isGroupOn(enabledModules, g)"
-                  :indeterminate="isGroupPartial(enabledModules, g)"
-                  :disabled="isGroupReadonly(g)"
+                  :key="selectionBlocked"
+                  :model-value="selectionState(enabledModules, g).checked"
+                  :indeterminate="selectionState(enabledModules, g).partial"
+                  :disabled="selectionState(enabledModules, g).readonly"
                   :label="`${g.group}（${g.items.length}）`"
                   :size="18"
-                  @update:model-value="enabledModules = toggleGroup(enabledModules, moduleWritableKeys, g)"
+                  @update:model-value="enabledModules = applySelection(enabledModules, moduleWritableKeys, writableKeys(g.items))"
                 />
               </div>
               <NeumorphismTable
@@ -483,6 +457,7 @@ function save() {
                 </template>
                 <template #cell-check="{ row }">
                   <NeumorphismCheckbox
+                    :key="selectionBlocked"
                     :model-value="isRowOn(enabledModules, row)"
                     :disabled="row.readonly === true"
                     :size="18"
@@ -525,11 +500,12 @@ function save() {
             <div v-for="g in toolGroups" :key="g.group" class="agent-config__pkg">
               <div class="agent-config__pkg-head">
                 <NeumorphismCheckbox
-                  :model-value="isGroupOn(enabledTools, g)"
-                  :indeterminate="isGroupPartial(enabledTools, g)"
+                  :key="selectionBlocked"
+                  :model-value="selectionState(enabledTools, g).checked"
+                  :indeterminate="selectionState(enabledTools, g).partial"
                   :label="`${g.group}（${g.items.length}）`"
                   :size="18"
-                  @update:model-value="enabledTools = toggleGroup(enabledTools, toolItems.map((i) => i.key), g)"
+                  @update:model-value="enabledTools = applySelection(enabledTools, writableKeys(toolItems), writableKeys(g.items))"
                 />
               </div>
               <NeumorphismTable
@@ -559,6 +535,7 @@ function save() {
                 </template>
                 <template #cell-check="{ row }">
                   <NeumorphismCheckbox
+                    :key="selectionBlocked"
                     :model-value="isRowOn(enabledTools, row)"
                     :size="18"
                     @update:model-value="enabledTools = toggleRow(enabledTools, toolItems, row)"
@@ -590,11 +567,12 @@ function save() {
             <div v-for="g in skillGroups" :key="g.group" class="agent-config__pkg">
               <div class="agent-config__pkg-head">
                 <NeumorphismCheckbox
-                  :model-value="isGroupOn(enabledSkills, g)"
-                  :indeterminate="isGroupPartial(enabledSkills, g)"
+                  :key="selectionBlocked"
+                  :model-value="selectionState(enabledSkills, g).checked"
+                  :indeterminate="selectionState(enabledSkills, g).partial"
                   :label="`${g.group}（${g.items.length}）`"
                   :size="18"
-                  @update:model-value="enabledSkills = toggleGroup(enabledSkills, skillItems.map((i) => i.key), g)"
+                  @update:model-value="enabledSkills = applySelection(enabledSkills, writableKeys(skillItems), writableKeys(g.items))"
                 />
               </div>
               <NeumorphismTable
@@ -624,6 +602,7 @@ function save() {
                 </template>
                 <template #cell-check="{ row }">
                   <NeumorphismCheckbox
+                    :key="selectionBlocked"
                     :model-value="isRowOn(enabledSkills, row)"
                     :size="18"
                     @update:model-value="enabledSkills = toggleRow(enabledSkills, skillItems, row)"
@@ -636,6 +615,7 @@ function save() {
       </div>
 
       <div class="agent-config__foot">
+        <p v-if="selectionBlocked" class="agent-config__save-error" role="alert">{{ cannotDisableAll }}</p>
         <p v-if="saveFailed" class="agent-config__save-error" role="alert">保存请求未发送，请检查连接后重试。</p>
         <NeumorphismButton :size="32" variant="glass" @click="emit('close')">取消</NeumorphismButton>
         <NeumorphismButton :size="32" variant="primary" @click="save">保存</NeumorphismButton>

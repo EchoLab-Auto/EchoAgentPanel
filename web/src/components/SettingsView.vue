@@ -55,6 +55,10 @@ import {
   toolGroupLabel,
   toolOwnerModule,
 } from '../capabilities';
+import {
+  cannotDisableAll, isAllowed, packageChecked, togglePackageSelection, toggleSelection,
+  writableKeys, type PackageMembers,
+} from '../capability-selection';
 import { federatedPeerLabel } from '../federation-names';
 import { sendCommand, sendPending } from '../connection';
 import { releasePending, usePending } from '../pending';
@@ -1744,6 +1748,7 @@ async function doMoveRegion() {
 }
 const teamFormDisabledTools = ref<string[]>([]);
 const teamFormDisabledSkills = ref<string[]>([]);
+const selectionBlocked = ref(0);
 const teamFormEnabledModules = ref<string[]>([]);
 const teamFormEnabledTools = ref<string[]>([]);
 const teamFormEnabledSkills = ref<string[]>([]);
@@ -1886,7 +1891,7 @@ const capabilityModuleOptions = computed(() =>
 );
 /** 可写的键（只读项不进白名单——它们从来不受人格控制）。 */
 const capabilityModuleWritableKeys = computed(() =>
-  capabilityModuleOptions.value.filter((o) => !o.readonly).map((o) => o.key),
+  writableKeys(capabilityModuleOptions.value),
 );
 // ── 包（package）机制：同 package 的工具+技能可视作一个整体勾选/取消 ──
 // 包显示名来源 = capabilities.ts::packageLabel（= 模块 manifest 的 name）。
@@ -1930,44 +1935,20 @@ const capabilityAttachedMcpGroups = computed(() => {
   return [...map.values()].sort((a, b) => a.name.localeCompare(b.name, 'en'));
 });
 
-function isPackageFullyEnabled(pkg: { tools: string[]; skills: string[] }): boolean {
-  // 全部允许 => 视为全选
-  const allToolsUnlimited = teamFormEnabledTools.value.length === 0;
-  const allSkillsUnlimited = teamFormEnabledSkills.value.length === 0;
-  const toolsOk = allToolsUnlimited || pkg.tools.every((t) => teamFormEnabledTools.value.includes(t));
-  const skillsOk = allSkillsUnlimited || pkg.skills.every((sk) => teamFormEnabledSkills.value.includes(sk));
-  return toolsOk && skillsOk;
-}
+const packageSelection = computed(() => ({
+  tools: teamFormEnabledTools.value,
+  skills: teamFormEnabledSkills.value,
+}));
 
-function togglePackage(pkg: { tools: string[]; skills: string[] }) {
-  const enabled = isPackageFullyEnabled(pkg);
-  if (enabled) {
-    // 取消整个包：从白名单去除包内成员。
-    // 空名单 = 不限制（全选）——和单项勾选（toggleAllowlist）一样，第一次取消
-    // 必须**先以全量初始化**再减：直接过滤空数组是空操作，点了没反应。
-    // 只动本包真有成员的维度：只含技能的包不该顺手把工具名单写成全量
-    // （语义等价，但以后新增的工具就不会自动进来了）。
-    if (pkg.tools.length) {
-      const base = teamFormEnabledTools.value.length
-        ? teamFormEnabledTools.value
-        : capabilityToolOptions.value.map((o) => o.key);
-      teamFormEnabledTools.value = base.filter((t) => !pkg.tools.includes(t));
-    }
-    if (pkg.skills.length) {
-      const base = teamFormEnabledSkills.value.length
-        ? teamFormEnabledSkills.value
-        : capabilitySkillOptions.value.map((o) => o.key);
-      teamFormEnabledSkills.value = base.filter((sk) => !pkg.skills.includes(sk));
-    }
-  } else {
-    // 启用整个包：加入全部成员（保持其它白名单）
-    const tSet = new Set(teamFormEnabledTools.value);
-    for (const t of pkg.tools) tSet.add(t);
-    teamFormEnabledTools.value = [...tSet];
-    const sSet = new Set(teamFormEnabledSkills.value);
-    for (const sk of pkg.skills) sSet.add(sk);
-    teamFormEnabledSkills.value = [...sSet];
-  }
+function togglePackage(pkg: PackageMembers) {
+  const next = togglePackageSelection(packageSelection.value, {
+    tools: writableKeys(capabilityToolOptions.value),
+    skills: writableKeys(capabilitySkillOptions.value),
+  }, pkg);
+  selectionBlocked.value = next === null ? selectionBlocked.value + 1 : 0;
+  if (!next) return;
+  teamFormEnabledTools.value = next.tools;
+  teamFormEnabledSkills.value = next.skills;
 }
 
 // 工具按 category 分组（内置工具 / 编排 / 自更新 / 运维），组名 + tag 展示
@@ -2008,15 +1989,10 @@ function toggleArrayItem(arr: string[], key: string): string[] {
   return arr.includes(key) ? arr.filter((k) => k !== key) : [...arr, key];
 }
 
-// 白名单勾选：current 为空表示"全部启用"；首次取消某项时以全量初始化再取消。
 function toggleAllowlist(current: string[], allKeys: string[], key: string): string[] {
-  const base = current.length ? current : [...allKeys];
-  return toggleArrayItem(base, key);
-}
-
-// 每个选项的勾选态：允许列表为空 => 视为全部勾选（未限制）。
-function isWhitelisted(current: string[], key: string): boolean {
-  return current.length === 0 || current.includes(key);
+  const next = toggleSelection(current, allKeys, [key]);
+  selectionBlocked.value = next === null ? selectionBlocked.value + 1 : 0;
+  return next ?? current;
 }
 
 // ── 智能体编辑器：分区折叠（基础 / 提示词 / 能力 / 禁用） ──
@@ -2148,6 +2124,7 @@ async function startTeamCreate() {
   teamFormEnabled.value = true;
   teamFormDisabledTools.value = [];
   teamFormDisabledSkills.value = [];
+  selectionBlocked.value = 0;
   teamFormEnabledModules.value = [];
   teamFormEnabledTools.value = [];
   teamFormEnabledSkills.value = [];
@@ -2172,6 +2149,7 @@ function startTeamEdit(agent: TeamInfo) {
   teamFormEnabled.value = agent.enabled;
   teamFormDisabledTools.value = agent.disabled_tools ?? [];
   teamFormDisabledSkills.value = agent.disabled_skills ?? [];
+  selectionBlocked.value = 0;
   teamFormEnabledModules.value = agent.enabled_modules ?? [];
   teamFormEnabledTools.value = agent.enabled_tools ?? [];
   teamFormEnabledSkills.value = agent.enabled_skills ?? [];
@@ -4097,16 +4075,16 @@ watch(
                 <template #caps>
                   <div class="sec-sub">模块</div>
                   <p class="muted caps-hint">
-                    勾选该智能体可用的能力块（平台实例 + 能力型模块）；全选 = 不限制（默认）。内置工具集不在此列，请在下方按工具勾选。
+                    勾选该智能体可用的能力块（平台实例 + 能力型模块）；空名单 = 不限制（默认）。内置工具集不在此列，请在下方按工具勾选。
                   </p>
                   <div class="caps-checkbox-grid caps-checkbox-grid--grid">
                     <NeumorphismCheckbox
                       v-for="opt in capabilityModuleOptions"
-                      :key="opt.key"
+                      :key="`${selectionBlocked}:${opt.key}`"
                       :size="18"
                       :disabled="opt.readonly"
                       :model-value="
-                        opt.readonly || isWhitelisted(teamFormEnabledModules, opt.key)
+                        opt.readonly || isAllowed(teamFormEnabledModules, opt.key)
                       "
                       :label="opt.label"
                       @update:model-value="
@@ -4133,7 +4111,8 @@ watch(
                     <div class="caps-tool-group__head">
                       <NeumorphismCheckbox
                         :size="18"
-                        :model-value="isPackageFullyEnabled(pkg)"
+                        :key="selectionBlocked"
+                        :model-value="packageChecked(packageSelection, pkg)"
                         :label="pkg.name"
                         @update:model-value="togglePackage(pkg)"
                       />
@@ -4169,7 +4148,7 @@ watch(
                   <NeumorphismDivider dashed inset />
                   <div class="sec-sub">工具</div>
                   <p class="muted caps-hint">
-                    勾选该智能体可用的工具（按分类分组，含编排/自更新/运维）；全选 = 不限制（默认）。
+                    勾选该智能体可用的工具（按分类分组，含编排/自更新/运维）；空名单 = 不限制（默认）。
                   </p>
                   <div v-for="group in capabilityToolGroups" :key="group.cat" class="caps-tool-group">
                     <div class="caps-tool-group__head">
@@ -4179,9 +4158,9 @@ watch(
                     <div class="caps-checkbox-grid caps-checkbox-grid--grid">
                       <NeumorphismCheckbox
                         v-for="opt in group.items"
-                        :key="opt.key"
+                        :key="`${selectionBlocked}:${opt.key}`"
                         :size="18"
-                        :model-value="isWhitelisted(teamFormEnabledTools, opt.key)"
+                        :model-value="isAllowed(teamFormEnabledTools, opt.key)"
                         :label="opt.label"
                         @update:model-value="teamFormEnabledTools = toggleAllowlist(teamFormEnabledTools, capabilityToolOptions.map(o => o.key), opt.key)"
                       />
@@ -4191,13 +4170,13 @@ watch(
 
                   <NeumorphismDivider dashed inset />
                   <div class="sec-sub">技能</div>
-                  <p class="muted caps-hint">勾选该智能体激活的技能；全选 = 不限制（默认）。</p>
+                  <p class="muted caps-hint">勾选该智能体激活的技能；空名单 = 不限制（默认）。</p>
                   <div class="caps-checkbox-grid caps-checkbox-grid--grid">
                     <NeumorphismCheckbox
                       v-for="opt in capabilitySkillOptions"
-                      :key="opt.key"
+                      :key="`${selectionBlocked}:${opt.key}`"
                       :size="18"
-                      :model-value="isWhitelisted(teamFormEnabledSkills, opt.key)"
+                      :model-value="isAllowed(teamFormEnabledSkills, opt.key)"
                       :label="opt.label"
                       @update:model-value="teamFormEnabledSkills = toggleAllowlist(teamFormEnabledSkills, capabilitySkillOptions.map(o => o.key), opt.key)"
                     />
@@ -4208,6 +4187,10 @@ watch(
 
               <div class="form-actions form-actions--corner">
                 <span
+                  v-if="selectionBlocked" role="alert"
+                >{{ cannotDisableAll }}</span>
+                <span
+                  v-else
                   class="form-actions__state"
                   :class="{ 'form-actions__state--dirty': teamFormDirty }"
                 >
