@@ -1003,3 +1003,54 @@ async fn ambiguous_command_is_rejected_without_disrupting_target_order() {
     .await
     .expect("routing test timed out");
 }
+
+/// 同一浏览器跨 Core 主动断链：只补投广播，按原顺序，随后仍能定向收发。
+#[tokio::test]
+async fn reconnect_replays_only_broadcasts_in_order() {
+    use std::time::Duration;
+    tokio::time::timeout(Duration::from_secs(8), async {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("ws://{}", listener.local_addr().unwrap());
+        let panel = spawn_panel_multi(vec![("a", url)]).await;
+        let (mut browser, _) = tokio_tungstenite::connect_async(panel).await.unwrap();
+        let accept = || async {
+            let (tcp, _) = listener.accept().await.unwrap();
+            tokio_tungstenite::accept_async(tcp).await.unwrap()
+        };
+        let mut first = accept().await;
+        // 先用定向命令确认首轮已登记，避开首次建链与广播并发的窗口。
+        let target = r#"{"core":"a","frame":{"id":0}}"#;
+        browser.send(WsMessage::Text(target.into())).await.unwrap();
+        assert_eq!(next_text(&mut first).await, r#"{"id":0}"#);
+        for id in [1, 2] {
+            let frame = serde_json::json!({"broadcast":true,"frame":{"id":id}});
+            browser
+                .send(WsMessage::Text(frame.to_string().into()))
+                .await
+                .unwrap();
+            assert_eq!(next_text(&mut first).await, frame["frame"].to_string());
+        }
+        first.close(None).await.unwrap();
+        // 并行测试可能缩短静默收割周期，退避期间仅以控制帧保活。
+        let reconnect = accept();
+        tokio::pin!(reconnect);
+        let mut tick = tokio::time::interval(Duration::from_millis(80));
+        let mut second = loop {
+            tokio::select! {
+                ws = &mut reconnect => break ws,
+                _ = tick.tick() => browser.send(WsMessage::Ping(Default::default())).await.unwrap(),
+            }
+        };
+        assert_eq!(next_text(&mut second).await, r#"{"id":1}"#);
+        assert_eq!(next_text(&mut second).await, r#"{"id":2}"#);
+        browser.send(WsMessage::Text(target.into())).await.unwrap();
+        assert_eq!(next_text(&mut second).await, r#"{"id":0}"#);
+        second
+            .send(WsMessage::Text(r#"{"seq":3}"#.into()))
+            .await
+            .unwrap();
+        assert_eq!(next_text(&mut browser).await, r#"{"seq":3}"#);
+    })
+    .await
+    .expect("Core reconnect and replay timed out");
+}
