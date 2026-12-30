@@ -21,16 +21,12 @@
 //! ——否则调用方要白等一整个超时窗口（`panel-services.ts` 的同一条教训）。
 
 import { sendCommand } from './connection';
+import type { BackendEvent } from './protocol';
 
-/** 回执的形状（与 Core 的 `BackendEvent::ModuleInvokeResult` 一致）。 */
+type ModuleResultPayload = Extract<BackendEvent, { ModuleInvokeResult: unknown }>['ModuleInvokeResult'];
+
 export interface ModuleInvokeResult {
-  ModuleInvokeResult: {
-    module: string;
-    method: string;
-    ok: boolean;
-    data: unknown;
-    error?: string | null;
-  };
+  ModuleInvokeResult: ModuleResultPayload;
 }
 
 /** 等待中的调用。 */

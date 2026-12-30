@@ -18,18 +18,12 @@
 //! 与"连接断了"。所以超时提示要说明这一点，别让人以为服务慢。
 
 import { sendCommand } from './connection';
+import type { BackendEvent, WithCore } from './protocol';
 
-/** 服务回执的形状（与 Core 的 `BackendEvent::ServiceInvokeResult` 一致）。 */
+type ServiceResultPayload = Extract<BackendEvent, { ServiceInvokeResult: unknown }>['ServiceInvokeResult'];
+
 export interface ServiceInvokeResult {
-  ServiceInvokeResult: {
-    service: string;
-    method: string;
-    request_id: string;
-    ok: boolean;
-    data: unknown;
-    error?: string | null;
-    core?: string | null;
-  };
+  ServiceInvokeResult: WithCore<ServiceResultPayload>;
 }
 
 /** 等待中的调用。 */
