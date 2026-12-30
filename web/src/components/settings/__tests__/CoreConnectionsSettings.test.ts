@@ -41,6 +41,8 @@ it('Core 连接：开关立即保存，切换分类后回显，联邦区接收�
     expect(toggle().props('modelValue')).toBe(!initial);
   } finally {
     wrapper.unmount();
+    // 默认 API 页的动态导入可能仍在进行；卸载不会取消已发出的 import。
+    await vi.dynamicImportSettled();
     state.failoverEnabled = initial;
     if (stored === null) localStorage.removeItem(key);
     else localStorage.setItem(key, stored);
