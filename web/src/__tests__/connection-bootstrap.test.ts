@@ -224,3 +224,91 @@ describe('重连引导命令（去主智能体）', () => {
     expect(sent.some((c) => c.includes('RequestShellSessions'))).toBe(false);
   });
 });
+
+describe('GitHub Release 凭据仅经确认直发一次', () => {
+  const token = 'github_pat_' + 'aB_1'.repeat(5);
+  const original = `  发布：${token}。\n`;
+  const ordinary = { SendMessage: { session_id: 'local:tui::local_user', content: original, team_id: null, images: [], files: [] } };
+
+  async function setup() {
+    vi.resetModules();
+    vi.stubGlobal('WebSocket', FakeWebSocket);
+    const confirm = vi.fn(() => true);
+    vi.stubGlobal('confirm', confirm);
+    const conn = await import('../connection');
+    const { state } = await import('../store');
+    conn.startConnection();
+    const ws = FakeWebSocket.instances[FakeWebSocket.instances.length - 1];
+    state.windowSessionId = 'local:tui::local_user';
+    state.activeTeamId = 'base';
+    state.teams = [{ id: 'base', core: null } as never];
+    state.upstreams = [{ name: 'main', connectivity: 'online', source: 'manual', access: 'direct', url: 'ws://127.0.0.1:3132' } as never];
+    const submit = () => conn.confirmGithubRelease(original, 'local:tui::local_user', 'base');
+    return { conn, state, ws, submit, confirm };
+  }
+
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('一次显式同意只发一帧，原文含首尾空白，确认框不含凭据', async () => {
+    const { ws, submit, confirm } = await setup();
+    ws.triggerOpen();
+    ws.sent = [];
+    expect(submit()).toBe(true);
+    expect(confirm).toHaveBeenCalledOnce();
+    expect(JSON.stringify(confirm.mock.calls)).not.toContain(token);
+    expect(ws.sent.map(text => JSON.parse(text))).toEqual([{
+      core: 'main', frame: { type: 'command', payload: { SubmitCredential: {
+        id: 'configure-github-release',
+        values: { session_id: 'local:tui::local_user', team_id: 'base', content: '/configure-github-release ' + original },
+      } } },
+    }]);
+  });
+
+  it('普通入口不暂存，握手期不排队，打开后不补发', async () => {
+    const { conn, ws, submit, confirm } = await setup();
+    expect(conn.sendCommand(ordinary)).toBe(false);
+    expect((await import('../team-guard')).heldCount()).toBe(0);
+    expect(submit()).toBe(false);
+    ws.triggerOpen();
+    expect(conn.sendCommand(ordinary)).toBe(false);
+    expect(confirm).not.toHaveBeenCalled();
+    expect(ws.sent.join('')).not.toContain(token);
+  });
+
+  it('多令牌、联邦发现、归属冲突、确认时切换会话均拒绝', async () => {
+    const { conn, state, ws, submit, confirm } = await setup();
+    ws.triggerOpen();
+    expect(conn.confirmGithubRelease(token + token, 'local:tui::local_user', 'base')).toBe(false);
+    state.upstreams[0].url = 'ws://remote.invalid:3132';
+    expect(submit()).toBe(false);
+    state.upstreams[0].url = 'ws://127.0.0.1:3132';
+    state.upstreams[0].source = 'discovered';
+    expect(submit()).toBe(false);
+    state.upstreams[0].source = 'manual';
+    state.sessions = [{ id: 'local:tui::local_user', core: 'other' } as never];
+    expect(submit()).toBe(false);
+    state.sessions = [];
+    expect(confirm).not.toHaveBeenCalled();
+    confirm.mockImplementation(() => { state.windowSessionId = 'another'; return true; });
+    expect(submit()).toBe(false);
+    expect(ws.sent.join('')).not.toContain(token);
+  });
+
+  it('取消、确认缺失/抛错均阻断，发送异常不向外暴露或重试', async () => {
+    const { state, ws, submit, confirm } = await setup();
+    ws.triggerOpen();
+    const send = vi.spyOn(ws, 'send').mockImplementation(() => { throw Error(token); });
+    confirm.mockReturnValueOnce(false).mockImplementationOnce(() => { throw Error(token); });
+    expect(submit()).toBe(false);
+    expect(submit()).toBe(false);
+    vi.stubGlobal('confirm', undefined);
+    expect(submit()).toBe(false);
+    expect(send).not.toHaveBeenCalled();
+    vi.stubGlobal('confirm', confirm);
+    expect(submit()).toBe(false);
+    expect(send).toHaveBeenCalledOnce();
+    send.mockRestore();
+    ws.triggerOpen();
+    expect(JSON.stringify([state.toasts, ws.sent])).not.toContain(token);
+  });
+});

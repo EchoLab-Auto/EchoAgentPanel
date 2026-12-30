@@ -38,7 +38,8 @@ import { withBase } from '../base';
 import type { IncomingFile, PendingFile } from '../protocol';
 import { coreOfSession, effectiveSessionApi, profileMissing, sessionTeam } from '../session-api';
 import { activeTeam, pushToast, sessionMessagesFor } from '../state';
-import { sendCommand } from '../connection';
+import { confirmGithubRelease, sendCommand } from '../connection';
+import { hasGithubPat, maskGithubPat, singleGithubPat } from '../github-pat';
 import { formatTime, toChatMessage, type ChatMessageWithImages } from '../chat-adapter';
 import AgentSwitcher from './AgentSwitcher.vue';
 import { sessionScopedKey, teamKey } from '../keys';
@@ -382,7 +383,15 @@ function onTabSelect(tab: ChatTab): void {
   emit('selectTab', tab.sessionId, tab.teamId, tab.core);
 }
 
+// 草稿只保留在内存。ChatComposer 同步 emit('send', trim 后的文本)，
+// 随即 update:modelValue('')；拒发时仅跳过这一次自动清空，允许手动删除。
 const input = ref('');
+let preserveDraft = false;
+function updateDraft(text: string) {
+  if (!preserveDraft || text !== '') input.value = text;
+  preserveDraft = false;
+}
+
 /** 待发送图片（data URL 形式） */
 const attachments = ref<string[]>([]);
 
@@ -2149,6 +2158,16 @@ function readFileBase64(file: File): Promise<string> {
  * 100 MB 的视频时，"4 个成功"和"5 个成功但有一个永远是空的"是两种体验。
  */
 async function addFiles(files: FileList | File[]) {
+  readingFiles++;
+  try {
+    await readAttachments(files);
+  } finally {
+    readingFiles--;
+  }
+}
+
+let readingFiles = 0;
+async function readAttachments(files: FileList | File[]) {
   const list = Array.from(files);
   const rejected: string[] = [];
   for (const file of list) {
@@ -2177,7 +2196,7 @@ async function addFiles(files: FileList | File[]) {
   if (rejected.length) {
     pushToast(
       state,
-      `文件过大或读取失败（上限 ${MAX_PENDING_FILE_BYTES / 1024 / 1024} MB）：${rejected.join('、')}`,
+      `文件过大或读取失败（上限 ${MAX_PENDING_FILE_BYTES / 1024 / 1024} MB）：${maskGithubPat(rejected.join('、'))}`,
       'error',
     );
   }
@@ -2241,6 +2260,21 @@ function onPaste(event: ClipboardEvent) {
 
 // 发送：文本 + 图片 + 文件一起发出；发送后清空。
 function onSend(content: string) {
+  const original = input.value;
+  if (hasGithubPat(original) || hasGithubPat(content)) {
+    preserveDraft = true;
+    queueMicrotask(() => { preserveDraft = false; });
+    if (original.trim() !== content || !singleGithubPat(original) || readingFiles ||
+        attachments.value.length || pendingFiles.value.length) {
+      pushToast(state, '请只提交一个 GitHub PAT，且不要附带图片或文件', 'error');
+      return;
+    }
+    if (confirmGithubRelease(original, props.sessionId, props.activeTeamId ?? '')) {
+      preserveDraft = false;
+      pushToast(state, '凭据已提交，等待 Core 确认', 'info');
+    }
+    return;
+  }
   emit('send', content, attachments.value.slice(), pendingFiles.value.slice());
   attachments.value = [];
   pendingFiles.value = [];
@@ -2766,7 +2800,8 @@ function mediaSrc(img: string): string {
                卡片本身用 glass="pressed"（另一处库实现）：常态就是内凹的
                内辉光/内阴影质感，聚焦时再叠一层主色内光。 -->
           <ChatComposer
-            v-model="input"
+            :model-value="input"
+            @update:model-value="updateDraft"
             :disabled="!connected"
             :cancelable="false"
             :rows="1"

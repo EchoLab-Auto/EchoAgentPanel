@@ -22,6 +22,7 @@ import { useLocale } from '@echolab-auto/ui-frame/composables/useLocale';
 import { ChatCopyButton } from '@echolab-auto/ui-frame/chat';
 import NeumorphismCard from '@echolab-auto/ui-frame/components/NeumorphismCard';
 import MarkdownLazy from './MarkdownLazy.vue';
+import UserMessageText from './UserMessageText.vue';
 import type { ChatMessageWithImages } from '../chat-adapter';
 
 const props = defineProps<{
@@ -210,7 +211,7 @@ const timeLabel = computed(() => {
           :content="message.content"
           @doc-link="(href: string) => emit('doc-link', href)"
         />
-        <template v-else>{{ message.content }}</template>
+        <UserMessageText v-else :content="message.content" />
       </div>
     </NeumorphismCard>
   </div>

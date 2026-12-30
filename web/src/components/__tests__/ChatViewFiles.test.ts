@@ -14,6 +14,7 @@ vi.mock('../../connection', () => {
   const sendCommand = vi.fn();
   return {
     sendCommand,
+    confirmGithubRelease: vi.fn(),
     sendPending: vi.fn((command: unknown) => sendCommand(command as never)),
   };
 });
@@ -246,5 +247,62 @@ describe('ChatView 已发送文件回显', () => {
     const row = wrapper.find('.chat-view__sent-file');
     expect(row.classes()).toContain('chat-view__sent-file--failed');
     expect(row.find('.chat-view__sent-file-size').text()).toBe('file too large');
+  });
+});
+
+describe('ChatView 凭据草稿', () => {
+  const token = 'github_pat_' + 'X'.repeat(20);
+  const text = `  配置 ${token}。  `;
+  beforeEach(() => {
+    state.connected = true;
+    state.trunk = [];
+    vi.clearAllMocks();
+  });
+
+  it('取消保留可编辑原文，确认后等待 Core 回显，普通发送事件不含凭据', async () => {
+    const { confirmGithubRelease } = await import('../../connection');
+    vi.mocked(confirmGithubRelease).mockReturnValueOnce(false).mockReturnValueOnce(true);
+    const storage = vi.spyOn(Storage.prototype, 'setItem');
+    const wrapper = mountChat();
+    const field = wrapper.get('textarea');
+    await field.setValue(text);
+    await field.trigger('keydown', { key: 'Enter' });
+    expect(field.element.value).toBe(text);
+    expect(state.trunk).toHaveLength(0);
+    await field.setValue('');
+    expect(field.element.value).toBe('');
+    await field.setValue(text);
+    await wrapper.get('.chat-view__send').trigger('click');
+    expect(confirmGithubRelease).toHaveBeenCalledWith(text, 'local:tui::local_user', '');
+    expect(field.element.value).toBe('');
+    expect(wrapper.emitted('send')).toBeUndefined();
+    expect(state.trunk).toHaveLength(0);
+    expect(JSON.stringify(storage.mock.calls)).not.toContain(token);
+    storage.mockRestore();
+    wrapper.unmount();
+  });
+
+  it('多 PAT、图片、文件均不发送且保留草稿与附件', async () => {
+    const { confirmGithubRelease } = await import('../../connection');
+    const wrapper = mountChat();
+    const field = wrapper.get('textarea');
+    await field.setValue(text + text);
+    await wrapper.get('.chat-view__send').trigger('click');
+    expect(field.element.value).toBe(text + text);
+    await field.setValue(text);
+    // jsdom 不解码图片，直接注入已完成的预览。
+    const vm = wrapper.vm as unknown as { attachments: string[] };
+    vm.attachments.push('data:image/png;base64,AA==');
+    await wrapper.get('.chat-view__send').trigger('click');
+    expect(wrapper.findAll('.chat-view__attach')).toHaveLength(1);
+    vm.attachments.pop();
+    await dropFiles(wrapper, [makeFile('notes.md', 'hi')]);
+    await waitForRows(wrapper, '.chat-view__file', 1);
+    await wrapper.get('.chat-view__send').trigger('click');
+    expect(field.element.value).toBe(text);
+    expect(wrapper.findAll('.chat-view__file')).toHaveLength(1);
+    expect(confirmGithubRelease).not.toHaveBeenCalled();
+    expect(wrapper.emitted('send')).toBeUndefined();
+    wrapper.unmount();
   });
 });

@@ -9,6 +9,7 @@
 //!   显示 OPEN 也可能半死（设备休眠期间对端已消失而本端未察觉），发探测帧，
 //!   5s 内无任何下行帧则判死、走标准重连。
 
+import { hasGithubPat, singleGithubPat } from './github-pat';
 import { watch } from 'vue';
 import { state, dispatch } from './store';
 import { withBase } from './base';
@@ -665,6 +666,63 @@ export function resetHeldTeamCommands(): void {
   dropHeld();
 }
 
+// 凭据不能用普通路由的回退、调度、团队暂存或断线补发。即使只有一个
+// 上游也显式定向，防止确认时与代理实际投递时在线节点发生变化。
+function releaseCore(sessionId: string, teamId: string): string | null {
+  if (!/^local:(?:tui:|workspace:[^:]+):local_user$/.test(sessionId) || sessionId !== state.windowSessionId ||
+      !teamId || teamId !== state.activeTeamId || !state.connected) return null;
+  const sole = state.upstreams.length === 1 ? state.upstreams[0].name : null;
+  const core = state.activeRegion ?? sole;
+  const upstream = state.upstreams.find(u => u.name === core);
+  if (!core || upstream?.source !== 'manual' || upstream.connectivity !== 'online' ||
+      upstream.auth === 'failed' || (!state.activeRegion && state.knownCores.size > 1)) return null;
+  const loopback = (host: string) => ['localhost', '127.0.0.1', '[::1]'].includes(host);
+  if (window.location.protocol !== 'https:' && !loopback(window.location.hostname)) return null;
+  if (upstream.access !== 'ssh') {
+    try {
+      const endpoint = new URL(upstream.url);
+      if (endpoint.protocol !== 'wss:' && !(endpoint.protocol === 'ws:' && loopback(endpoint.hostname))) return null;
+    } catch { return null; }
+  }
+  const team = state.teams.find(t => t.id === teamId && (t.core ?? sole) === core);
+  if (!team) return null;
+  const sessions = state.sessions.filter(s => s.id === sessionId);
+  if (sessions.length && !sessions.some(s => (s.core ?? sole) === core &&
+      (!s.team_id || s.team_id === teamId) && (!s.node_id || !team.node_id || s.node_id === team.node_id))) {
+    return null;
+  }
+  return core;
+}
+
+/** 同步确认并至多尝试一次；返回值仅表示浏览器接受了帧。 */
+export function confirmGithubRelease(content: string, sessionId: string, teamId: string): boolean {
+  const ws = socket;
+  const core = releaseCore(sessionId, teamId);
+  if (!singleGithubPat(content) || !core || !ws || ws.readyState !== WebSocket.OPEN) {
+    pushToast(state, '请使用 HTTPS 或本机访问，并确认会话和 Core 连接安全。凭据未发送', 'error');
+    return false;
+  }
+  try {
+    const answer = window.confirm(
+      '将令牌和这段话提交给当前 Core，写入其 ~/.config/echo-release/token（不会覆盖已有文件）？令牌会保留在配置中，聊天只显示脱敏内容。仅在信任此设备和连接时确认。',
+    );
+    if (answer === false) return false;
+    if (answer === true && ws === socket && ws.readyState === WebSocket.OPEN &&
+        releaseCore(sessionId, teamId) === core) {
+      const command: BackendCommand = { SubmitCredential: {
+        id: 'configure-github-release',
+        values: { session_id: sessionId, team_id: teamId, content: '/configure-github-release ' + content },
+      } };
+      ws.send(JSON.stringify({ core, frame: { type: 'command', payload: command } }));
+      return true;
+    }
+  } catch {
+    // WebView 可能不提供 confirm；异常本身可能含原文，不外传。
+  }
+  pushToast(state, '无法确认或发送凭据，未自动重试', 'error');
+  return false;
+}
+
 /**
  * 发送命令。返回是否已发/已排队（02a S3）：`true` = 已发送或握手期已
  * 排队；`false` = 拒发（多上游解析不出目标 / 未连接 / 握手队列已满）。
@@ -679,6 +737,9 @@ export function resetHeldTeamCommands(): void {
  * 各自撞一次同一堵墙。
  */
 export function sendCommand(command: BackendCommand, targetCore?: string): boolean {
+  // 普通调用者（包括 sendPending）不能绕过确认或把凭据放入队列。
+  if (typeof command === 'object' && 'SendMessage' in command &&
+      hasGithubPat(command.SendMessage.content)) return false;
   // 先把积压补发（这些命令的 team_id 此刻才有效），再判本条。
   flushHeldTeamCommands();
   if (requiresTeam(command) && holdTeamCommand(command)) return true;
