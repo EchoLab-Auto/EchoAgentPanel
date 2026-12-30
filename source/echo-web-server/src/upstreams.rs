@@ -11,6 +11,7 @@
 //! tmp + rename 原子写；整文件读写，只动 `[[cores]]` 段，其余段原样保留
 //! ——实现上用 toml::Table 整树操作，未知的其它键不受影响）。
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -106,9 +107,41 @@ pub enum UpstreamEvent {
     Removed { name: String },
 }
 
+/// 每代有效配置独占一个槽；换址或删除后，未完成的握手只能写回旧槽。
+#[derive(Default)]
+struct HandshakeSlot {
+    started: u64,
+    accepted: u64,
+    core: Option<String>,
+    protocol: Option<u32>,
+}
+
+type Slot = Arc<std::sync::Mutex<HandshakeSlot>>;
+
+pub(crate) struct HandshakeAttempt {
+    slot: Slot,
+    sequence: u64,
+}
+
+impl HandshakeAttempt {
+    pub(crate) fn success(self, core: Option<&str>, protocol: Option<u32>) {
+        let mut slot = self.slot.lock().unwrap();
+        if self.sequence <= slot.accepted {
+            return;
+        }
+        slot.accepted = self.sequence;
+        // 软件版本沿用上次自报值；协议号必须反映本次握手，包括降级到旧 Core。
+        if let Some(core) = core {
+            slot.core = Some(core.to_owned());
+        }
+        slot.protocol = protocol;
+    }
+}
+
 /// 注册表句柄（`Arc` 共享）。
 pub struct UpstreamRegistry {
     inner: RwLock<Vec<UpstreamConfig>>,
+    versions: std::sync::Mutex<HashMap<String, Slot>>,
     /// 持久化路径（None = 不持久化——测试/纯内存形态）。
     persist: Option<PathBuf>,
     events: broadcast::Sender<UpstreamEvent>,
@@ -131,6 +164,7 @@ impl UpstreamRegistry {
         let (events, _) = broadcast::channel(64);
         Arc::new(Self {
             inner: RwLock::new(initial),
+            versions: Default::default(),
             persist,
             events,
             panel_key: std::sync::RwLock::new(String::new()),
@@ -167,6 +201,54 @@ impl UpstreamRegistry {
     /// 当前上游集合快照。
     pub async fn list(&self) -> Vec<UpstreamConfig> {
         self.inner.read().await.clone()
+    }
+
+    /// 锁序固定为配置 → 版本表 → 单槽，不跨网络操作持锁。
+    pub(crate) async fn begin_handshake(&self, cfg: &UpstreamConfig) -> Option<HandshakeAttempt> {
+        let configs = self.inner.read().await;
+        if !configs.contains(cfg) {
+            return None;
+        }
+        let slot = self
+            .versions
+            .lock()
+            .unwrap()
+            .entry(cfg.name.clone())
+            .or_default()
+            .clone();
+        let sequence = {
+            let mut current = slot.lock().unwrap();
+            current.started += 1;
+            current.started
+        };
+        Some(HandshakeAttempt { slot, sequence })
+    }
+
+    fn versions(&self, name: &str) -> (Option<String>, Option<u32>) {
+        let versions = self.versions.lock().unwrap();
+        let Some(slot) = versions.get(name) else {
+            return (None, None);
+        };
+        let slot = slot.lock().unwrap();
+        (slot.core.clone(), slot.protocol)
+    }
+
+    pub(crate) fn core_version(&self, name: &str) -> Option<String> {
+        self.versions(name).0
+    }
+
+    pub(crate) async fn list_with_versions(
+        &self,
+    ) -> Vec<(UpstreamConfig, Option<String>, Option<u32>)> {
+        self.inner
+            .read()
+            .await
+            .iter()
+            .map(|cfg| {
+                let (core, protocol) = self.versions(&cfg.name);
+                (cfg.clone(), core, protocol)
+            })
+            .collect()
     }
 
     /// 订阅变更（中继编排层）。
@@ -267,6 +349,9 @@ impl UpstreamRegistry {
                 *inner = backup;
                 return Err(e);
             }
+            if !unchanged {
+                self.versions.lock().unwrap().remove(&effective.name);
+            }
             effective
         };
         // 事件携带**合并后的有效配置**（此前发的是原始入参——编辑 token
@@ -309,6 +394,7 @@ impl UpstreamRegistry {
                     *inner = backup;
                     return Err(e);
                 }
+                self.versions.lock().unwrap().remove(name);
             }
             removed
         };
@@ -368,6 +454,10 @@ impl UpstreamRegistry {
                 *inner = backup;
                 tracing::warn!(error = %error, "清理派生接入点失败（已回滚）");
                 return Vec::new();
+            }
+            let mut versions = self.versions.lock().unwrap();
+            for name in &removed {
+                versions.remove(name);
             }
         }
         for name in &removed {
@@ -483,6 +573,36 @@ fn ssh_to_table(ssh: &SshConfig) -> toml::Table {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn late_handshakes_cannot_overwrite_newer_results_or_reused_names() {
+        let a = UpstreamConfig::direct("core", "ws://127.0.0.1:1", "");
+        let b = UpstreamConfig::direct("core", "ws://127.0.0.1:2", "");
+        let reg = UpstreamRegistry::new(vec![a.clone()], None);
+        let slow = reg.begin_handshake(&a).await.unwrap();
+        reg.begin_handshake(&a)
+            .await
+            .unwrap()
+            .success(Some("new"), Some(2));
+        slow.success(Some("old"), Some(1));
+        reg.upsert(a.clone()).await.unwrap();
+        assert_eq!(reg.versions("core"), (Some("new".into()), Some(2)));
+        let stale = reg.begin_handshake(&a).await.unwrap();
+        reg.upsert(b.clone()).await.unwrap();
+        assert_eq!(reg.versions("core"), (None, None));
+        assert!(reg.begin_handshake(&a).await.is_none());
+        reg.begin_handshake(&b)
+            .await
+            .unwrap()
+            .success(None, Some(3));
+        stale.success(Some("old"), Some(1));
+        assert_eq!(reg.versions("core"), (None, Some(3)));
+        let deleted = reg.begin_handshake(&b).await.unwrap();
+        reg.remove("core").await.unwrap();
+        reg.upsert(b).await.unwrap();
+        deleted.success(Some("old"), Some(4));
+        assert_eq!(reg.versions("core"), (None, None));
+    }
 
     fn temp_path(name: &str) -> PathBuf {
         let p = std::env::temp_dir().join(format!(

@@ -515,6 +515,7 @@ async fn spawn_panel_with_state(upstreams: Vec<(&str, String)>) -> (String, AppS
     );
     let app = Router::new()
         .route("/ws", get(ws_handler))
+        .merge(echo_web_server::upstreams_api::routes())
         .with_state(state.clone());
     tokio::spawn(async move {
         let _ = axum::serve(listener, app).await;
@@ -724,6 +725,9 @@ async fn upstream_core_version_is_learned_from_the_handshake() {
         );
         tokio::time::sleep(std::time::Duration::from_millis(20)).await;
     }
+    let rows = upstream_rows(&panel_ws).await;
+    assert_eq!(rows[0]["core_version"], "0.3.8");
+    assert_eq!(rows[0].get("protocol_version"), Some(&serde_json::Value::Null));
     drop(ws);
 }
 
@@ -1053,4 +1057,117 @@ async fn reconnect_replays_only_broadcasts_in_order() {
     })
     .await
     .expect("Core reconnect and replay timed out");
+}
+
+async fn protocol_handshake(
+    listener: &TcpListener,
+    protocol: Option<&'static str>,
+) -> tokio_tungstenite::WebSocketStream<tokio::net::TcpStream> {
+    use tokio_tungstenite::tungstenite::handshake::server::{Request, Response};
+    let (tcp, _) = listener.accept().await.unwrap();
+    tokio_tungstenite::accept_hdr_async(tcp, move |_: &Request, mut response: Response| {
+        if let Some(raw) = protocol {
+            response
+                .headers_mut()
+                .insert("x-echo-management-protocol", raw.parse().unwrap());
+        }
+        Ok(response)
+    })
+    .await
+    .unwrap()
+}
+
+async fn upstream_rows(panel: &str) -> Vec<serde_json::Value> {
+    let url = panel
+        .replace("ws://", "http://")
+        .replace("/ws", "/api/upstreams");
+    let body = reqwest::Client::builder()
+        .no_proxy()
+        .build()
+        .unwrap()
+        .get(url)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .bytes()
+        .await
+        .unwrap();
+    serde_json::from_slice(&body).unwrap()
+}
+
+#[tokio::test]
+async fn protocol_is_cleared_on_headerless_reconnect_without_changing_frames() {
+    use std::time::Duration;
+    tokio::time::timeout(Duration::from_secs(8), async {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("ws://{}", listener.local_addr().unwrap());
+        let (panel, _) = spawn_panel_with_state(vec![("core", url)]).await;
+        let (mut browser, _) = tokio_tungstenite::connect_async(&panel).await.unwrap();
+        for (raw, expected) in [(Some("1"), serde_json::json!(1)), (None, serde_json::Value::Null)] {
+            let accept = protocol_handshake(&listener, raw);
+            tokio::pin!(accept);
+            let mut core = loop {
+                tokio::select! {
+                    ws = &mut accept => break ws,
+                    _ = tokio::time::sleep(Duration::from_millis(80)) => browser.send(WsMessage::Ping(Default::default())).await.unwrap(),
+                }
+            };
+            core.send(WsMessage::Text(r#"{"ok":true}"#.into())).await.unwrap();
+            assert_eq!(next_text(&mut browser).await, r#"{"ok":true}"#);
+            let rows = upstream_rows(&panel).await;
+            assert_eq!(rows[0].get("protocol_version"), Some(&expected));
+            assert!(rows[0]["core_version"].is_null());
+            core.close(None).await.unwrap();
+        }
+    }).await.unwrap();
+}
+
+#[tokio::test]
+async fn probe_reports_independent_protocol_numbers_and_explicit_nulls() {
+    use std::time::Duration;
+    let cases = [
+        ("max", Some("4294967295"), Some(u32::MAX)),
+        ("zero", Some("0"), None),
+        ("overflow", Some("4294967296"), None),
+        ("signed", Some("+1"), None),
+        ("text", Some("v1"), None),
+        ("legacy", None, None),
+    ];
+    let mut configs = Vec::new();
+    for (name, raw, _) in cases {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        configs.push((name, format!("ws://{}", listener.local_addr().unwrap())));
+        tokio::spawn(async move {
+            protocol_handshake(&listener, raw).await;
+        });
+    }
+    let (panel, state) = spawn_panel_with_state(configs).await;
+    let pump = tokio::spawn(echo_web_server::proxy::probe_pump(state.clone()));
+    tokio::time::timeout(Duration::from_secs(18), async {
+        loop {
+            let health = state.upstream_health();
+            if cases.iter().all(|(name, _, _)| {
+                health
+                    .get(*name)
+                    .is_some_and(|h| h.connectivity == "online")
+            }) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .unwrap();
+    pump.abort();
+    let rows = upstream_rows(&panel).await;
+    for (name, _, expected) in cases {
+        let row = rows.iter().find(|row| row["name"] == name).unwrap();
+        assert_eq!(
+            row.get("protocol_version"),
+            Some(&serde_json::json!(expected)),
+            "{name}"
+        );
+    }
 }

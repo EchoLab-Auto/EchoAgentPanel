@@ -88,12 +88,26 @@ pub struct UpstreamHealth {
 /// 不显示，不报错）。
 const CORE_VERSION_HEADER: &str = "x-echo-agent-version";
 
+const PROTOCOL_HEADER: &str = "x-echo-management-protocol";
+
+fn protocol_version(headers: &axum::http::HeaderMap) -> Option<u32> {
+    let mut values = headers.get_all(PROTOCOL_HEADER).iter();
+    let raw = values.next()?.to_str().ok()?.trim();
+    if values.next().is_some() || !raw.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    raw.parse().ok().filter(|v| *v > 0)
+}
+
 /// 一次成功握手拿到的连接 + 对端自报的 Core 版本。
 ///
 /// 旧版 Core 不发这个头 → `core_version: None`（界面不显示，不是错误）。
 struct ConnectedCore {
-    ws: tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>,
+    ws: tokio_tungstenite::WebSocketStream<
+        tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
+    >,
     core_version: Option<String>,
+    protocol_version: Option<u32>,
 }
 
 fn now_unix() -> u64 {
@@ -112,12 +126,6 @@ pub struct AppState {
     /// 上游健康表（中继编排层上报，管理 API 读取）：连通性 + 认证 +
     /// 最近错误 + 最近检查时间。
     health: Arc<std::sync::RwLock<std::collections::HashMap<String, UpstreamHealth>>>,
-    /// 上游 Core 版本（`name → 版本号`）：从管理 WS 握手响应头学到
-    /// （[`CORE_VERSION_HEADER`]，[`connect_upstream`] 每次连上都更新）。
-    ///
-    /// 与健康表分开存：版本不是"状态"，断线/重连中不该把它抹掉——界面要
-    /// 显示的是"这台机器装的是哪个版本"，哪怕它此刻正离线。
-    core_versions: Arc<std::sync::RwLock<std::collections::HashMap<String, String>>>,
     /// Static frontend directory (built `web/dist`).
     pub static_dir: Arc<str>,
     /// 模块 UI 扩展 bundle 的根目录（2026-12；`[server] extensions_dir`）。
@@ -174,7 +182,6 @@ impl AppState {
         Self {
             registry,
             health: Arc::new(std::sync::RwLock::new(std::collections::HashMap::new())),
-            core_versions: Arc::new(std::sync::RwLock::new(std::collections::HashMap::new())),
             static_dir,
             extensions_dir: Arc::from(default_extensions.to_string_lossy().into_owned().as_str()),
             media_dir,
@@ -247,27 +254,9 @@ impl AppState {
         self.auth.authorized(headers, query_token)
     }
 
-    /// 记录一次握手学到的 Core 版本（`None` = 对端没报，保留上次已知值）。
-    ///
-    /// 留旧值而不是清空：旧版 Core 与新版 Core 交替连接（滚动更新）时，
-    /// "上次见过 0.3.8"比"现在没有版本"信息量大。
-    fn note_core_version(&self, name: &str, version: Option<&str>) {
-        let Some(version) = version.map(str::trim).filter(|v| !v.is_empty()) else {
-            return;
-        };
-        if let Ok(mut map) = self.core_versions.write() {
-            map.insert(name.to_string(), version.to_string());
-        }
-    }
-
-    /// 某台上游 Core 最近一次握手自报的版本。
-    ///
-    /// `None` = 未知：还没连上过，或对端是旧版 Core（不报版本头）。
+    /// 当前配置下最近一次自报的软件版本，离线时仍保留。
     pub fn core_version(&self, name: &str) -> Option<String> {
-        self.core_versions
-            .read()
-            .ok()
-            .and_then(|map| map.get(name).cloned())
+        self.registry.core_version(name)
     }
 
     /// 上游健康快照（管理 API 用）。
@@ -564,17 +553,22 @@ async fn effective_url(state: &AppState, cfg: &crate::upstreams::UpstreamConfig)
 
 /// 连一个上游（带去重日志：同一错误只 warn 一次，成功后复位）。
 ///
-/// 成功时顺手把对端自报的版本记进 `state.core_versions`（[`ConnectedCore`]
-/// 的 `core_version`，来自握手响应头 [`CORE_VERSION_HEADER`]）。放这里而不是
-/// 调用点：探活泵与中继重连循环都经过本函数，两个入口记同一份。
+/// 探活和中继共用握手记录，失败不覆盖上次成功结果。
 async fn connect_upstream(
     state: &AppState,
+    cfg: &crate::upstreams::UpstreamConfig,
     upstream: &Upstream,
 ) -> Result<ConnectedCore, ConnectFailure> {
+    let attempt = state.registry.begin_handshake(cfg).await;
     let result = connect_upstream_raw(upstream).await;
     match &result {
         Ok(connected) => {
-            state.note_core_version(&upstream.name, connected.core_version.as_deref());
+            if let Some(attempt) = attempt {
+                attempt.success(
+                    connected.core_version.as_deref(),
+                    connected.protocol_version,
+                );
+            }
             log_connect_success(upstream);
         }
         Err(failure) => log_connect_failure(upstream, failure),
@@ -626,6 +620,7 @@ async fn connect_upstream_raw(upstream: &Upstream) -> Result<ConnectedCore, Conn
             detail: "connect timed out (5s)".into(),
         }),
         Ok(Ok((ws, response))) => Ok(ConnectedCore {
+            protocol_version: protocol_version(response.headers()),
             core_version: response
                 .headers()
                 .get(CORE_VERSION_HEADER)
@@ -719,7 +714,7 @@ pub async fn probe_pump(state: AppState) {
                 url: Arc::from(url.as_str()),
                 access_token: Arc::from(cfg.access_token.as_str()),
             };
-            match connect_upstream(&state, &upstream).await {
+            match connect_upstream(&state, &cfg, &upstream).await {
                 Ok(connected) => {
                     drop(connected);
                     state.set_online_ok(&cfg.name);

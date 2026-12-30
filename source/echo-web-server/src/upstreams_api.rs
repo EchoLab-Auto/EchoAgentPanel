@@ -54,6 +54,8 @@ pub struct UpstreamStatus {
     /// `None` = 未知：还没连上过，或对端是旧版 Core（不报这个头）。
     /// 前端据此在卡片上显示 `v0.3.8`——多台上游时用来分辨谁是哪一版。
     pub core_version: Option<String>,
+    /// 管理协议号，与软件版本独立；未知时显式返回 null。
+    pub protocol_version: Option<u32>,
 }
 
 /// SSH 接入的状态视图（脱敏）。
@@ -76,10 +78,10 @@ pub struct SshStatusView {
 }
 
 pub async fn list_upstreams(State(state): State<AppState>) -> impl IntoResponse {
-    let list = state.registry.list().await;
+    let list = state.registry.list_with_versions().await;
     let health = state.upstream_health();
     let mut out: Vec<UpstreamStatus> = Vec::with_capacity(list.len());
-    for u in list {
+    for (u, core_version, protocol_version) in list {
         let h = health.get(&u.name);
         let mut connectivity = h
             .map(|x| x.connectivity.clone())
@@ -124,8 +126,6 @@ pub async fn list_upstreams(State(state): State<AppState>) -> impl IntoResponse 
             }
             None => None,
         };
-        // `u.name` 在下面被移进结构体，先取版本（读的是握手学到的表）。
-        let core_version = state.core_version(&u.name);
         out.push(UpstreamStatus {
             online: connectivity == "online",
             connectivity,
@@ -147,6 +147,7 @@ pub async fn list_upstreams(State(state): State<AppState>) -> impl IntoResponse 
             url: sanitize_url(&u.url),
             ssh,
             core_version,
+            protocol_version,
         });
     }
     Json(out)

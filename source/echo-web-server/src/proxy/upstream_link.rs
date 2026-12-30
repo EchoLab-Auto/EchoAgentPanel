@@ -104,7 +104,7 @@ impl LinkContext {
                 url: Arc::from(url.as_str()),
                 access_token: Arc::from(cfg.access_token.as_str()),
             };
-            let core = match connect_upstream(&state, &upstream).await {
+            let core = match connect_upstream(&state, &cfg, &upstream).await {
                 Ok(connected) => connected.ws,
                 Err(failure) => {
                     state.set_health(
