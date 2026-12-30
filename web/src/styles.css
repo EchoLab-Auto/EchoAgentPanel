@@ -672,6 +672,14 @@ html[data-panel-bg='on'] .panel-layout.nm-layout {
     --panel-display-radius: 55px;
   }
 }
+/* 手机横屏（粗指针 + 矮视口、宽度 ≥ 768）：竖屏那套按宽度的机型档位不命中，
+   这里用「宁松勿紧」的兜底 70px（与 3x 未知档同值）。不设它的话
+   `--panel-display-radius` 会是桌面值 0 → 输入区 clip-path 退回方角矩形。 */
+@media (pointer: coarse) and (max-height: 520px) and (min-width: 768px) {
+  :root {
+    --panel-display-radius: 70px;
+  }
+}
 @media (max-width: 767.98px) and (min-resolution: 2.5dppx) {
   :root {
     /* 兜底 B（3x 屏、但宽度不在任何已知档）：**必须取偏大值**。
@@ -809,7 +817,11 @@ html[data-corners='continuous'] {
   }
 }
 
-@media (max-width: 767.98px) {
+/* 2026-12：本段（以及各组件同口径的窄屏块）除 `<768` 外，还把**手机横屏**
+   （粗指针 + 矮视口）算作移动端 —— 此前 844×390 这类视口因宽度 > 768 落回
+   桌面布局（顶栏按钮、双栏侧栏只剩百来像素高）。JS 侧判据同源，见
+   `src/use-mobile.ts`（`useIsMobile`）。 */
+@media (max-width: 767.98px), (pointer: coarse) and (max-height: 520px) {
   /* ── 高度：三层兜底（2026-10） ──
      ① height:100%（最上方全局段，兜底中的兜底）；
      ② 100dvh：iOS 15.4+ / Chrome 108+ 地址栏收展动态跟随；

@@ -8,7 +8,7 @@ import NeumorphismButton from '@echolab-auto/ui-frame/components/NeumorphismButt
 import NeumorphismLayout from '@echolab-auto/ui-frame/components/NeumorphismLayout';
 import NeumorphismToastProvider from '@echolab-auto/ui-frame/components/NeumorphismToast';
 import ThemeProvider from '@echolab-auto/ui-frame/components/ThemeProvider';
-import { useTouchDevice } from '@echolab-auto/ui-frame/composables/useTouchDevice';
+import { useIsMobile } from './use-mobile';
 import { state } from './store';
 import {
   cancelSessionWork,
@@ -61,7 +61,7 @@ import { readPref, readTabOnly, writePref, writeTabOnly } from './tab-prefs';
 
 // 竖屏移动端（2026-10）：断点与库同源（innerWidth < 768）。移动端隐藏
 // 全屏按钮（CSS），顶栏出现「卡片」入口（打开 ChatView 内的卡片抽屉）。
-const { isMobile } = useTouchDevice();
+const isMobile = useIsMobile();
 
 // 移动端「返回」键：先关最上层浮层，而不是直接退出应用（2026-11 移动端体检）。
 // 幂等；桌面也挂着但从不触发（层栈空时 popstate 不拦截）。

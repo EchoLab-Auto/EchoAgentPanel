@@ -1742,7 +1742,7 @@ button.fed-btn:not(.nm-button) {
    641~767px 这段（720×1600 安卓机横屏、iPhone SE 横屏 667、桌面 120%~125%
    缩放）会出现「移动的壳 + 桌面的内脏」：顶栏已是手机形态，这里仍是多列
    单行挤压。本段全部是「换行 / 让位」类规则，放宽到 767.98 只会更松，无害。 */
-@media (max-width: 767.98px) {
+@media (max-width: 767.98px), (pointer: coarse) and (max-height: 520px) {
   /* Core 头：按钮组整体换到第二行并靠右，名称列拿回整行宽 */
   .fed-core__head {
     flex-wrap: wrap;

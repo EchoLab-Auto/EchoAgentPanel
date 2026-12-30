@@ -26,6 +26,7 @@ function findChrome() {
   const home = process.env.HOME || '';
   const cands = [
     '/usr/bin/google-chrome',
+    '/usr/bin/google-chrome-stable',
     '/usr/bin/chromium',
     '/usr/bin/chromium-browser',
     `${home}/.cache/ms-playwright/chromium-1243/chrome-linux64/chrome`,
@@ -312,16 +313,18 @@ const PROBE = `(() => {
    *
    * 为什么运行时量而不是读源码：字号会经由 em 派生（库的 .inline-code
    * 是 0.88em，落在 13px 正文上等于 11.44px），源码里的 px 断言看不见它。
-   * 排除：代码块整块（pre、及其头部 .code-block-wrapper 里的语言/行数标注
-   * ——那是与代码同族的等宽小字，库里 11px，属"代码语境"）、svg（图表轴
-   * 标签）、.nm-sr-only（读屏专用）、aria-hidden（装饰符号如 ›）。
+   * 排除：代码块整块（pre、及其头部 .nm-code-block 里的语言/行数标注
+   * ——那是与代码同族的等宽小字，库里 11px，属"代码语境"；旧类名
+   * .code-block-wrapper 已随 ui-frame 的 NeumorphismCodeBlock 迁移，
+   * 两个都留着）、svg（图表轴标签）、.nm-sr-only（读屏专用）、
+   * aria-hidden（装饰符号如 ›）。
    */
   const minTextFont = (() => {
     let min = Infinity, where = '';
     for (const el of document.querySelectorAll('.chat-view *')) {
       const cs = getComputedStyle(el);
       if (cs.display === 'none' || cs.visibility === 'hidden') continue;
-      if (el.closest('pre, svg, .nm-sr-only, .code-block-wrapper') || el.getAttribute('aria-hidden') === 'true') continue;
+      if (el.closest('pre, svg, .nm-sr-only, .nm-code-block, .code-block-wrapper') || el.getAttribute('aria-hidden') === 'true') continue;
       const own = [...el.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim());
       if (!own) continue;
       const fs = Math.round(parseFloat(cs.fontSize) * 100) / 100;
@@ -508,6 +511,31 @@ const SETTINGS_PROBE = `(() => {
   return {
     resizerVisible,
     bodyOverflow: body ? body.scrollWidth - body.clientWidth : null,
+    nav: (() => {
+      const nav = document.querySelector('.caps-nav');
+      const items = [...document.querySelectorAll('.caps-nav-item')];
+      if (!nav || !items.length) return null;
+      return {
+        navW: Math.round(nav.getBoundingClientRect().width),
+        maxItemW: Math.round(Math.max(...items.map((i) => i.getBoundingClientRect().width))),
+        count: items.length,
+      };
+    })(),
+  };
+})()`;
+
+/**
+ * 设置页某一个分类的详情区横向溢出。
+ * 2026-12：Core 连接页的分隔线（width:100% + 横向 margin）溢出 32px ——
+ * 10 个分类里唯一一个，只测「当前分类」会漏掉它。
+ */
+const SETTINGS_CAT_PROBE = `(() => {
+  const pane = document.querySelector('.caps-detail-pane');
+  const active = document.querySelector('.caps-nav-item--active');
+  return {
+    label: active ? active.textContent.trim().slice(0, 10) : '',
+    paneOverflow: pane ? pane.scrollWidth - pane.clientWidth : 0,
+    docOverflow: document.documentElement.scrollWidth - innerWidth,
   };
 })()`;
 
@@ -939,6 +967,29 @@ try {
         `${tag} 设置页容器无横向溢出`,
         st?.bodyOverflow != null && st.bodyOverflow <= 1,
         `.caps-body scrollWidth-clientWidth = ${st?.bodyOverflow}`,
+      );
+      // 2026-12：分类条是横滑 tab 条，不能沿用桌面竖排的 width:100%（实测每个
+      // 分类 374px 宽 = 整条宽，10 个分类要横滑十屏）。
+      check(
+        `${tag} 设置分类 tab 不是整条宽`,
+        !!st?.nav && st.nav.maxItemW <= st.nav.navW / 2,
+        `navW=${st?.nav?.navW} 最大项宽=${st?.nav?.maxItemW}（${st?.nav?.count} 项）`,
+      );
+      // 每个分类的详情区都走一遍：横向溢出 / 整页横向溢出必须为 0。
+      const catCount = await evaluate(`document.querySelectorAll('.caps-nav-item').length`);
+      const overflowing = [];
+      for (let i = 0; i < (catCount ?? 0); i += 1) {
+        await evaluate(`document.querySelectorAll('.caps-nav-item')[${i}]?.click()`);
+        await new Promise((r) => setTimeout(r, 420));
+        const c = await evaluate(SETTINGS_CAT_PROBE);
+        if (c && (c.paneOverflow > 1 || c.docOverflow > 1)) {
+          overflowing.push(`${c.label}(pane=${c.paneOverflow},doc=${c.docOverflow})`);
+        }
+      }
+      check(
+        `${tag} 设置页各分类详情无横向溢出`,
+        overflowing.length === 0,
+        overflowing.join('；') || `${catCount} 个分类全部通过`,
       );
 
       await evaluate(`(() => {

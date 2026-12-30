@@ -25,7 +25,7 @@ import NeumorphismButton from '@echolab-auto/ui-frame/components/NeumorphismButt
 import NeumorphismCard from '@echolab-auto/ui-frame/components/NeumorphismCard';
 import NeumorphismDrawer from '@echolab-auto/ui-frame/components/NeumorphismDrawer';
 import NeumorphismSpinner from '@echolab-auto/ui-frame/components/NeumorphismSpinner';
-import { useTouchDevice } from '@echolab-auto/ui-frame/composables/useTouchDevice';
+import { useIsMobile } from '../use-mobile';
 import { useChatScroll } from '@echolab-auto/ui-frame/composables/useChatScroll';
 import { ChatComposer, type ChatMessage } from '@echolab-auto/ui-frame/chat';
 import PanelIcon from './PanelIcon.vue';
@@ -1304,7 +1304,7 @@ const RAIL_WIDTH = RAIL_CARD_WIDTH + RAIL_PADDING * 2;
 // 竖屏移动端（2026-10）：断点与库内 useTouchDevice 同源（innerWidth < 768），
 // 移动端隐藏双侧边栏（卡片改经顶栏「卡片」抽屉访问）、消息区留白归零、
 // 底部弹层改全宽形态。isMobile 变化是响应式的（库 composable 监听 resize）。
-const { isMobile } = useTouchDevice();
+const isMobile = useIsMobile();
 
 /**
  * 某列是否有**可见**卡片（门控 × 用户排序）。
@@ -3927,7 +3927,7 @@ function mediaSrc(img: string): string {
    竖屏移动端（2026-10，断点 768px，与库 useTouchDevice.isMobile 同源）
    桌面样式即上方默认；本段只做窄屏收敛。参考 document/panel/panel-mobile.md。
    ═══════════════════════════════════════════════════════════════════════ */
-@media (max-width: 767.98px) {
+@media (max-width: 767.98px), (pointer: coarse) and (max-height: 520px) {
   /* 入口行：7 按钮 + AgentSwitcher 必然超宽——改横向滚动工具条，
      右界 8px 保证可滑到底（此前无右界、右侧按钮超出屏外不可达）。
      隐藏滚动条（触摸滑动本身有惯性反馈）。 */

@@ -375,7 +375,7 @@ const timeLabel = computed(() => {
    `.neumorphism-markdown-content` **自带** 15px（`--nm-font-lg`），不继承外层
    `.msg-item__content` —— 只压外层的话手机上 agent 气泡仍是 15px，故必须
    `:deep` 单独压一档。移动端口径：纯文本 12px、Markdown 13px，与桌面同档差。 */
-@media (max-width: 767.98px) {
+@media (max-width: 767.98px), (pointer: coarse) and (max-height: 520px) {
   .msg-item__content {
     font-size: var(--nm-font-sm);
   }

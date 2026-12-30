@@ -451,7 +451,7 @@ async function removeImage() {
 /* 窄屏：块头两行化（说明在上、按钮在下），控件行允许换行。 */
 /* 767.98 而不是 768：与 SettingsView 的断点、以及 `useTouchDevice.isMobile`
    （`innerWidth < 768`）逐像素对齐 —— 写成 768 时恰好在 768 宽出现归属歧义。 */
-@media (max-width: 767.98px) {
+@media (max-width: 767.98px), (pointer: coarse) and (max-height: 520px) {
   .panel-appearance__row,
   .panel-appearance__block {
     flex-wrap: wrap;

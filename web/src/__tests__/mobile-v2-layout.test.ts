@@ -160,3 +160,61 @@ describe('移动端布局 v2：Shell 视图可达', () => {
     expect(css, '缺 .shell-empty 样式').toContain('.shell-empty {');
   });
 });
+
+describe('移动端 2026-12：横屏手机 / 设置页分类条 / 详情返回键 / 离线外壳', () => {
+  const settingsVue = src('components', 'SettingsView.vue');
+  const useMobile = src('use-mobile.ts');
+  const pwa = src('pwa.ts');
+  const mainTs = src('main.ts');
+  const sw = readFileSync(join(here, '..', '..', 'public', 'sw.js'), 'utf-8');
+  const LANDSCAPE = '(pointer: coarse) and (max-height: 520px)';
+
+  it('横屏手机（粗指针 + 矮视口）按移动端渲染：JS 与 CSS 判据同源', () => {
+    expect(useMobile).toContain(LANDSCAPE);
+    expect(useMobile).toContain("export function useIsMobile");
+    for (const [name, text] of [
+      ['App.vue', appVue],
+      ['ChatView.vue', chatVue],
+      ['SettingsView.vue', settingsVue],
+    ] as const) {
+      expect(text, `${name} 应改用 useIsMobile（而不是只按宽度判定的 useTouchDevice）`).toContain(
+        'useIsMobile',
+      );
+    }
+    expect(css, 'styles.css 窄屏主段应包含横屏条件').toContain(
+      `@media (max-width: 767.98px), ${LANDSCAPE} {`,
+    );
+    expect(chatVue, 'ChatView 窄屏段应包含横屏条件').toContain(
+      `@media (max-width: 767.98px), ${LANDSCAPE} {`,
+    );
+  });
+
+  it('设置页分类 tab 不再继承桌面竖排的 width:100%', () => {
+    // 窄屏段的 .caps-nav-item 必须写 width:auto（否则每个分类占满整条，10 个分类横滑十屏）
+    const idx = settingsVue.indexOf('@media (max-width: 767.98px), (pointer: coarse) and (max-height: 520px) {');
+    expect(idx).toBeGreaterThan(0);
+    const seg = settingsVue.slice(idx);
+    const navItem = seg.match(/\.caps-nav-item\s*\{([\s\S]*?)\}/);
+    expect(navItem, '缺窄屏 .caps-nav-item 规则').toBeTruthy();
+    expect(navItem![1]).toMatch(/width:\s*auto/);
+  });
+
+  it('Core 连接页分隔线清掉 width:100% + margin 的 32px 溢出', () => {
+    expect(settingsVue).toMatch(/\.caps-detail-pane \.cores-merged__sep\s*\{[\s\S]*?width:\s*auto/);
+  });
+
+  it('设置页移动端详情态接入返回键层栈（系统返回退详情、不退出应用）', () => {
+    expect(settingsVue).toContain("from '../back-layer'");
+    expect(settingsVue).toContain("'settings-detail'");
+    expect(settingsVue).toContain('pushBackLayer(SETTINGS_DETAIL_BACK_LAYER');
+    expect(settingsVue).toContain('popBackLayer(SETTINGS_DETAIL_BACK_LAYER');
+  });
+
+  it('PWA 离线外壳：生产构建注册 service worker，且有对应 sw.js', () => {
+    expect(mainTs).toContain('installServiceWorker');
+    expect(pwa).toContain("withBase('/sw.js')");
+    expect(pwa).toContain("updateViaCache: 'none'");
+    expect(sw).toContain("request.mode === 'navigate'");
+    expect(sw, '固定名共享入口不能被缓存（会拿到旧壳）').toContain('HASHED_ASSET');
+  });
+});

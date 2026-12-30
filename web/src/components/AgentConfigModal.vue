@@ -799,7 +799,7 @@ function save() {
 
 /* 竖屏移动端（2026-10，断点 768px）：覆盖层几何从「贴会话框 12px」收为
    6px 近全屏（最大化内容宽度）；内容内的表格靠横向滚动兜底。 */
-@media (max-width: 767.98px) {
+@media (max-width: 767.98px), (pointer: coarse) and (max-height: 520px) {
   /* 几何由 `SessionOverlay` 统一（= 消息区矩形，窄屏自然接近全屏），
      这里只收紧内部留白。 */
   .agent-config__head {

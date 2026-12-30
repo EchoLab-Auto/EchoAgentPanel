@@ -165,7 +165,7 @@ function onClick() {
   flex: none;
 }
 
-@media (max-width: 767.98px) {
+@media (max-width: 767.98px), (pointer: coarse) and (max-height: 520px) {
   /* 窄屏：只留进度条（文字省略号反而更难看），并缩小内边距。 */
   .compaction-chip__label,
   .compaction-chip__pct {

@@ -37,9 +37,10 @@ import NeumorphismTable from '@echolab-auto/ui-frame/components/NeumorphismTable
 import NeumorphismTag from '@echolab-auto/ui-frame/components/NeumorphismTag';
 import NeumorphismTextarea from '@echolab-auto/ui-frame/components/NeumorphismTextarea';
 import { useToast } from '@echolab-auto/ui-frame/composables/useToast';
-import { useTouchDevice } from '@echolab-auto/ui-frame/composables/useTouchDevice';
+import { useIsMobile } from '../use-mobile';
 import PanelIcon from './PanelIcon.vue';
 import { confirmDialog } from '../confirm';
+import { popBackLayer, pushBackLayer } from '../back-layer';
 import { state } from '../store';
 import { coreDisplay, type ModuleEventEntry } from '../state';
 import { moveAgentToRegion } from '../agent-placement';
@@ -202,7 +203,7 @@ watch(activeCategory, async () => {
 // 竖屏移动端（2026-10）：断点与库内 useTouchDevice 同源（innerWidth < 768）。
 // 一级菜单变横滑 tab 条；工作台（技能/工具/模块/智能体）从「列表+详情并排」
 // 退化为 Master-Detail 二级导航（详情态隐藏列表、头部出现返回按钮）。
-const { isMobile } = useTouchDevice();
+const isMobile = useIsMobile();
 
 // 全局 toast（替代 window.alert，2026-10 审计修复）：provider 在 App 根挂载。
 const { addToast } = useToast();
@@ -1655,6 +1656,45 @@ async function closeMobileDetail() {
   selectedModule.value = null;
   selectedTeam.value = null;
 }
+
+/**
+ * 移动端详情态接入系统返回键（2026-12）。
+ *
+ * 窄屏进详情后列表被隐藏、只剩自己的「← 返回」按钮；在此之前没有任何
+ * 返回键层栈登记（`back-layer.ts` 文件头写着「将来还有设置页的移动端
+ * master-detail」，一直没做）→ Android 返回键直接退出 PWA。
+ *
+ * 与点「← 返回」同一条路：走 `closeMobileDetail()`（含丢弃改动的确认）。
+ * 若用户在确认框里选了"继续编辑"，详情仍开着 —— 把层补压回去，下一次
+ * 返回键仍然是退出详情，而不是退出应用。
+ */
+const SETTINGS_DETAIL_BACK_LAYER = 'settings-detail';
+
+function onBackFromSettingsDetail(): void {
+  void closeMobileDetail().then(() => {
+    if (mobileDetailOpen.value) {
+      pushBackLayer(SETTINGS_DETAIL_BACK_LAYER, onBackFromSettingsDetail);
+    }
+  });
+}
+
+watch(
+  mobileDetailOpen,
+  (open, was) => {
+    if (open && !was) {
+      pushBackLayer(SETTINGS_DETAIL_BACK_LAYER, onBackFromSettingsDetail);
+    } else if (!open && was) {
+      popBackLayer(SETTINGS_DETAIL_BACK_LAYER);
+    }
+  },
+  { flush: 'post' },
+);
+
+onUnmounted(() => {
+  // 组件卸载（切去其它视图）：层栈里不能留着已不存在的详情层，
+  // 否则返回键会被一层已经关不掉的"空层"吃掉。
+  popBackLayer(SETTINGS_DETAIL_BACK_LAYER);
+});
 
 // ── Team 成员编辑（ui-frame 表单模型，NeumorphismForm 受控）──
 const teamFormId = ref('');
@@ -4761,9 +4801,14 @@ watch(
 }
 
 /* Core 连接合并页：上游 Core 与联邦网络两区块之间的分隔线
-   （两子页各带 16px 内边距，分隔线贴齐页宽并微收） */
-.cores-merged__sep {
+   （两子页各带 16px 内边距，分隔线贴齐页宽并微收）。
+   库的 `.nm-divider--horizontal` 带 width:100%，再叠横向 margin 就比容器
+   宽出 32px → 390 宽下整个 Core 连接页横向滚动（2026-12 实测 paneOverflow=32）。
+   宽度改 auto 让 margin 算进 100% 里。前缀多一层类，压过库的 (0,2,0)。 */
+.cores-merged__sep,
+.caps-detail-pane .cores-merged__sep {
   margin: 2px 16px;
+  width: auto;
 }
 
 /* ── 条目列表 ── */
@@ -5861,7 +5906,7 @@ watch(
    · 详情头部返回按钮：.caps-mobile-back（仅详情态渲染）
    桌面样式即上方默认；本段只做窄屏收敛。参考 document/panel/panel-mobile.md。
    ═══════════════════════════════════════════════════════════════════════ */
-@media (max-width: 767.98px) {
+@media (max-width: 767.98px), (pointer: coarse) and (max-height: 520px) {
   .caps {
     flex-direction: column;
     gap: 8px;
@@ -5885,6 +5930,10 @@ watch(
   }
   .caps-nav-item {
     flex: 0 0 auto;
+    /* 2026-12 修：桌面竖排菜单的 `width: 100%` 在横排 tab 条里 = 每个分类
+       占满整条（390 屏实测每项 374px，10 个分类要横滑十屏才看得完）。
+       窄屏按内容宽排。 */
+    width: auto;
     padding: 8px 12px;
     min-height: 44px;
   }

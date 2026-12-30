@@ -1187,7 +1187,7 @@ onUnmounted(() => {
 /* ── 窄屏（≤767.98，与其它设置页同一个断点）─────────────────────────────
    本页此前**没有任何媒体查询**：三个端口字段是 `flex:1 1 0`，375px 下每个只有
    约 78px，number 输入框再扣 spinner 就剩 40px 左右；320px 时数字被截断。 */
-@media (max-width: 767.98px) {
+@media (max-width: 767.98px), (pointer: coarse) and (max-height: 520px) {
   .proxy-settings__row {
     flex-wrap: wrap;
   }

@@ -642,7 +642,7 @@ onMounted(() => {
 /* 断点统一到 767.98（与 SettingsView / useTouchDevice.isMobile 一致）：
    原先这里是孤零零的 520，而卡片在 640–767 之间已经明显拥挤
    （地址 + 连通性 + 认证徽标 + 时间挤一行）。 */
-@media (max-width: 767.98px) {
+@media (max-width: 767.98px), (pointer: coarse) and (max-height: 520px) {
   .up-item__meta { flex-wrap: wrap; row-gap: var(--panel-space-2); }
   .up-item__url { flex: 1 1 100%; }
 }

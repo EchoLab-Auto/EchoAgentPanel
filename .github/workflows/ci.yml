@@ -64,6 +64,18 @@ jobs:
       # 间距字面量）。此前只在本地跑——与 vitest 同批补进 CI，防令牌漂移。
       - run: npm run lint:styles
         working-directory: web
+      # 移动端布局断言（2026-12 补进 CI）：无头 Chrome + CDP 真视口 + 安全区
+      # 注入，量几何而不是看代码。打的是上一步的生产构建（vite preview）。
+      # 此前只在本地手动跑，设置页 10 个分类的横向溢出/全宽分类 tab 全漏掉。
+      - name: Mobile layout assertions
+        working-directory: web
+        run: |
+          npx vite preview --port 8080 --strictPort >/tmp/preview.log 2>&1 &
+          for i in $(seq 1 30); do
+            if curl -sf http://127.0.0.1:8080/ >/dev/null; then break; fi
+            sleep 1
+          done
+          BASE=http://127.0.0.1:8080 npm run layout:mobile -- --strict
 
   protocol:
     name: protocol binding（严格）

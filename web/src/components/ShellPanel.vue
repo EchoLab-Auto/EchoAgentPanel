@@ -293,7 +293,7 @@ watch(shellTailSignature, () => {
 
 /* 竖屏移动端（2026-10，断点 768px）：命令输入行贴底安全区；输入字号
    提至 16px（iOS 聚焦防缩放，native input 同样适用）。 */
-@media (max-width: 767.98px) {
+@media (max-width: 767.98px), (pointer: coarse) and (max-height: 520px) {
   .shell-input {
     padding-bottom: calc(6px + env(safe-area-inset-bottom, 0px));
   }

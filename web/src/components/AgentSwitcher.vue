@@ -329,7 +329,7 @@ function select(id: string, core: string | null) {
    把「会话 / 任务 / 模型」等按钮全挤进横滚。区域徽标信息冗余（菜单里每条
    仍带），移动端隐藏；模型名已从卡片移除（只留名字 + 下拉三角），
    卡片宽度不再吃入口行预算。 */
-@media (max-width: 767.98px) {
+@media (max-width: 767.98px), (pointer: coarse) and (max-height: 520px) {
   .agent-card {
     padding: 0 6px 0 3px;
   }

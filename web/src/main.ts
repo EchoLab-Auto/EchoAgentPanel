@@ -14,6 +14,7 @@ import { startUpstreamsPolling } from './upstreams';
 import { startSessionSync } from './session-list';
 import { installChunkErrorGuard } from './lazy';
 import { installFrameBudget } from './frame-budget';
+import { installServiceWorker } from './pwa';
 import './styles.css';
 
 // chunk 加载失败全局兜底（部署后旧标签页请求旧哈希 chunk）：非异步组件
@@ -30,6 +31,8 @@ installFrameBudget();
 // 网络请求只补缺口（引导请求带 since_seq，见 connection.ts）。
 hydrateTrunkCache();
 installTrunkCacheAutosave();
+// PWA 离线外壳（2026-12）：生产构建下注册 service worker（幂等、失败静默）。
+installServiceWorker();
 // 上游 Core 连接状态（连接状态卡 / 设置页共用）：启动即轮询。
 startUpstreamsPolling();
 // 会话列表基线：连上/重连/切运行区域时自动向会话模块拉一次（不再依赖
