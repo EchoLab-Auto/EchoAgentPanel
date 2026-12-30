@@ -14,7 +14,7 @@
 //! | `RemoteApiProfileEntry` | Core 侧是 `serde_json::Value`（不定形），Panel 需要具体形状才能渲染 |
 //! | `FederationStatus` / `FederationDirectory` | Core 侧是事件变体内的内联字段，提取成命名类型便于复用 |
 //! | `ShellTerminalEntry` | 纯 Panel UI 状态（终端行），Core 不发 |
-//! | `CompactionPhase` | Core 在 `echo-session`，跨 crate 未纳入生成；两端靠注释对齐 |
+//! | `CompactionPhase` | 生成的 `CompactionProgress.phase` 仅为 string，Panel 收窄到已知阶段 |
 //! | `WorkspaceDirectoryEntry` | 生成的 `WorkspaceDirectory` 的历史别名（Panel 内延用旧名） |
 //!
 //! 改协议的正确顺序：**改 Core 的 Rust → 重跑 `npm run sync-protocol` → 回来改这里的消费代码**。
@@ -35,8 +35,7 @@ export * from './protocol.generated';
 import type {
   BackendCommand,
   BackendEvent,
-  FederatedNodeInfo,
-  FederationPeerInfo,
+  WorkspaceDirectory,
   WsMessage,
   SessionInfo as GeneratedSessionInfo,
   ShellSessionInfo as GeneratedShellSessionInfo,
@@ -50,57 +49,26 @@ export type ShellSessionInfo = WithCore<GeneratedShellSessionInfo>;
 export type TeamInfo = WithCore<GeneratedTeamInfo>;
 export type SessionInfo = WithCore<GeneratedSessionInfo>;
 
-//! TS 镜像 echo-protocol 的线格式（serde 外部标签枚举 + WsMessage 信封）。
-//!
-//! Core 的 `WsMessage` 序列化为 `{"type":"command|event","payload":{...}}`；
-//! `BackendCommand` / `BackendEvent` 是外部标签枚举（变体名即标签）。
+// BackendEvent 是外部标签联合，WsMessage 才是 type/payload 信封。
+type StatusPayload = Extract<BackendEvent, { FederationStatus: unknown }>['FederationStatus'];
+type DirectoryPayload = Extract<BackendEvent, { FederationDirectory: unknown }>['FederationDirectory'];
 
+// 旧 Core 可能不发 Panel 身份字段（按未开放展示），目录还可能没有 listen。
+// 仅放宽这些字段的必填性，值类型和其余字段均跟随生成物。
+type LegacyOptional<T, K extends keyof T> = Omit<T, K> & Partial<Pick<T, K>>;
+type PanelIdentityKeys = 'panel_ready' | 'panel_access';
 
 /** 联邦状态快照（`FederationStatus` 事件）。 */
-export interface FederationStatus {
-  enabled: boolean;
-  node_id: string;
-  node_name?: string | null;
-  listen: string;
-  peers: FederationPeerInfo[];
-  /** 本节点是否接受**联邦级 Panel 身份**（P1，2026-11；旧 Core 缺失 =
-   *  不支持，按未开放展示）。 */
-  panel_ready?: boolean;
-  /** 授予 Panel 身份的级别：off / readonly / operate / admin。 */
-  panel_access?: string;
-}
-
+export type FederationStatus = LegacyOptional<StatusPayload, PanelIdentityKeys>;
 
 /** 联邦节点目录（`RequestFederationDirectory` 响应；P2 自动发现）。
  *
  *  只含**直接邻居**：拓扑由 Panel 汇总多个节点的目录得到（联邦不做 gossip）。
  *  Panel 拿到后逐个用 Panel 身份密钥试连，成功即纳入聚合视图。 */
-export interface FederationDirectory {
-  node_id: string;
-  node_name?: string | null;
-  listen?: string;
-  panel_ready?: boolean;
-  panel_access?: string;
-  nodes: FederatedNodeInfo[];
-}
+export type FederationDirectory = LegacyOptional<DirectoryPayload, PanelIdentityKeys | 'listen'>;
 
-
-
-/** 工作区目录条目（线格式 untagged，2026-10）：
- * - 本机目录 = 纯字符串绝对路径；
- * - 跨机目录 = `{ path, node }`（node = 联邦节点名）。
- * 消费一律经 `workspace.ts` 的规范化助手（directoryPath / directoryNode）。 */
-export type WorkspaceDirectoryEntry = string | { path: string; node?: string | null };
-
-
-
-
-
-
-
-
-
-
+/** 工作区目录条目的历史名称：本机路径字符串或带节点信息的路径对象。 */
+export type WorkspaceDirectoryEntry = WorkspaceDirectory;
 
 /** 单条命令在终端中的条目（回显 + 流式输出） */
 export interface ShellTerminalEntry {
