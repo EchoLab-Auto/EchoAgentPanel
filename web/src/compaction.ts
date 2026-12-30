@@ -1,8 +1,8 @@
-//! 压缩 / 归档进度的**展示口径**（2026-10）。
+//! 归档与旧版压缩进度的展示口径。
 //!
-//! Core 在 `CompactHistory` / `ArchiveHistory` 执行期间持续推 `CompactionProgress`
-//! （`preview → archive → summarize → apply → done`），reducer 按 `(core, team)`
-//! 归档到 `state.compactions`。本模块只回答两个问题，供**多处**共用：
+//! `ArchiveHistory` 仍推 `CompactionProgress`；旧 Core 的 `summarize` 等阶段
+//! 仅用于兼容展示。`TrimContext` 由 Notice + ContextSnapshot 反馈，不走进度条。
+//! reducer 按 `(core, team, session)` 写入 `state.compactions`。本模块只回答：
 //!
 //! 1. 某条记录此刻该不该展示、该以什么状态展示（`visibleCompaction`）；
 //! 2. 全局有哪些操作正在跑（`activeCompactions`）。
@@ -21,12 +21,11 @@ export const COMPACTION_RESULT_VISIBLE_MS = 12_000;
 /**
  * 多久没有新进度就认为"这条进度已经不可信"。
  *
- * 单组 LLM 摘要最长约 2–3 分钟（`summarize` 是最慢的阶段），5 分钟留足余量。
- * 超时后**不能**让进度条继续转——用户会以为还在跑，实际事件早停了。
+ * 兼容旧 Core 耗时较长的摘要阶段；超时后不能让进度条一直转。
  */
 export const COMPACTION_STALE_MS = 5 * 60_000;
 
-/** 一条压缩记录在某个时刻的展示态。 */
+/** 一条归档或旧版压缩记录在某个时刻的展示态。 */
 export interface CompactionView {
   run: CompactionRun;
   /** 是否正在进行（据此刻禁用动作按钮）。 */
@@ -38,11 +37,9 @@ export interface CompactionView {
 /**
  * 把一条原始记录解析成"此刻该展示什么"，不该展示时返回 `null`。
  *
- * 三种"不展示"的情形：
- * - 终态且已超过 `COMPACTION_RESULT_VISIBLE_MS`（结果读完了）；
- * - 进行中但已超过 `COMPACTION_STALE_MS` 没有更新 → **转成 `failed`** 而不是
- *   返回 `null`：静默消失会让用户以为"压缩成功但没提示"，明确报一句
- *   "进度已停止更新（连接可能中断）"更接近事实。
+ * - 终态超过 `COMPACTION_RESULT_VISIBLE_MS` 就收起；
+ * - 进行中超过 `COMPACTION_STALE_MS` 没有更新，转成 `failed`，提示确认结果，
+ *   避免误以为操作已经成功。
  */
 export function visibleCompaction(
   run: CompactionRun | null | undefined,
@@ -60,7 +57,7 @@ export function visibleCompaction(
     const stale: CompactionRun = {
       ...run,
       phase: 'failed',
-      message: '压缩进度已停止更新（连接可能中断）——请刷新后确认结果',
+      message: '进度已停止更新（连接可能中断），请刷新后确认结果。',
     };
     return { run: stale, running: false, pct: pctOf(stale) };
   }

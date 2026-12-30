@@ -1,8 +1,5 @@
-//! 顶栏压缩/归档进度指示器（`CompactionIndicator.vue`）。
-//!
-//! 背景：压缩是全人格操作，Core 逐会话调 LLM 生成摘要，实测要跑几分钟。唯一
-//! 的详细视图「上下文」是个**覆盖层** —— 用户点完「压缩」关掉面板回去聊天，
-//! 就再也没有任何迹象显示"还在跑"，与"点了没反应 / 是不是卡死"完全一样。
+//! 顶栏归档进度指示器，兼容旧 Core 的压缩阶段。精简上下文不推送进度。
+//! 详细视图「上下文」是覆盖层，关掉面板回去聊天后仍应看得到进度。
 //!
 //! 契约：
 //! - 没有进行中的操作 → 整个组件不渲染（顶栏不留空壳）；
@@ -59,7 +56,18 @@ describe('CompactionIndicator · 无进行中操作', () => {
 });
 
 describe('CompactionIndicator · 单个进行中', () => {
-  it('显示阶段、人格名与百分比', () => {
+  it('归档阶段的标签和无障碍文案不误报成压缩或精简', () => {
+    state.compactions['core-a\u0000alix\u0000s1'] = run({
+      phase: 'archive', teamId: 'alix', sessionId: 's1', message: '正在归档',
+    });
+    const chip = mountIndicator().get('.compaction-chip');
+    for (const text of [chip.text(), chip.attributes('title'), chip.attributes('aria-label')]) {
+      expect(text).toContain('归档快照');
+      expect(text).not.toMatch(/压缩|精简|摘要/);
+    }
+  });
+
+  it('兼容旧版摘要：显示阶段、人格名与百分比', () => {
     state.compactions['core-a\u0000alix'] = run({ done: 3, total: 7 });
     const chip = mountIndicator().find('.compaction-chip');
     expect(chip.exists()).toBe(true);

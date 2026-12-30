@@ -1,7 +1,7 @@
 <script setup lang="ts">
 //! 上下文分块视图（内嵌于 SessionPanel，取代原 ContextModal 弹窗）。
 
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, onMounted, onUnmounted, ref, watch } from 'vue';
 import NeumorphismButton from '@echolab-auto/ui-frame/components/NeumorphismButton';
 import NeumorphismProgress from '@echolab-auto/ui-frame/components/NeumorphismProgress';
 import NeumorphismSkeleton from '@echolab-auto/ui-frame/components/NeumorphismSkeleton';
@@ -76,21 +76,28 @@ const targetTeamId = computed(() => props.teamId ?? null);
 const targetSessionId = computed(() => props.sessionId ?? null);
 const targetCore = computed(() => props.core ?? null);
 
-onMounted(() => {
-  requestSnapshot();
+// 会话操作必须在进入发送队列前就有明确归属，不能等后续选中智能体再补发。
+const targetIds = computed(() => {
+  const team_id = targetTeamId.value;
+  const session_id = targetSessionId.value;
+  return team_id?.trim() && session_id?.trim() ? { team_id, session_id } : null;
 });
 
-/** 拉取当前（team, session）的上下文快照（多会话，2026-09）。 */
+// 全局确认框可能比本组件活得更久；即使切走又切回，也要重新确认。
+let targetVersion = 0;
+function invalidateConfirmation() {
+  targetVersion++;
+  confirmClear.value = false;
+}
+watch([targetCore, targetTeamId, targetSessionId], invalidateConfirmation, { flush: 'sync' });
+onBeforeUnmount(invalidateConfirmation);
+
 function requestSnapshot() {
-  sendPending(
-    { RequestContext: { team_id: targetTeamId.value, session_id: targetSessionId.value } },
-    'context',
-  );
+  if (targetIds.value) sendPending({ RequestContext: targetIds.value }, 'context');
 }
 
-// 会话切换/挂载后重拉；忽略归属其他会话的陈旧快照（避免切换瞬间串显）。
-watch([targetTeamId, targetSessionId], () => requestSnapshot());
-
+onMounted(requestSnapshot);
+watch([targetCore, targetIds], requestSnapshot);
 onUnmounted(() => releasePending('context'));
 
 const connected = computed(() => state.connected);
@@ -158,29 +165,16 @@ function blockBarWidth(tokens: number): string {
   return `${value > 0 ? Math.max(value, 0.8) : 0}%`;
 }
 
-// 两步确认：第一次点击武装，第二次发送清空命令。
-// 只清**当前会话**（2026-10 修复）：此前不带 session_id，Core 会把同一
-// 人格下所有会话（QQ 群/私聊、其他 workspace 会话）的记忆一并清空。
+// 两步清理的第一次点击只对当前目标有效；切换时由 invalidateConfirmation 撤销。
 function handleClear() {
+  const target = targetIds.value;
+  if (!target || compacting.value) return;
   if (!confirmClear.value) {
     confirmClear.value = true;
     return;
   }
   confirmClear.value = false;
-  // fail-closed：会话未知时不发命令——缺 session_id 在 Core 语义是
-  // 「清空该人格全部会话」，与按钮「只清当前会话」的承诺不符；误触代价
-  // 不可恢复，宁可拒绝（2026-10 用户报告教训）。
-  if (!targetSessionId.value) {
-    addToast({
-      message: '当前会话尚未确定，无法执行清理（防止误清其他会话）。请先选择会话。',
-      type: 'warning',
-      duration: 5000,
-    });
-    return;
-  }
-  sendCommand({
-    ClearHistory: { team_id: targetTeamId.value, session_id: targetSessionId.value },
-  });
+  sendCommand({ ClearHistory: target });
 }
 
 function refresh() {
@@ -193,37 +187,7 @@ function reloadSkills() {
   refresh();
 }
 
-// 归档**当前会话**（2026-10 修复）：此前不带 session_id，Core 走旧语义
-// （整档归档 + 全量清空），点一次清掉同人格下所有会话——与确认框
-// 「归档当前会话」的承诺不符（「清理历史记忆」同类问题的漏网）。
-async function archiveHistory() {
-  const ok = await confirmDialog(
-    '归档当前会话？将复制完整快照到 archives/ 并清空**当前会话**的历史（其他会话不受影响；不可恢复）。',
-    {
-      title: '归档会话历史',
-      danger: true,
-      confirmText: '归档',
-    },
-  );
-  if (!ok) return;
-  // fail-closed：会话未知时不发命令——Core 对缺 session_id 同样拒绝
-  // （fail-closed：旧语义的降级执行曾是整档归档 + 清掉该人格全部会话，
-  // 误触代价不可恢复；同 handleClear 的发送前守卫，2026-10 用户报告教训）。
-  if (!targetSessionId.value) {
-    addToast({
-      message: '当前会话尚未确定，无法执行归档（防止误清其他会话）。请先选择会话。',
-      type: 'warning',
-      duration: 5000,
-    });
-    return;
-  }
-  sendCommand({
-    ArchiveHistory: { team_id: targetTeamId.value, session_id: targetSessionId.value },
-  });
-}
-
-// ── 压缩 / 归档进度 ────────────────────────────────────────────
-// 键口径与 `snapshot` 一致：按 (core, team, session) 归档。
+// 归档与旧版压缩进度按 (core, team, session) 隔离。
 const compactionKey = computed(() =>
   // 与快照同一键口径：(core, team, session)。旧 Core 回退已移除（2026-11）。
   sessionScopedKey(targetCore.value, targetTeamId.value, targetSessionId.value ?? ''),
@@ -259,32 +223,29 @@ const compactionVariant = computed(() => {
   return 'primary' as const;
 });
 
-// 压缩只作用于当前会话；缺少会话标识时 fail-closed，绝不能退化为全人格压缩。
-async function compactHistory() {
-  const ok = await confirmDialog(
-    '压缩当前会话的历史？早期事件将替换为摘要（保留最近 40 条；LLM 摘要生成可能需要数分钟），其他会话不受影响。',
-    {
-      title: '压缩当前会话历史',
-      danger: true,
-      confirmText: '压缩',
-    },
-  );
+// 精简只收 Notice 和 ContextSnapshot，不创建进度、不等 CompactionProgress。
+// 归档仍有进度；旧 Core 的进度只展示，绝不通过旧命令重试。
+async function confirmSessionAction(action: 'trim' | 'archive') {
+  const target = targetIds.value;
+  if (!target || compacting.value) return;
+  confirmClear.value = false;
+  const version = targetVersion;
+  const ok = action === 'archive'
+    ? await confirmDialog(
+        '将完整快照保存到 archives/，然后清空当前会话的历史。清空后不可恢复，其他会话不受影响。',
+        { title: '归档并清空当前会话？', danger: true, confirmText: '归档并清空' },
+      )
+    : await confirmDialog(
+        '只影响当前会话的工作上下文，从下一轮起生效。不生成摘要，不删除记录，也不影响正在执行的请求。Core 重启后可根据对话记录重新计算工作上下文。',
+        { title: '精简上下文', confirmText: '精简上下文' },
+      );
   if (!ok) return;
-  if (!targetSessionId.value) {
-    addToast({
-      message: '当前会话尚未确定，无法执行压缩（防止误压其他会话）。请先选择会话。',
-      type: 'warning',
-      duration: 5000,
-    });
+  if (version !== targetVersion || compacting.value) {
+    addToast({ message: '会话或操作状态已变化，本次操作已取消。', type: 'warning' });
     return;
   }
-  sendCommand({
-    CompactHistory: {
-      team_id: targetTeamId.value,
-      session_id: targetSessionId.value,
-      keep_recent: 40,
-    },
-  });
+  if (action === 'archive') sendCommand({ ArchiveHistory: target });
+  else sendCommand({ TrimContext: target });
 }
 </script>
 
@@ -301,7 +262,8 @@ async function compactHistory() {
       <button
         class="ctx-clear"
         :class="{ confirm: confirmClear }"
-        title="清空**当前会话**的对话历史与上下文记忆（不可恢复；不影响其他会话）"
+        :disabled="!targetIds || compacting"
+        title="清空当前会话的对话历史与上下文记忆（不可恢复；不影响其他会话）"
         @click="handleClear"
       >
         {{ confirmClear ? '确认清理？不可恢复' : '清理历史记忆' }}
@@ -309,20 +271,20 @@ async function compactHistory() {
       <NeumorphismButton
         variant="glass"
         :size="32"
-        :disabled="compacting"
-        :title="compacting ? '正在压缩/归档中，请等待完成' : '归档当前会话的历史快照'"
-        @click="archiveHistory"
+        :disabled="!targetIds || compacting"
+        :title="compacting ? '请等待当前操作完成' : '归档并清空当前会话的历史（不可恢复）'"
+        @click="confirmSessionAction('archive')"
       >
-        归档
+        归档并清空
       </NeumorphismButton>
       <NeumorphismButton
         variant="glass"
         :size="32"
-        :disabled="compacting"
-        :title="compacting ? '正在压缩/归档中，请等待完成' : '仅压缩当前会话的历史（其他会话不受影响）'"
-        @click="compactHistory"
+        :disabled="!targetIds || compacting"
+        :title="compacting ? '请等待当前操作完成' : '仅精简当前会话的工作上下文，下一轮起生效，不删除记录'"
+        @click="confirmSessionAction('trim')"
       >
-        压缩
+        精简上下文
       </NeumorphismButton>
       <NeumorphismButton variant="glass" :size="32" title="重新发现技能目录中的 SKILL.md 并刷新注入" @click="reloadSkills">重载技能</NeumorphismButton>
       <NeumorphismButton
@@ -337,10 +299,7 @@ async function compactHistory() {
       </NeumorphismButton>
     </div>
 
-    <!-- 压缩 / 归档进度：放在**最外层**——它是"点完按钮之后发生了什么"的
-         唯一反馈。此前它被包在 `v-else`（有快照）分支里：压缩期间 Core 重载
-         会话会让快照短暂为 null，进度条随之消失；无快照时点「压缩」更是全程
-         看不到。进度与快照是两个独立事实，不该互相门控。 -->
+    <!-- 归档和旧版压缩的进度独立于快照：即使快照暂时缺失也要展示。 -->
     <div
       v-if="compaction"
       class="ctx-compaction"
@@ -357,8 +316,7 @@ async function compactHistory() {
         <span v-if="compactionCount" class="ctx-compaction-count">
           {{ compactionCount }}
         </span>
-        <!-- 只在**长度确定**的阶段显示百分比：不确定阶段（如"正在计算压缩
-             计划…"）写"0%"是误导，进度条本身已经表达了"还在跑"。 -->
+        <!-- 长度不确定的阶段不显示误导性的「0%」。 -->
         <span v-if="compacting && compaction.total > 0" class="ctx-compaction-pct">
           {{ compactionPct }}%
         </span>
@@ -489,10 +447,7 @@ async function compactHistory() {
 </template>
 
 <style scoped>
-/* ── 压缩 / 归档进度条（2026-10）─────────────────────────────────────────
-   位置在面板最上方（模板里排在 ctx-summary 之前）：它是"点完按钮之后发生了什么"
-   的唯一反馈，必须在首屏就能看到。
-   三态用左边框与底色区分，不加图标——同一套玻璃配方里塞图标会显得比正文还重。 */
+/* 归档和旧版压缩的进度条放在 ctx-summary 之前，无快照时也可见。 */
 .ctx-compaction {
   display: flex;
   flex-direction: column;
@@ -536,7 +491,7 @@ async function compactHistory() {
   font-size: 11px;
   line-height: 1.45;
   color: var(--nm-text-secondary);
-  /* 摘要路径可能很长（归档文件路径）：折行而不是撑破面板 */
+  /* 归档文件路径可能很长，折行而不是撑破面板。 */
   overflow-wrap: anywhere;
 }
 
@@ -557,6 +512,7 @@ async function compactHistory() {
 
 .ctx-view-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 10px;
   margin-bottom: 12px;

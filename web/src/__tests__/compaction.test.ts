@@ -1,4 +1,4 @@
-//! 压缩/归档进度展示口径（`compaction.ts`）。
+//! 归档与旧版压缩进度展示口径（`compaction.ts`）。
 //!
 //! 这套判定同时供两处使用：上下文面板里的进度块，与顶栏的全局指示器。
 //! 两处各写一份会让过期阈值悄悄漂移成"顶栏说在跑、面板说已失败"——所以
@@ -75,7 +75,14 @@ describe('visibleCompaction · 超时兜底', () => {
     expect(view.run.message).toContain('停止更新');
   });
 
-  it('超时阈值内仍在跑（单组 LLM 摘要最长约 2–3 分钟，5 分钟留足余量）', () => {
+  it('归档进度超时不误报成压缩或精简', () => {
+    const view = visibleCompaction(run({ phase: 'archive', message: '归档中' }), 1_001 + COMPACTION_STALE_MS)!;
+    expect(view.run.message).toContain('进度已停止更新');
+    expect(view.run.message).not.toMatch(/压缩|精简|摘要/);
+    expect(view.running).toBe(false);
+  });
+
+  it('旧版摘要进度在超时阈值内仍按进行中显示', () => {
     const view = visibleCompaction(run(), 1_000 + COMPACTION_STALE_MS)!;
     expect(view!.running).toBe(true);
     expect(view!.run.phase).toBe('summarize');

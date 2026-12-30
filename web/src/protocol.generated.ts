@@ -48,7 +48,7 @@ values: { [key in string]: string }, } } | { "CancelCredential": { id: string, }
 /**
  * 系统提示词 skill（system: true）：内容注入 base 区。
  */
-system: boolean, } } | { "DeleteSkill": { name: string, } } | { "ArchiveHistory": { team_id?: string | null, session_id?: string | null, } } | { "CompactHistory": { team_id?: string | null, session_id?: string | null, keep_recent?: number | null, } } | "RequestModulesList" | "RequestTeamsList" | { "ToggleTeam": { id: string, enabled: boolean, } } | { "SaveTeam": { id: string, name: string, description: string, system_prompt: string, enabled: boolean, 
+system: boolean, } } | { "DeleteSkill": { name: string, } } | { "ArchiveHistory": { team_id?: string | null, session_id?: string | null, } } | { "TrimContext": { team_id?: string | null, session_id?: string | null, } } | "RequestModulesList" | "RequestTeamsList" | { "ToggleTeam": { id: string, enabled: boolean, } } | { "SaveTeam": { id: string, name: string, description: string, system_prompt: string, enabled: boolean, 
 /**
  * 该 agent 系统提示词由哪些 skill 组成（空 = 用 system_prompt 字段）。
  */
@@ -334,7 +334,7 @@ team_id?: string | null,
  */
 session_id?: string | null, 
 /**
- * 阶段：`preview` / `archive` / `summarize` / `apply` / `done` / `failed`。
+ * 阶段：`archive` / `done` / `failed`。
  */
 phase: string, 
 /**

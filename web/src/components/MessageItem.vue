@@ -143,16 +143,16 @@ const timeLabel = computed(() => {
             v-if="!props.archiveExpanded || props.archiveHasOlder"
             type="button"
             class="msg-item__archive-btn"
-            :title="`从归档 ${archiveName} 展开压缩前的历史`"
+            :title="`只读查看归档 ${archiveName}，不改变工作上下文`"
             @click="emit('expand-archive')"
           >
-            {{ props.archiveExpanded ? '展开更早的压缩历史' : '展开压缩前的历史' }}
+            {{ props.archiveExpanded ? '展开更早的归档' : '展开压缩前的历史' }}（只读）
           </button>
           <button
             v-if="props.archiveExpanded"
             type="button"
             class="msg-item__archive-btn msg-item__archive-btn--quiet"
-            title="收起压缩前的历史，只看当前上下文"
+            title="收起历史归档，不改变工作上下文"
             @click="emit('collapse-archive')"
           >
             收起

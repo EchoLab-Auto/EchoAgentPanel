@@ -161,6 +161,8 @@ describe('压缩前历史：面板只做入口', () => {
     expect(messageItem).toContain("emit('collapse-archive')");
     expect(messageItem).toContain('更早的归档已清理');
     expect(messageItem).toContain('展开压缩前的历史');
+    expect(messageItem).toContain('只读查看归档');
+    expect(messageItem).toContain('不改变工作上下文');
   });
 
   it('展开后把视线落到压缩边界（否则新内容���渲染窗口之外）', () => {

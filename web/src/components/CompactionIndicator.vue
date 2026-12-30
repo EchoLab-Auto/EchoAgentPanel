@@ -1,26 +1,8 @@
 <script setup lang="ts">
-//! 顶栏压缩/归档进度指示器（2026-10）。
+//! 顶栏归档进度指示器，兼容旧 Core 的压缩进度。
 //!
-//! ## 为什么需要它
-//!
-//! 压缩是**会话级**操作（2026-10 作用域普查修正：此前是全人格），Core 调 LLM
-//! 生成摘要，实测要跑几分钟。此前
-//! 唯一反馈是「上下文」面板里的进度块 —— 而那个面板是个覆盖层：用户点完
-//! 「压缩」关掉面板回去聊天，就再也没有任何迹象显示"还在跑"。表现与
-//! "点了没反应"、"是不是卡死了"完全一样。
-//!
-//! 本组件常驻顶栏（`header-mid` 那段此前的留空），跨视图可见：不管当前在
-//! 聊天、设置还是 Shell，只要有人在压缩就看得见进度。
-//!
-//! ## 展示口径
-//!
-//! 判定住在 `compaction.ts`（与面板共用同一份），这里只做聚合：
-//! - 1 个：`压缩 · alix 43%` + 细进度条；
-//! - 多个：`压缩 ×2` + 第一个的阶段（`title` 里列全）；
-//! - 0 个：整个组件不渲染（顶栏不留空壳）。
-//!
-//! 点击 → 打开「上下文」覆盖面板（再点一次关闭）：进度条的唯一详细视图在
-//! 那里，指示器的职责是"让你知道有事在跑，并且一键能看到全貌"。
+//! 关闭上下文面板后仍能看到正在进行的操作，点击可重新打开详情。
+//! 阶段与过期判定和面板共用 `compaction.ts`。精简上下文没有进度事件。
 
 import { computed, onMounted, onUnmounted, ref } from 'vue';
 import NeumorphismProgress from '@echolab-auto/ui-frame/components/NeumorphismProgress';
@@ -96,7 +78,7 @@ const title = computed(() => {
     const pct = run.total > 0 ? ` ${item.view.pct}%` : '';
     return `${teamLabel(item.teamId)} @ ${core.name} · ${compactionPhaseLabel(run.phase)}${count}${pct}`;
   });
-  return ['压缩/归档进行中（点击查看详细进度）', ...lines].join('\n');
+  return ['会话操作进行中（点击查看详细进度）', ...lines].join('\n');
 });
 
 /** 点击：切到（或关掉）「上下文」覆盖面板 —— 进度的详细视图在那里。 */
@@ -111,7 +93,7 @@ function onClick() {
     type="button"
     class="compaction-chip"
     :title="title"
-    :aria-label="`压缩进行中：${label}${pctText ? ' ' + pctText : ''}（点击查看详细进度）`"
+    :aria-label="`会话操作进行中：${label}${pctText ? ' ' + pctText : ''}（点击查看详细进度）`"
     @click="onClick"
   >
     <span class="compaction-chip__label">{{ label }}</span>

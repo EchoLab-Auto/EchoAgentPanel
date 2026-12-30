@@ -1,85 +1,52 @@
-//! 上下文分块视图契约测试（ClearHistory / ArchiveHistory / CompactHistory）。
-//!
-//! 用户报告：这些按钮位于当前会话窗口，但此前只带 team_id，Core 会清理、
-//! 归档或压缩该人格的全部会话，波及其他窗口与 QQ 会话。
-//! 正常路径必须携带 session_id；会话未知时面板与 Core 均 fail-closed。
+//! 当前会话的工作上下文与历史操作：目标必须明确，确认后不能跨会话发送。
 
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { flushPromises, mount } from '@vue/test-utils';
+import { flushPromises, mount, type VueWrapper } from '@vue/test-utils';
 
 vi.mock('../../connection', () => {
   const sendCommand = vi.fn();
   return {
     sendCommand,
-    // sendPending = 登记加载跟踪 + 发命令（生产语义）：测试等价转发。
-    sendPending: vi.fn((command: unknown) => sendCommand(command as never)),
+    // 与生产语义一致，快照请求也记入发送序列。
+    sendPending: vi.fn((command: unknown) => sendCommand(command)),
   };
 });
-
-vi.mock('../../confirm', () => ({
-  // 确认框服务（2026-10 审计：window.confirm 已替换为全局 Modal 确认）。
-  // 默认同意——「归档」经 confirmDialog 确认后发送命令；需要"拒绝"的
-  // 用例再覆盖返回值。
-  confirmDialog: vi.fn(() => Promise.resolve(true)),
-}));
+vi.mock('../../confirm', () => ({ confirmDialog: vi.fn() }));
 
 import ContextView from '../ContextView.vue';
 import { sendCommand } from '../../connection';
 import { confirmDialog } from '../../confirm';
-import { state } from '../../store';
+import { dispatch, state } from '../../store';
 
-/** 全部 ClearHistory 调用。 */
-function clearCalls() {
-  return vi
-    .mocked(sendCommand)
-    .mock.calls.filter(
-      ([c]) => typeof c === 'object' && c !== null && 'ClearHistory' in (c as object),
-    );
+const target = { teamId: 'alix', sessionId: 'local:workspace:proj/win-a:local_user', core: 'core-a' };
+const ids = { team_id: target.teamId, session_id: target.sessionId };
+
+beforeEach(() => {
+  vi.mocked(sendCommand).mockReset().mockReturnValue(true);
+  vi.mocked(confirmDialog).mockReset().mockResolvedValue(true);
+  state.connected = true;
+  state.contexts = {};
+  state.compactions = {};
+  state.toasts = [];
+});
+
+function actionButton(wrapper: VueWrapper, label: string) {
+  const button = wrapper.findAll('button').find((b) => b.text() === label);
+  expect(button, `「${label}」按钮`).toBeDefined();
+  return button!;
 }
 
-/** 全部 ArchiveHistory 调用。 */
-function archiveCalls() {
-  return vi
-    .mocked(sendCommand)
-    .mock.calls.filter(
-      ([c]) => typeof c === 'object' && c !== null && 'ArchiveHistory' in (c as object),
-    );
+async function clickAction(wrapper: VueWrapper, label: string) {
+  await actionButton(wrapper, label).trigger('click');
+  await flushPromises();
 }
 
-/** 点击顶栏「归档」按钮（NeumorphismButton 渲染为原生 button）。 */
-async function clickArchive(wrapper: ReturnType<typeof mount>) {
-  const button = wrapper.findAll('button').find((b) => b.text().includes('归档'));
-  expect(button, '「归档」按钮').toBeTruthy();
-  await button!.trigger('click');
-}
-
-/**
- * 压缩 / 归档进度条（2026-10）。
- *
- * 契约：Core 推 `CompactionProgress` → 面板**在首屏可见处**画出阶段与
- * `done/total`；进行中禁用两个动作按钮（重复点击会撞 Core 的 compact_lock，
- * 看起来像毫无响应）；终态定时收掉；进度停更超时后转成失败提示（不能让
- * 进度条永远转下去）。
- */
-describe('ContextView 压缩进度', () => {
-  // 复合键是 `core\u0000team\u0000session`（见 keys.ts::sessionScopedKey），不是 `::`——写错了
-  // 这条测试只会"恰好通过"（取不到记录 → 不渲染），什么都测不到。
+describe('ContextView 归档和旧版压缩进度', () => {
   const key = 'core-a\u0000alix\u0000s1';
-  const snapshot = {
-    session_id: 's1',
-    messages: [],
-    blocks: [],
-    total_tokens: 0,
-    limit_tokens: 1000,
-  };
-
   beforeEach(() => {
-    vi.mocked(sendCommand).mockClear();
-    state.connected = true;
-    state.contexts = {};
-    state.compactions = {};
-    // 快照仅用于常规内容；进度块**不再**依赖它（见「无快照」用例）。
-    state.contexts['core-a\u0000alix\u0000s1'] = snapshot as never;
+    dispatch({ ContextSnapshot: {
+      team_id: 'alix', session_id: 's1', messages: [], blocks: [], total_tokens: 0, limit_tokens: 1000,
+    } }, 'core-a');
   });
 
   function seed(phase: string, done = 0, total = 0) {
@@ -106,19 +73,17 @@ describe('ContextView 压缩进度', () => {
     wrapper.unmount();
   });
 
-  it('进行中：禁用「归档」与「压缩」（避免撞 Core 的 compact_lock）', async () => {
+  it('旧版摘要进行中也禁用「归档并清空」与「精简上下文」', () => {
     seed('summarize', 1, 4);
     const wrapper = mount(ContextView, {
       props: { teamId: 'alix', sessionId: 's1', core: 'core-a' },
     });
-    const archive = wrapper.findAll('button').find((b) => b.text().includes('归档'));
-    const compact = wrapper.findAll('button').find((b) => b.text().includes('压缩'));
-    expect(archive!.attributes('disabled')).toBeDefined();
-    expect(compact!.attributes('disabled')).toBeDefined();
+    expect(actionButton(wrapper, '归档并清空').attributes('disabled')).toBeDefined();
+    expect(actionButton(wrapper, '精简上下文').attributes('disabled')).toBeDefined();
     wrapper.unmount();
   });
 
-  it('终态：显示结果且不再禁用按钮（可以再压一次）', async () => {
+  it('终态：显示结果且不再禁用按钮', () => {
     seed('done', 5, 5);
     const wrapper = mount(ContextView, {
       props: { teamId: 'alix', sessionId: 's1', core: 'core-a' },
@@ -126,8 +91,8 @@ describe('ContextView 压缩进度', () => {
     const box = wrapper.find('.ctx-compaction');
     expect(box.exists()).toBe(true);
     expect(box.classes()).toContain('ctx-compaction--done');
-    const compact = wrapper.findAll('button').find((b) => b.text().includes('压缩'));
-    expect(compact!.attributes('disabled')).toBeUndefined();
+    expect(actionButton(wrapper, '归档并清空').attributes('disabled')).toBeUndefined();
+    expect(actionButton(wrapper, '精简上下文').attributes('disabled')).toBeUndefined();
     wrapper.unmount();
   });
 
@@ -180,12 +145,9 @@ describe('ContextView 压缩进度', () => {
   });
 
   it('无快照时进度照常显示（进度与快照是两个独立事实）', async () => {
-    // 2026-10 实测：进度块此前被包在 `v-else`（有快照）分支里 ——
-    // ① 压缩期间 Core 重载会话会让快照短暂为 null，进度条随之消失；
-    // ② 无快照时点「压缩」（按钮在头部工具栏，不受快照门控）全程看不到反馈。
-    // 进度是"动作的反馈"，不该被另一个数据源的存在性门控。
-    state.contexts = {}; // 没有快照
-    seed('summarize', 2, 5);
+    // 归档期间快照可能短暂缺失，不能因此隐藏进度。
+    state.contexts = {};
+    seed('archive', 2, 5);
     const wrapper = mount(ContextView, {
       props: { teamId: 'alix', sessionId: 's1', core: 'core-a' },
     });
@@ -195,150 +157,152 @@ describe('ContextView 压缩进度', () => {
 
     const box = wrapper.find('.ctx-compaction');
     expect(box.exists(), '无快照时也必须画出进度块').toBe(true);
-    expect(box.text()).toContain('生成摘要');
+    expect(box.text()).toContain('归档快照');
     expect(box.text()).toContain('2/5 组');
     wrapper.unmount();
   });
 });
 
 describe('ContextView 清理历史记忆（会话范围契约）', () => {
-  beforeEach(() => {
+  it('两步确认后只清当前会话', async () => {
+    const wrapper = mount(ContextView, { props: target });
+    const btn = wrapper.get('.ctx-clear');
     vi.mocked(sendCommand).mockClear();
-    state.contexts = {};
-    // 残留的进行态会把按钮置灰（点击静默无效）——用例之间必须清干净。
-    state.compactions = {};
-    state.connected = true;
-  });
-
-  it('两步确认后发送带 session_id 的 ClearHistory——只清当前会话', async () => {
-    const wrapper = mount(ContextView, {
-      props: {
-        teamId: 'alix',
-        sessionId: 'local:workspace:proj:alice',
-        core: 'core-a',
-      },
-    });
-    const btn = wrapper.find('.ctx-clear');
-    expect(btn.exists()).toBe(true);
-
-    // 第一次点击：只武装，不发送。
     await btn.trigger('click');
-    expect(clearCalls()).toHaveLength(0);
+    expect(sendCommand).not.toHaveBeenCalled();
     expect(btn.text()).toContain('确认');
-
-    // 第二次：发送——**必须携带 session_id**（缺省时 Core 全量清空）。
     await btn.trigger('click');
-    const calls = clearCalls();
-    expect(calls).toHaveLength(1);
-    expect(calls[0][0]).toEqual({
-      ClearHistory: { team_id: 'alix', session_id: 'local:workspace:proj:alice' },
-    });
-  });
-
-  it('会话未知时 fail-closed：不发 ClearHistory（防误升级为全量清理）', async () => {
-    const wrapper = mount(ContextView, {
-      props: {
-        teamId: 'alix',
-        sessionId: null,
-        core: 'core-a',
-      },
-    });
-    const btn = wrapper.find('.ctx-clear');
-    // 两步确认都点（武装 + 确认）。
-    await btn.trigger('click');
-    await btn.trigger('click');
-    expect(clearCalls()).toHaveLength(0);
+    expect(vi.mocked(sendCommand).mock.calls).toStrictEqual([[{ ClearHistory: ids }]]);
+    wrapper.unmount();
   });
 });
 
-describe('ContextView 归档（会话范围契约）', () => {
-  beforeEach(() => {
+describe('ContextView 归档并清空', () => {
+  it('明确提示清空且不可恢复，确认后只发当前会话的 ArchiveHistory', async () => {
+    const wrapper = mount(ContextView, { props: target });
     vi.mocked(sendCommand).mockClear();
-    vi.mocked(confirmDialog).mockClear();
-    vi.mocked(confirmDialog).mockResolvedValue(true);
-    state.contexts = {};
-    // 同上：`compacting` 为真时「归档」按钮 disabled，trigger 不会触发点击。
-    state.compactions = {};
-    state.connected = true;
-  });
-
-  it('确认后发送带 session_id 的 ArchiveHistory——只归档当前会话', async () => {
-    const wrapper = mount(ContextView, {
-      props: {
-        teamId: 'alix',
-        sessionId: 'local:workspace:proj:alice',
-        core: 'core-a',
-      },
-    });
-    await clickArchive(wrapper);
-    await flushPromises();
-    // 两步确认的第二步（确认框）出现且被同意。
-    expect(confirmDialog).toHaveBeenCalledTimes(1);
-    const calls = archiveCalls();
-    expect(calls).toHaveLength(1);
-    expect(calls[0][0]).toEqual({
-      ArchiveHistory: { team_id: 'alix', session_id: 'local:workspace:proj:alice' },
-    });
-  });
-
-  it('会话未知时 fail-closed：不发 ArchiveHistory（防误升级为全量归档+清空）', async () => {
-    const wrapper = mount(ContextView, {
-      props: {
-        teamId: 'alix',
-        sessionId: null,
-        core: 'core-a',
-      },
-    });
-    await clickArchive(wrapper);
-    await flushPromises();
-    expect(archiveCalls()).toHaveLength(0);
-  });
-});
-
-function compactCalls() {
-  return vi
-    .mocked(sendCommand)
-    .mock.calls.filter(
-      ([c]) => typeof c === 'object' && c !== null && 'CompactHistory' in (c as object),
+    await clickAction(wrapper, '归档并清空');
+    expect(confirmDialog).toHaveBeenCalledWith(
+      expect.stringMatching(/清空当前会话的历史.*不可恢复/),
+      expect.objectContaining({ danger: true, confirmText: '归档并清空' }),
     );
-}
-
-async function clickCompact(wrapper: ReturnType<typeof mount>) {
-  const button = wrapper.findAll('button').find((b) => b.text().includes('压缩'));
-  expect(button, '「压缩」按钮').toBeTruthy();
-  await button!.trigger('click');
-  await flushPromises();
-}
-
-describe('ContextView 压缩的会话作用域', () => {
-  beforeEach(() => {
-    vi.mocked(sendCommand).mockClear();
-    vi.mocked(confirmDialog).mockClear();
+    expect(vi.mocked(sendCommand).mock.calls).toStrictEqual([[{ ArchiveHistory: ids }]]);
+    dispatch({ CompactionProgress: {
+      ...ids, phase: 'archive', done: 0, total: 0, sessions: 1, message: '正在归档',
+    } }, target.core);
+    await flushPromises();
+    expect(wrapper.get('.ctx-compaction').text()).toContain('归档快照');
+    expect(actionButton(wrapper, '归档并清空').attributes('disabled')).toBeDefined();
+    expect(actionButton(wrapper, '精简上下文').attributes('disabled')).toBeDefined();
+    wrapper.unmount();
   });
+});
 
-  it('只压缩当前会话：命令同时携带 team_id 与 session_id', async () => {
-    const wrapper = mount(ContextView, {
-      props: { teamId: 'alix', sessionId: 'local:workspace:proj/win-a:local_user', core: 'core-a' },
-    });
-    await clickCompact(wrapper);
-    expect(compactCalls()).toHaveLength(1);
-    expect(compactCalls()[0][0]).toEqual({
-      CompactHistory: {
-        team_id: 'alix',
-        session_id: 'local:workspace:proj/win-a:local_user',
-        keep_recent: 40,
-      },
-    });
-    expect(vi.mocked(confirmDialog).mock.calls[0][0]).toContain('其他会话不受影响');
+describe('ContextView 精简上下文', () => {
+  it('只发送一次 TrimContext，确认框明确作用范围、时机和历史记录的保留方式', async () => {
+    const wrapper = mount(ContextView, { props: target });
+    vi.mocked(sendCommand).mockClear(); // 去掉挂载时的 RequestContext。
+    await clickAction(wrapper, '精简上下文');
+    expect(confirmDialog).toHaveBeenCalledTimes(1);
+    const [message, options] = vi.mocked(confirmDialog).mock.calls[0];
+    expect(options).toMatchObject({ title: '精简上下文', confirmText: '精简上下文' });
+    expect(options?.danger).not.toBe(true);
+    for (const text of [
+      '只影响当前会话的工作上下文', '下一轮起生效', '不生成摘要', '不删除记录',
+      '不影响正在执行的请求', '重启后可根据对话记录重新计算',
+    ]) expect(message).toContain(text);
+    expect(message).not.toMatch(/最近 40 条|数分钟|LLM/);
+    expect(wrapper.findAll('button').some((b) => b.text() === '压缩')).toBe(false);
+    // 严格检查整个命令序列：无 keep_recent、旧命令、清空、归档或额外快照请求。
+    expect(vi.mocked(sendCommand).mock.calls).toStrictEqual([[{ TrimContext: ids }]]);
+    expect(wrapper.find('.ctx-compaction').exists()).toBe(false);
+
+    dispatch({ Notice: { ...ids, ok: true, message: '已精简工作上下文' } }, target.core);
+    dispatch({ ContextSnapshot: {
+      ...ids, messages: [], blocks: [], total_tokens: 123, limit_tokens: 1000,
+    } }, target.core);
+    await flushPromises();
+    expect(state.toasts).toContainEqual(expect.objectContaining({ kind: 'success', text: '已精简工作上下文' }));
+    expect(wrapper.get('.ctx-modal-subtitle').text()).toContain('123/1000');
+    expect(state.compactions).toEqual({});
+    expect(wrapper.find('.ctx-compaction').exists()).toBe(false);
+    expect(actionButton(wrapper, '精简上下文').attributes('disabled')).toBeUndefined();
+    expect(sendCommand).toHaveBeenCalledTimes(1);
     wrapper.unmount();
   });
 
-  it('会话未知时 fail-closed：不发 CompactHistory', async () => {
-    const wrapper = mount(ContextView, {
-      props: { teamId: 'alix', sessionId: null, core: 'core-a' },
+  it('拒发或旧 Core 不支持时绝不回退 CompactHistory', async () => {
+    const wrapper = mount(ContextView, { props: target });
+    vi.mocked(sendCommand).mockClear().mockReturnValueOnce(false);
+    await clickAction(wrapper, '精简上下文');
+    expect(vi.mocked(sendCommand).mock.calls).toStrictEqual([[{ TrimContext: ids }]]);
+    vi.mocked(sendCommand).mockClear().mockReturnValueOnce(true);
+    await clickAction(wrapper, '精简上下文');
+    dispatch({ Notice: { ...ids, ok: false, message: '不支持此命令' } }, target.core);
+    await flushPromises();
+    expect(vi.mocked(sendCommand).mock.calls).toStrictEqual([[{ TrimContext: ids }]]);
+    expect(wrapper.find('.ctx-compaction').exists()).toBe(false);
+    wrapper.unmount();
+  });
+});
+
+describe('会话操作的确认边界', () => {
+  it.each([
+    { teamId: null }, { teamId: '' }, { teamId: '   ' },
+    { sessionId: null }, { sessionId: '' }, { sessionId: '   ' },
+  ])('缺少有效目标时不确认、不发送也不暂存：%o', async (missing) => {
+    const wrapper = mount(ContextView, { props: { ...target, ...missing } });
+    vi.mocked(sendCommand).mockClear();
+    await clickAction(wrapper, '精简上下文');
+    await clickAction(wrapper, '归档并清空');
+    await wrapper.get('.ctx-clear').trigger('click');
+    await wrapper.get('.ctx-clear').trigger('click');
+    expect(confirmDialog).not.toHaveBeenCalled();
+    expect(sendCommand).not.toHaveBeenCalled();
+    wrapper.unmount();
+  });
+
+  it.each(['精简上下文', '归档并清空'])('%s：用户取消时不发任何命令', async (label) => {
+    const wrapper = mount(ContextView, { props: target });
+    vi.mocked(sendCommand).mockClear();
+    vi.mocked(confirmDialog).mockResolvedValueOnce(false);
+    await clickAction(wrapper, label);
+    expect(confirmDialog).toHaveBeenCalledTimes(1);
+    expect(sendCommand).not.toHaveBeenCalled();
+    wrapper.unmount();
+  });
+
+  describe.each(['精简上下文', '归档并清空'])('%s 的确认框', (label) => {
+    it.each(['sessionId', 'teamId', 'core', '切走又切回', '卸载'])('确认期间%s 变化，原确认失效', async (change) => {
+      const wrapper = mount(ContextView, { props: target });
+      let accept!: (ok: boolean) => void;
+      vi.mocked(confirmDialog).mockReturnValueOnce(new Promise((resolve) => { accept = resolve; }));
+      await clickAction(wrapper, label);
+      expect(confirmDialog).toHaveBeenCalledTimes(1);
+      if (change === '卸载') {
+        wrapper.unmount();
+      } else if (change === '切走又切回') {
+        await wrapper.setProps({ sessionId: 'another' });
+        await wrapper.setProps(target);
+      } else {
+        await wrapper.setProps({ [change]: 'another' });
+      }
+      vi.mocked(sendCommand).mockClear(); // 切换本身会拉快照。
+      accept(true);
+      await flushPromises();
+      expect(sendCommand).not.toHaveBeenCalled();
+      if (change !== '卸载') wrapper.unmount();
     });
-    await clickCompact(wrapper);
-    expect(compactCalls()).toHaveLength(0);
+  });
+
+  it('清理的第二次点击不能沿用上个会话的确认', async () => {
+    const wrapper = mount(ContextView, { props: target });
+    await wrapper.get('.ctx-clear').trigger('click');
+    await wrapper.setProps({ sessionId: 'another' });
+    expect(wrapper.get('.ctx-clear').text()).not.toContain('确认');
+    vi.mocked(sendCommand).mockClear();
+    await wrapper.get('.ctx-clear').trigger('click');
+    expect(sendCommand).not.toHaveBeenCalled();
     wrapper.unmount();
   });
 });

@@ -6,6 +6,7 @@
 
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
 import {
+  SESSION_TEAM_COMMANDS,
   heldCount,
   hold,
   requiresTeam,
@@ -26,6 +27,14 @@ describe('requiresTeam：哪些命令必须等 agent 解析完', () => {
     expect(requiresTeam(sendWithNullTeam())).toBe(true);
     expect(requiresTeam({ RequestContext: { team_id: null, session_id: 's' } })).toBe(true);
     expect(requiresTeam({ RequestWorkspaceSessions: { team_id: null } })).toBe(true);
+  });
+
+  it('精简上下文替代旧摘要命令，仍须显式指定智能体', () => {
+    expect(SESSION_TEAM_COMMANDS.has('TrimContext')).toBe(true);
+    expect(SESSION_TEAM_COMMANDS.has('CompactHistory')).toBe(false);
+    expect(requiresTeam({ TrimContext: { team_id: '', session_id: 's' } })).toBe(true);
+    expect(requiresTeam({ TrimContext: { team_id: 'alix', session_id: 's' } })).toBe(false);
+    expect(requiresTeam({ ArchiveHistory: { team_id: null, session_id: 's' } })).toBe(true);
   });
 
   it('已有 team_id → 不等（原样发）', () => {

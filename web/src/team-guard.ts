@@ -45,7 +45,7 @@ export const SESSION_TEAM_COMMANDS: ReadonlySet<string> = new Set([
   'RequestContext',
   'ClearHistory',
   'ArchiveHistory',
-  'CompactHistory',
+  'TrimContext',
   'RequestWorkspaceSessions',
   'SaveWorkspaceSession',
   'DeleteWorkspaceSession',
