@@ -1014,6 +1014,8 @@ export interface UpstreamStatus {
   /// 该上游自报的 Core 版本（管理 WS 握手响应头 `x-echo-agent-version`）。
   /// 缺省 / null = 未知：还没连上过，或对端是旧版 Core（不报这个头）。
   core_version?: string | null;
+  /// 该节点自报的管理协议版本（正整数 u32），与 Core 软件版本无关；缺省或 null 表示未知。
+  protocol_version?: number | null;
 }
 
 /// SSH 接入的运行状态（面板「Core 连接」页展示隧道阶段与失败原因）。

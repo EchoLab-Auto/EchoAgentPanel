@@ -33,7 +33,7 @@ let lastUpstreams: Map<string, string> | null = null;
 let inflight: Promise<boolean> | null = null;
 
 /**
- * 上一轮的**实质状态签名**（`name:connectivity:auth:last_error`）。
+ * 上一轮的**实质状态签名**（见 `upstreamSignature`）。
  *
  * 只包含"用户看得见的状态"，**不含 `last_checked`**——后端每次探活都会更新
  * 它，把它算进签名等于每轮都"有变化"，退避永远不会生效。`last_upstreams`
@@ -44,7 +44,7 @@ let lastSignature = '';
 /**
  * 拉取一次上游状态并写入共享 state（失败保留上次结果，不弹错）。
  *
- * 返回**本轮是否有实质变化**（connectivity / auth / last_error 任一变化）：
+ * 返回**本轮是否有实质变化**（包括连通性、认证、错误及版本变化）：
  * 轮询据此退避——远程访问下 8s 一次的空往返是持续的带宽与耗电开销，而
  * 上游状态在绝大多数时间里不变。
  *
@@ -61,8 +61,15 @@ export function refreshUpstreams(): Promise<boolean> {
   return inflight;
 }
 
+/** 只接受节点自报的正整数 u32；未知版本不影响连接。 */
+export function upstreamProtocolVersion(value: unknown): number | null {
+  return typeof value === 'number' && Number.isInteger(value) && value > 0 && value <= 0xffff_ffff
+    ? value
+    : null;
+}
+
 /**
- * 上游快照的**实质状态签名**（`name:connectivity:auth:last_error:core_version`）。
+ * 上游快照的**实质状态签名**，按节点分别比较软件版本和管理协议版本。
  *
  * 刻意**排除 `last_checked`**：后端每次探活都会更新它，把它算进来等于每轮
  * 都"有变化"，自适应退避永远不会生效。排序是为了让列表顺序不影响签名。
@@ -73,7 +80,7 @@ export function upstreamSignature(list: UpstreamStatus[]): string {
   return list
     .map(
       (u) =>
-        `${u.name}:${u.connectivity}:${u.auth}:${u.last_error ?? ''}:${u.core_version ?? ''}`,
+        `${u.name}:${u.connectivity}:${u.auth}:${u.last_error ?? ''}:${u.core_version ?? ''}:${upstreamProtocolVersion(u.protocol_version) ?? ''}`,
     )
     .sort()
     .join('|');

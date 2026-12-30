@@ -79,6 +79,42 @@ describe('上游列表 · 渲染稳定性（不闪烁）', () => {
     state.upstreams = [];
   });
 
+  it('同软件版本的节点独立显示协议，单节点版本变化及撤回均触发刷新', async () => {
+    const a = (protocol_version?: number) => directUpstream('a', { core_version: '9.0', protocol_version });
+    const b = directUpstream('b', { core_version: '9.0', protocol_version: 0xffff_ffff });
+    payload.list = [a(1), b];
+    const wrapper = mount(UpstreamsSettings);
+    await flushPromises();
+    const heads = () => wrapper.findAll('.up-item__head').map((head) => head.text());
+    expect(heads()[0]).toContain('协议 1');
+    payload.list = [a(2), b];
+    expect(await refreshUpstreams()).toBe(true);
+    await nextTick();
+    expect(heads()[0]).toContain('协议 2');
+    payload.list = [directUpstream('a', { core_version: '9.0' }), b];
+    expect(await refreshUpstreams()).toBe(true);
+    await nextTick();
+    expect(heads()[0]).toContain('协议 未知');
+    expect(heads()[0]).toContain('v9.0');
+    expect(heads()[1]).toContain('协议 4294967295');
+    wrapper.unmount();
+  });
+
+  it('非法或空协议版本显示未知，不影响已连接状态', async () => {
+    payload.list = [null, '2', true, 0, -1, 1.5, 2 ** 32].map((protocol_version, i) =>
+      directUpstream(`node-${i}`, { protocol_version }),
+    );
+    const wrapper = mount(UpstreamsSettings);
+    await flushPromises();
+    const items = wrapper.findAll('.up-item');
+    expect(items).toHaveLength(payload.list.length);
+    for (const item of items) {
+      expect(item.text()).toContain('协议 未知');
+      expect(item.text()).toContain('已连接');
+    }
+    wrapper.unmount();
+  });
+
   it('列表已就绪时，后台轮询不产生任何 DOM 变更（无 spinner 插入、无行高跳动）', async () => {
     payload.list = [directUpstream('core'), directUpstream('ai_station')];
     const wrapper = mount(UpstreamsSettings);

@@ -56,6 +56,18 @@ describe('实质状态签名', () => {
     );
   });
 
+  it('协议版本按节点比较，未知值等价，列表重排不影响签名', () => {
+    const a = base({ protocol_version: 1 });
+    const b = base({ name: 'core-b', protocol_version: 2 });
+    expect(upstreamSignature([a, b])).toBe(upstreamSignature([b, a]));
+    expect(upstreamSignature([a, b])).not.toBe(upstreamSignature([
+      { ...a, protocol_version: 2 }, { ...b, protocol_version: 1 },
+    ]));
+    for (const protocol_version of [null, 0, -1, 1.5, 2 ** 32, NaN, Infinity]) {
+      expect(upstreamSignature([base({ protocol_version })])).toBe(upstreamSignature([base()]));
+    }
+  });
+
   it('条目增减改变签名', () => {
     expect(upstreamSignature([base(), base({ name: 'core-b' })])).not.toBe(
       upstreamSignature([base()]),

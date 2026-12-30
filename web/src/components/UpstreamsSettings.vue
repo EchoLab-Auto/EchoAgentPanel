@@ -23,7 +23,7 @@ import NeumorphismTag from '@echolab-auto/ui-frame/components/NeumorphismTag';
 import { panelFetch } from '../connection';
 import { state } from '../store';
 import { removeSessionsOfCore, type UpstreamStatus } from '../state';
-import { refreshUpstreams } from '../upstreams';
+import { refreshUpstreams, upstreamProtocolVersion } from '../upstreams';
 import { panelIsEmbedded } from '../federation-directory';
 
 type AccessMode = 'direct' | 'ssh';
@@ -436,6 +436,9 @@ onMounted(() => {
             :size="11"
             :title="`Core 版本 ${u.core_version}（管理 WS 握手时自报）`"
           >v{{ u.core_version }}</NeumorphismTag>
+          <NeumorphismTag variant="default" :size="11" title="该节点自报的管理协议版本">
+            协议 {{ upstreamProtocolVersion(u.protocol_version) ?? '未知' }}
+          </NeumorphismTag>
           <NeumorphismTag v-if="u.access === 'ssh'" variant="default" :size="11">SSH</NeumorphismTag>
           <!-- 自动发现（P2）：由联邦节点目录派生，不是人工配置。
                标签的意义是"我知道它从哪来"——删掉它不影响真实节点，
@@ -548,6 +551,7 @@ onMounted(() => {
 }
 .up-item__head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
   min-width: 0;
