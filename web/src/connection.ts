@@ -9,6 +9,7 @@
 //!   显示 OPEN 也可能半死（设备休眠期间对端已消失而本端未察觉），发探测帧，
 //!   5s 内无任何下行帧则判死、走标准重连。
 
+import { insecurePanel, requirePatHttps } from './pat-transport';
 import { hasGithubPat, singleGithubPat } from './github-pat';
 import { watch } from 'vue';
 import { state, dispatch } from './store';
@@ -677,7 +678,7 @@ function releaseCore(sessionId: string, teamId: string): string | null {
   if (!core || upstream?.source !== 'manual' || upstream.connectivity !== 'online' ||
       upstream.auth === 'failed' || (!state.activeRegion && state.knownCores.size > 1)) return null;
   const loopback = (host: string) => ['localhost', '127.0.0.1', '[::1]'].includes(host);
-  if (window.location.protocol !== 'https:' && !loopback(window.location.hostname)) return null;
+  if (!['http:', 'https:'].includes(window.location.protocol) || (insecurePanel(window.location) && requirePatHttps())) return null;
   if (upstream.access !== 'ssh') {
     try {
       const endpoint = new URL(upstream.url);
@@ -699,11 +700,14 @@ export function confirmGithubRelease(content: string, sessionId: string, teamId:
   const ws = socket;
   const core = releaseCore(sessionId, teamId);
   if (!singleGithubPat(content) || !core || !ws || ws.readyState !== WebSocket.OPEN) {
-    pushToast(state, '请使用 HTTPS 或本机访问，并确认会话和 Core 连接安全。凭据未发送', 'error');
+    pushToast(state, insecurePanel(window.location) && requirePatHttps()
+      ? '凭据未发送。请使用 HTTPS 或本机访问，或在「设置 → 面板 → 安全」修改 HTTPS 要求。'
+      : '凭据未发送。请检查当前会话和 Core 连接，远程上游需要 WSS 或 SSH。', 'error');
     return false;
   }
   try {
     const answer = window.confirm(
+      (insecurePanel(window.location) ? '当前使用 HTTP，令牌将以明文传输，可能被截获。\n' : '') +
       '将令牌和这段话提交给当前 Core，写入其 ~/.config/echo-release/token（不会覆盖已有文件）？令牌会保留在配置中，聊天只显示脱敏内容。仅在信任此设备和连接时确认。',
     );
     if (answer === false) return false;

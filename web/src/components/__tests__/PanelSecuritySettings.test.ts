@@ -214,3 +214,24 @@ describe('面板 · 安全', () => {
     expect(window.localStorage.getItem('echo-panel-token')).toBeNull();
   });
 });
+
+it('HTTPS 开关默认开启，取消不变，关闭后重新打开设置仍保留，可恢复', async () => {
+  const w = await ready();
+  const toggle = () => w.get('[data-pat-https] .switch').trigger('click');
+  expect(w.text()).not.toContain('已允许 HTTP');
+  confirmResult = false;
+  await toggle(); await flushPromises();
+  expect(w.text()).not.toContain('已允许 HTTP');
+  confirmResult = true;
+  await toggle(); await flushPromises();
+  expect((await ready()).text()).toContain('已允许 HTTP');
+  await toggle(); await flushPromises();
+  expect((await ready()).text()).not.toContain('已允许 HTTP');
+  expect(calls.some(c => c.init?.method === 'POST')).toBe(false);
+});
+
+it('读取浏览器存储失败时强制 HTTPS', async () => {
+  const policy = await import('../../pat-transport');
+  const get = vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => { throw Error(); });
+  try { expect(policy.requirePatHttps()).toBe(true); } finally { get.mockRestore(); }
+});

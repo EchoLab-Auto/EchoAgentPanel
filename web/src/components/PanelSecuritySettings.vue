@@ -29,9 +29,21 @@ import NeumorphismSwitch from '@echolab-auto/ui-frame/components/NeumorphismSwit
 import NeumorphismTag from '@echolab-auto/ui-frame/components/NeumorphismTag';
 import { useToast } from '@echolab-auto/ui-frame/composables/useToast';
 import { panelFetch } from '../connection';
+import { requirePatHttps, setPatHttps } from '../pat-transport';
 import { confirmDialog } from '../confirm';
 
 const { addToast } = useToast();
+
+const patHttps = ref(requirePatHttps());
+const patError = ref(false);
+async function togglePatHttps(required: boolean) {
+  if (!required && !(await confirmDialog(
+    '通过 HTTP 提交时，网络中的其他人可能截获令牌。聊天脱敏不能加密网络传输。',
+    { title: '允许通过 HTTP 提交 GitHub 发布令牌？', confirmText: '允许 HTTP', danger: true },
+  ))) return;
+  patError.value = !setPatHttps(required);
+  patHttps.value = requirePatHttps();
+}
 
 /** `GET /api/security` 的回答（后端 `SecurityView`，**不含令牌明文**）。 */
 interface SecurityView {
@@ -403,6 +415,20 @@ async function copyToken(token: string): Promise<void> {
 
     <NeumorphismCard v-else-if="loading" no-padding class="sec-card" variant="pressed">
       正在读取安全设置…
+    </NeumorphismCard>
+    <NeumorphismCard no-padding class="sec-card" :elevation="2" data-pat-https>
+      <div class="sec-switch-row">
+        <div>
+          <div class="sec-switch-row__label">提交 GitHub 发布令牌时要求 HTTPS</div>
+          <div class="sec-switch-row__desc">
+            默认开启，本机访问除外。仅影响当前浏览器访问此面板，不改变登录认证和 Core 连接要求。
+          </div>
+        </div>
+        <NeumorphismSwitch :model-value="patHttps" aria-label="提交 GitHub 发布令牌时要求 HTTPS"
+          @update:model-value="togglePatHttps" />
+      </div>
+      <div v-if="!patHttps" class="sec-warn">已允许 HTTP 明文传输，令牌可能被截获。建议用完后重新开启。</div>
+      <div v-if="patError" class="sec-warn" role="alert">无法保存设置，请检查浏览器存储权限。</div>
     </NeumorphismCard>
   </div>
 </template>

@@ -264,6 +264,28 @@ describe('GitHub Release 凭据仅经确认直发一次', () => {
     }]);
   });
 
+  it('HTTP 默认拒绝，显式关闭后仍提示风险，恢复后立即拒绝', async () => {
+    const { ws, submit, confirm } = await setup();
+    const policy = await import('../pat-transport');
+    ws.triggerOpen();
+    ws.sent = [];
+    const original = window.location.href;
+    try {
+      window.location.href = 'http://panel.invalid/';
+      expect(submit()).toBe(false);
+      expect(confirm).not.toHaveBeenCalled();
+      expect(policy.setPatHttps(false)).toBe(true);
+      expect(submit()).toBe(true);
+      expect(JSON.stringify(confirm.mock.calls)).toContain('明文');
+      expect(policy.setPatHttps(true)).toBe(true);
+      expect(submit()).toBe(false);
+      expect(ws.sent).toHaveLength(1);
+    } finally {
+      policy.setPatHttps(true);
+      window.location.href = original;
+    }
+  });
+
   it('普通入口不暂存，握手期不排队，打开后不补发', async () => {
     const { conn, ws, submit, confirm } = await setup();
     expect(conn.sendCommand(ordinary)).toBe(false);
