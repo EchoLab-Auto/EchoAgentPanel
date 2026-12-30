@@ -108,6 +108,9 @@ interface ProxyStatus {
   unit: UnitState;
   binary: BinaryState;
   task: ProxyTask;
+  /** 已保存地址；旧 Core 不返回此字段。 */
+  configured_proxy_url?: string | null;
+  /** 已确认的运行地址；null 不代表单元已停止。 */
   proxy_url: string | null;
   group: string;
   member_count: number;
@@ -646,7 +649,7 @@ onUnmounted(() => {
           </NeumorphismButton>
         </li>
       </ol>
-      <div v-if="flowSteps.every((step) => step.state === 'done')" class="proxy-settings__flow-done">
+      <div v-if="status?.proxy_url && flowSteps.every((step) => step.state === 'done')" class="proxy-settings__flow-done">
         代理已就绪：ChatGPT 订阅通道会经它出境，其余 provider 仍然直连。
         <span v-if="exitSummary" class="proxy-settings__flow-exit">{{ exitSummary }}</span>
       </div>
@@ -661,8 +664,16 @@ onUnmounted(() => {
       <dl v-else-if="status" class="proxy-settings__facts">
         <dt>单元</dt>
         <dd>{{ status.unit.name }}（{{ status.unit.sub_state }}<template v-if="status.unit.main_pid"> · pid {{ status.unit.main_pid }}</template>）</dd>
-        <dt>代理地址</dt>
-        <dd>{{ status.proxy_url ?? '（未运行，provider 回落环境变量）' }}</dd>
+        <dt>运行地址</dt>
+        <dd v-if="!running">（未运行，provider 回落环境变量）</dd>
+        <dd v-else>{{ status.proxy_url ?? '运行中，代理地址尚未确认' }}</dd>
+        <template v-if="status.configured_proxy_url && status.configured_proxy_url !== status.proxy_url">
+          <dt>已保存地址</dt>
+          <dd>
+            {{ status.configured_proxy_url }}
+            <span v-if="running && status.proxy_url">（待重启生效）</span>
+          </dd>
+        </template>
         <dt>当前节点</dt>
         <dd>{{ status.current_node || '（还没有选中节点）' }}<template v-if="status.member_count"> · 候选 {{ status.member_count }} 个</template></dd>
         <dt>上次挑节点</dt>

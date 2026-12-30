@@ -120,6 +120,51 @@ describe('ProxySettings · 安装到使用的闭环（2026-12）', () => {
     wrapper = null;
   });
 
+  const savedUrl = 'http://127.0.0.1:17897';
+
+  it('已启动但地址未确认：不把保存值当运行地址，也不误报停止或就绪', async () => {
+    wrapper = await mountWith({
+      ...statusOf({ present: true, subscription: 'https://example.com/sub', running: true, current_node: '香港 01' }),
+      proxy_url: null,
+      configured_proxy_url: savedUrl,
+    });
+    const facts = wrapper.get('.proxy-settings__facts').text();
+    expect(facts).toContain('运行地址运行中，代理地址尚未确认');
+    expect(facts).toContain(`已保存地址${savedUrl}`);
+    expect(facts).not.toMatch(/未运行|回落环境变量|待重启/);
+    expect(wrapper.text()).not.toContain('代理已就绪');
+  });
+
+  it('仍在旧地址运行：只有新保存地址标为待重启', async () => {
+    const oldUrl = 'http://127.0.0.1:17896';
+    wrapper = await mountWith({
+      ...statusOf({ running: true }),
+      proxy_url: oldUrl,
+      configured_proxy_url: savedUrl,
+    });
+    const facts = wrapper.get('.proxy-settings__facts').text();
+    expect(facts).toContain(`运行地址${oldUrl}已保存地址${savedUrl}`);
+    expect(facts).toMatch(/17897\s*（待重启生效）/);
+  });
+
+  it.each([
+    ['两地址相同', { configured_proxy_url: savedUrl }],
+    ['旧 Core 缺少保存地址', {}],
+  ] as const)('%s：只显示运行地址', async (_, fields) => {
+    wrapper = await mountWith({ ...statusOf({ running: true }), ...fields });
+    const facts = wrapper.get('.proxy-settings__facts').text();
+    expect(facts).toContain(`运行地址${savedUrl}`);
+    expect(facts).not.toMatch(/已保存地址|待重启/);
+  });
+
+  it('已停止：保留回落提示，保存地址不标为待重启', async () => {
+    wrapper = await mountWith({ ...statusOf({}), configured_proxy_url: savedUrl });
+    const facts = wrapper.get('.proxy-settings__facts').text();
+    expect(facts).toContain('未运行，provider 回落环境变量');
+    expect(facts).toContain(`已保存地址${savedUrl}`);
+    expect(facts).not.toContain('待重启');
+  });
+
   // ── 一、使用流程向导 ─────────────────────────────────────────────
 
   it('全新环境：第一步是「装二进制」，后续步骤标为被卡住', async () => {
