@@ -83,6 +83,15 @@ pub async fn static_handler(
     headers: HeaderMap,
     State(state): State<AppState>,
 ) -> Response {
+    let mut response = static_response(uri, headers, state).await;
+    // 统一覆盖 SPA、扩展、304 和缺失资源；不限制嵌入来源或动态模块加载。
+    let headers = response.headers_mut();
+    headers.insert("x-content-type-options", HeaderValue::from_static("nosniff"));
+    headers.insert("referrer-policy", HeaderValue::from_static("no-referrer"));
+    response
+}
+
+async fn static_response(uri: OriginalUri, headers: HeaderMap, state: AppState) -> Response {
     let static_root = PathBuf::from(state.static_dir.as_ref());
     let extensions_root = PathBuf::from(state.extensions_dir.as_ref());
     let requested = strip_base(uri.path(), state.base_path()).trim_start_matches('/');

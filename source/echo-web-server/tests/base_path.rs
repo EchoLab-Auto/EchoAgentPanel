@@ -87,6 +87,44 @@ fn open_state(static_dir: &Path, base_path: &str, serve_root: bool) -> AppState 
     .with_serve_root(serve_root)
 }
 
+#[tokio::test]
+async fn static_headers_and_original_base_path() {
+    use axum::extract::{OriginalUri, State};
+    use axum::http::HeaderMap;
+    use echo_web_server::static_files::static_handler;
+
+    let dir = TempDir::new("headers");
+    let state = open_state(&dir.static_dir(), "/panel/", true);
+    let extension = dir.static_dir().join("panel-extensions/demo");
+    std::fs::create_dir_all(&extension).unwrap();
+    std::fs::write(extension.join("index.js"), "export default {}").unwrap();
+    let mut headers = HeaderMap::new();
+    for (path, status) in [
+        ("/panel", 200),
+        ("/panel/", 200),
+        ("/panel/assets/app.js?v=1", 200),
+        ("/panelx/assets/app.js", 404),
+        ("/panel/panel/assets/app.js", 404),
+        ("/panel/panel-extensions/demo/index.js", 200),
+        ("/panel/panel-extensions/demo/index.js", 304),
+    ] {
+        let response = static_handler(
+            OriginalUri(path.parse().unwrap()),
+            headers.clone(),
+            State(state.clone()),
+        )
+        .await;
+        assert_eq!(response.status().as_u16(), status, "{path}");
+        let out = response.headers();
+        assert_eq!(out["x-content-type-options"], "nosniff");
+        assert_eq!(out["referrer-policy"], "no-referrer");
+        assert!(!out.contains_key("x-frame-options"));
+        if status == 200 && path.ends_with("index.js") {
+            assert_eq!(out["content-type"], "text/javascript; charset=utf-8");
+            headers.insert("if-none-match", out["etag"].clone());
+        }
+    }
+}
 async fn spawn(app: Router) -> String {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();

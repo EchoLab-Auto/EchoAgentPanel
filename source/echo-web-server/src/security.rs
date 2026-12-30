@@ -107,6 +107,27 @@ struct AuthPolicy {
     epoch: u64,
 }
 
+/// 只解码一次表单值。非法转义或 UTF-8 不参与匹配，也不回退比较原串。
+fn decode_query_token(raw: &str) -> Option<std::borrow::Cow<'_, str>> {
+    use std::borrow::Cow;
+    if !raw.contains(['%', '+']) {
+        return Some(Cow::Borrowed(raw));
+    }
+    let mut bytes = raw.bytes();
+    let mut decoded = Vec::with_capacity(raw.len());
+    while let Some(byte) = bytes.next() {
+        decoded.push(match byte {
+            b'+' => b' ',
+            b'%' => {
+                let high = (bytes.next()? as char).to_digit(16)?;
+                let low = (bytes.next()? as char).to_digit(16)?;
+                (high * 16 + low) as u8
+            }
+            other => other,
+        });
+    }
+    String::from_utf8(decoded).ok().map(Cow::Owned)
+}
 impl AuthPolicy {
     /// 这份策略是否真的在拦截请求（`require && token 非空`）。
     fn enforced(&self) -> bool {
@@ -236,9 +257,10 @@ impl PanelAuth {
         hint_of(&self.read_policy().token)
     }
 
-    /// 校验请求凭据：未强制认证时恒放行；否则比对 Bearer 头或 `?token=`。
+    /// HTTP 的 require_auth 传入原始 token 值；WS 已由 Query 解码，走 authorize_handshake。
     pub fn authorized(&self, headers: &axum::http::HeaderMap, query_token: Option<&str>) -> bool {
-        self.read_policy().authenticates(headers, query_token)
+        let decoded = query_token.and_then(decode_query_token);
+        self.read_policy().authenticates(headers, decoded.as_deref())
     }
 
     /// WS 握手专用：认证通过的**同时**返回凭据代次快照。
@@ -672,6 +694,42 @@ mod tests {
         assert!(auth.authorized(&headers, None));
     }
 
+    #[test]
+    fn http_query_matches_ws_decoding_once() {
+        use axum::{extract::Query, http::Uri};
+        use std::collections::HashMap;
+
+        let token = "0123456789abcdef0123456789abcdef+%&=%2B";
+        validate_token(token).unwrap();
+        let auth = auth(token, true);
+        let headers = axum::http::HeaderMap::new();
+        for (suffix, expected) in [
+            ("%2B%25%26%3D%252B", true),
+            ("+%25%26%3D%252B", false),
+            ("%2B%25%26%3D%2B", false),
+            ("%252B%25%26%3D%252B", false),
+        ] {
+            let raw = format!("0123456789abcdef0123456789abcdef{suffix}");
+            let uri: Uri = format!("/ws?token={raw}").parse().unwrap();
+            let Query(params) = Query::<HashMap<String, String>>::try_from_uri(&uri).unwrap();
+            let ws = auth.authorize_handshake(&headers, params.get("token").map(String::as_str));
+            assert_eq!(ws.is_some(), expected);
+            assert_eq!(auth.authorized(&headers, Some(&raw)), expected);
+        }
+        assert!(auth.authorized(&bearer(token), Some("wrong")));
+        assert!(auth.authorized(&bearer(token), Some("%GG")));
+    }
+
+    #[test]
+    fn http_query_rejects_invalid_encoding_and_raw_fallback() {
+        let headers = axum::http::HeaderMap::new();
+        for suffix in ["%", "%2", "%GG", "%FF", "%2B", "+"] {
+            let token = format!("0123456789abcdef0123456789abcdef{suffix}");
+            assert!(!auth(&token, true).authorized(&headers, Some(&token)));
+        }
+        assert!(!auth("0123456789abcdef0123456789abcdef�", true)
+            .authorized(&headers, Some("0123456789abcdef0123456789abcdef%FF")));
+    }
     #[test]
     fn hint_never_reveals_the_whole_token() {
         let token = "0123456789abcdef0123456789abcdef";
