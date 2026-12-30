@@ -164,7 +164,10 @@ async fn download_query_switches_to_attachment_with_original_name() {
     );
     // ASCII 兜底那份把非 ASCII 换成下划线（"销售数据" 四个字 → 四个 `_`；
     // 老客户端不认 filename*，只能拿这份）。
-    assert!(disposition.contains("filename=\"____.csv\""), "{disposition}");
+    assert!(
+        disposition.contains("filename=\"____.csv\""),
+        "{disposition}"
+    );
     assert_eq!(
         resp.headers()
             .get(reqwest::header::CONTENT_TYPE)
@@ -220,9 +223,109 @@ fn download_name_is_sanitized() {
     assert_eq!(sanitize_download_name("a/b\\c.txt"), "c.txt");
     assert_eq!(sanitize_download_name("bad\"name.txt"), "badname.txt");
     // CRLF 是响应头注入的经典形态：控制字符一律丢弃。
-    assert_eq!(sanitize_download_name("a\r\nSet-Cookie: x=1"), "aSet-Cookie: x=1");
+    assert_eq!(
+        sanitize_download_name("a\r\nSet-Cookie: x=1"),
+        "aSet-Cookie: x=1"
+    );
     assert_eq!(sanitize_download_name("   "), "");
     assert_eq!(sanitize_download_name("..."), "");
     // 超长名字截断（浏览器与响应头都不该被一个巨大名字撑爆）。
     assert_eq!(sanitize_download_name(&"x".repeat(300)).len(), 120);
+}
+
+#[tokio::test]
+async fn single_range_bytes_and_download_headers() {
+    let dir = temp_dir("range");
+    std::fs::create_dir(&dir).unwrap();
+    std::fs::write(dir.join("x.mp4"), b"0123456789").unwrap();
+    std::fs::write(dir.join("empty.mp4"), b"").unwrap();
+    let base = spawn_panel(dir.to_string_lossy().into_owned()).await;
+    let client = reqwest::Client::new();
+    let url = format!("{base}/media/x.mp4?name=%E4%B8%AD.mp4");
+    for (range, content, expected) in [
+        ("bytes=0-0", "bytes 0-0/10", "0"),
+        ("Bytes=3-6", "bytes 3-6/10", "3456"),
+        ("bytes=7-", "bytes 7-9/10", "789"),
+        ("bytes=-2", "bytes 8-9/10", "89"),
+        ("bytes=8-30", "bytes 8-9/10", "89"),
+        ("bytes=9-18446744073709551616", "bytes 9-9/10", "9"),
+        ("bytes=-18446744073709551616", "bytes 0-9/10", "0123456789"),
+    ] {
+        let r = client
+            .get(&url)
+            .header("range", range)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r.status(), StatusCode::PARTIAL_CONTENT, "{range}");
+        let h = r.headers();
+        assert_eq!(h["content-range"], content);
+        assert_eq!(h["content-length"], expected.len().to_string());
+        assert_eq!(h["accept-ranges"], "bytes");
+        assert_eq!(h["content-type"], "video/mp4");
+        assert_eq!(h["cache-control"], "public, max-age=31536000, immutable");
+        assert_eq!(
+            h["content-disposition"],
+            "attachment; filename=\"_.mp4\"; filename*=UTF-8''%E4%B8%AD.mp4"
+        );
+        assert_eq!(r.bytes().await.unwrap().as_ref(), expected.as_bytes());
+    }
+    for (file, range, content) in [
+        ("empty", "bytes=0-", "bytes */0"),
+        ("empty", "bytes=-1", "bytes */0"),
+        ("x", "bytes=10-", "bytes */10"),
+        ("x", "bytes=-0", "bytes */10"),
+        ("x", "bytes=18446744073709551616-", "bytes */10"),
+    ] {
+        let r = client
+            .get(format!("{base}/media/{file}.mp4"))
+            .header("range", range)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r.status(), StatusCode::RANGE_NOT_SATISFIABLE);
+        assert_eq!(r.headers()["cache-control"], "no-store");
+        assert_eq!(r.headers()["content-range"], content);
+        assert_eq!(r.headers()["content-length"], "0");
+        assert!(r.bytes().await.unwrap().is_empty());
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[tokio::test]
+async fn ignored_ranges_preserve_full_response() {
+    let dir = temp_dir("ignored");
+    std::fs::create_dir(&dir).unwrap();
+    std::fs::write(dir.join("x.bin"), b"abcdef").unwrap();
+    let base = spawn_panel(dir.to_string_lossy().into_owned()).await;
+    let url = format!("{base}/media/x.bin");
+    let client = reqwest::Client::new();
+    let get = |value: &'static str| client.get(&url).header("range", value);
+    for request in [
+        get("items=0-2"),
+        get("bytes=-"),
+        get("bytes=4-2"),
+        get("bytes=+1-2"),
+        get("bytes=0-2,4-5"),
+        get("bytes=1-2").header("range", "bytes=4-5"),
+        get("bytes=1-").header("if-range", "\"etag\""),
+        get("bytes=2-x"),
+    ] {
+        let r = request.send().await.unwrap();
+        assert_eq!(r.status(), StatusCode::OK);
+        assert!(!r.headers().contains_key("content-range"));
+        assert_eq!(r.headers()["content-length"], "6");
+        assert_eq!(r.bytes().await.unwrap().as_ref(), b"abcdef");
+    }
+    let r = client
+        .head(&url)
+        .header("range", "bytes=2-3")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), StatusCode::OK);
+    assert_eq!(r.headers()["content-length"], "6");
+    assert!(!r.headers().contains_key("content-range"));
+    assert!(r.bytes().await.unwrap().is_empty());
+    std::fs::remove_dir_all(dir).unwrap();
 }

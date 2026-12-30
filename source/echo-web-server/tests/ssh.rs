@@ -300,6 +300,54 @@ async fn exec_and_fetch_media_over_tunnel() {
     // 缓存命中（同一路径，不再走远端——实现上第二次是本地快路径）。
     let again = tunnels.fetch_media("a", "abc.png").await.unwrap();
     assert_eq!(again, fetched);
+    // 删除 mock 远端原件，HTTP 必须从已落盘的 SSH 缓存切片。
+    std::fs::remove_file(remote_media.join("abc.png")).unwrap();
+    use echo_web_server::upstreams::{UpstreamConfig, UpstreamRegistry};
+    let mut upstream = UpstreamConfig::direct("a", "ws://127.0.0.1:1", "");
+    upstream.ssh = Some(cfg.clone());
+    let local = dir.join("local");
+    std::fs::create_dir(&local).unwrap();
+    let state = echo_web_server::proxy::AppState::new(
+        UpstreamRegistry::new(vec![upstream], None),
+        dir.to_string_lossy().into_owned().into(),
+        local.to_string_lossy().into_owned().into(),
+        "".into(),
+        tunnels.clone(),
+    );
+    let app = echo_web_server::runtime::router_with_gate(
+        state,
+        echo_web_server::deployment::DeploymentGate::disabled(),
+    );
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!(
+        "http://{}/media/abc.png?core=a",
+        listener.local_addr().unwrap()
+    );
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let client = reqwest::Client::new();
+    let r = client
+        .get(&url)
+        .header("range", "bytes=8-10")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 206);
+    assert_eq!(r.headers()["content-range"], "bytes 8-10/14");
+    assert_eq!(r.headers()["content-length"], "3");
+    assert_eq!(r.headers()["x-content-type-options"], "nosniff");
+    assert_eq!(r.bytes().await.unwrap().as_ref(), b"REM");
+    // 同名短本地文件命中后，不可回退到足够长的 SSH 缓存。
+    std::fs::write(local.join("abc.png"), b"abc").unwrap();
+    let r = client
+        .get(&url)
+        .header("range", "bytes=8-10")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 416);
+    assert_eq!(r.headers()["content-range"], "bytes */3");
+    assert_eq!(r.headers()["x-content-type-options"], "nosniff");
+    assert!(r.bytes().await.unwrap().is_empty());
     // 远端缺失文件：明确报错，不产生缓存。
     assert!(tunnels.fetch_media("a", "missing.png").await.is_err());
     // 非法 id 直接拒绝（防目录穿越）。

@@ -15,13 +15,18 @@
 //! `?name=` 会过 [`sanitize_download_name`]（去路径、去控制字符、限长）——
 //! 它最终进响应头，绝不能直接信任。
 
+mod range;
+use range::ByteRange;
+use std::io::SeekFrom;
 use std::path::{Path as FsPath, PathBuf};
 
 use axum::extract::{Path, Query, State};
-use axum::http::header::{CACHE_CONTROL, CONTENT_DISPOSITION, CONTENT_LENGTH, CONTENT_TYPE};
-use axum::http::{HeaderValue, StatusCode};
+use axum::http::header::{
+    ACCEPT_RANGES, CACHE_CONTROL, CONTENT_DISPOSITION, CONTENT_LENGTH, CONTENT_RANGE, CONTENT_TYPE,
+};
+use axum::http::{HeaderMap, HeaderValue, Method, StatusCode};
 use axum::response::{IntoResponse, Response};
-use tokio::io::AsyncReadExt;
+use tokio::io::{AsyncReadExt, AsyncSeekExt};
 
 use crate::proxy::AppState;
 
@@ -49,21 +54,30 @@ pub async fn media_handler(
     Path(name): Path<String>,
     Query(query): Query<MediaQuery>,
     State(state): State<AppState>,
+    method: Method,
+    headers: HeaderMap,
 ) -> Response {
     if !valid_media_id(&name) {
         return not_found();
     }
     // 有 `?name=` = 下载（附件），没有 = 内联（图片走 `<img>`）。
+    let range = ByteRange::parse(&method, &headers);
     let download = query
         .name
         .as_deref()
         .map(sanitize_download_name)
         .filter(|value| !value.is_empty());
-    if let Some(response) = read_local(&state.media_dir, &name, download.as_deref()).await {
+    if let Some(response) = read_local(&state.media_dir, &name, download.as_deref(), range).await {
         return response;
     }
-    if let Some(response) = fetch_remote(&state, &name, query.core.as_deref(), download.as_deref())
-        .await
+    if let Some(response) = fetch_remote(
+        &state,
+        &name,
+        query.core.as_deref(),
+        download.as_deref(),
+        range,
+    )
+    .await
     {
         return response;
     }
@@ -71,13 +85,18 @@ pub async fn media_handler(
 }
 
 /// 本地媒体库直读（目录穿越防护 + 强缓存头）。
-async fn read_local(root: &str, name: &str, download: Option<&str>) -> Option<Response> {
+async fn read_local(
+    root: &str,
+    name: &str,
+    download: Option<&str>,
+    range: Option<ByteRange>,
+) -> Option<Response> {
     let root = PathBuf::from(root);
     let file = root.join(name);
     if !file.starts_with(&root) {
         return None;
     }
-    serve_file(&file, download).await
+    serve_file(&file, download, range).await
 }
 
 /// 经 SSH 隧道从远端上游拉取（按提示 core 优先，其余顺序兜底）。
@@ -86,6 +105,7 @@ async fn fetch_remote(
     id: &str,
     hint: Option<&str>,
     download: Option<&str>,
+    range: Option<ByteRange>,
 ) -> Option<Response> {
     let upstreams = state.registry.list().await;
     let mut candidates: Vec<String> = Vec::new();
@@ -102,7 +122,7 @@ async fn fetch_remote(
     for name in candidates {
         match state.tunnels.fetch_media(&name, id).await {
             Ok(path) => {
-                if let Some(response) = serve_file(&path, download).await {
+                if let Some(response) = serve_file(&path, download, range).await {
                     return Some(response);
                 }
             }
@@ -118,19 +138,28 @@ async fn fetch_remote(
 
 /// 把媒体文件流式发给客户端：读一块发一块，不把整份文件读进内存
 /// （共享文件可到 3 GiB——整份 `tokio::fs::read` 进 Vec 会把面板进程撑爆）。
-async fn serve_file(file: &FsPath, download: Option<&str>) -> Option<Response> {
-    let handle = tokio::fs::File::open(file).await.ok()?;
+async fn serve_file(
+    file: &FsPath,
+    download: Option<&str>,
+    range: Option<ByteRange>,
+) -> Option<Response> {
+    let mut handle = tokio::fs::File::open(file).await.ok()?;
     let len = handle.metadata().await.ok()?.len();
     let mut builder = Response::builder()
         .header(CONTENT_TYPE, media_content_type(file))
-        .header(CACHE_CONTROL, "public, max-age=31536000, immutable")
-        .header(CONTENT_LENGTH, len);
+        .header(ACCEPT_RANGES, "bytes");
     if let Some(name) = download {
         // `filename*` 带 UTF-8 编码（RFC 5987）：中文文件名靠它，`filename`
         // 那份是给只认 ASCII 的老客户端兜底（去掉非 ASCII）。
         let ascii: String = name
             .chars()
-            .map(|c| if c.is_ascii() && c != '"' && c != '\\' { c } else { '_' })
+            .map(|c| {
+                if c.is_ascii() && c != '"' && c != '\\' {
+                    c
+                } else {
+                    '_'
+                }
+            })
             .collect();
         let encoded = percent_encode(name);
         builder = builder.header(
@@ -138,6 +167,29 @@ async fn serve_file(file: &FsPath, download: Option<&str>) -> Option<Response> {
             format!("attachment; filename=\"{ascii}\"; filename*=UTF-8''{encoded}"),
         );
     }
+    let count = if let Some(range) = range {
+        let Some((start, end)) = range.resolve(len) else {
+            // 已命中文件：416 必须终止查找，不能改用另一上游的同名文件。
+            return builder
+                .status(StatusCode::RANGE_NOT_SATISFIABLE)
+                .header(CACHE_CONTROL, "no-store")
+                .header(CONTENT_RANGE, format!("bytes */{len}"))
+                .header(CONTENT_LENGTH, 0)
+                .body(axum::body::Body::empty())
+                .ok();
+        };
+        handle.seek(SeekFrom::Start(start)).await.ok()?;
+        builder = builder
+            .status(StatusCode::PARTIAL_CONTENT)
+            .header(CONTENT_RANGE, format!("bytes {start}-{end}/{len}"));
+        end - start + 1
+    } else {
+        len
+    };
+    builder = builder
+        .header(CACHE_CONTROL, "public, max-age=31536000, immutable")
+        .header(CONTENT_LENGTH, count);
+    let handle = handle.take(count);
     let stream = futures_util::stream::unfold(handle, |mut file| async move {
         let mut buf = vec![0u8; 256 * 1024];
         match file.read(&mut buf).await {
