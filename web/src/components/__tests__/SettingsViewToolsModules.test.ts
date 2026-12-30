@@ -9,8 +9,8 @@
 //!   受保护模块不给开关、详情四分区（带来什么 / 被谁使用 / 卸载·重启影响 / 技术信息）；
 //! - 交叉跳转：模块成员 chip → 工具/技能分类并选中；工具「所属包」→ 模块分类。
 
-import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { mount } from '@vue/test-utils';
+import { describe, it, expect, beforeEach, afterEach, afterAll, vi } from 'vitest';
+import { disableAutoUnmount, enableAutoUnmount, mount } from '@vue/test-utils';
 
 vi.mock('../../connection', () => {
   const sendCommand = vi.fn();
@@ -26,6 +26,10 @@ import SettingsView from '../SettingsView.vue';
 import { state } from '../../store';
 import { sendCommand, sendPending } from '../../connection';
 import type { ModuleInfo, SkillInfo } from '../../protocol';
+
+// 每个用例都会替换共享清单，及时卸载，避免旧视图继续响应后续用例的运行态变化。
+enableAutoUnmount(afterEach);
+afterAll(disableAutoUnmount);
 
 /** ModuleInfo 工厂：用例只写差异字段，其余取 Core 的缺省值。 */
 function mod(partial: Partial<ModuleInfo> & { id: string }): ModuleInfo {
@@ -511,7 +515,7 @@ describe('SettingsView 模块工作台', () => {
   });
 
   it('旧 Core 缺 runtime 字段：一律按进程内渲染（零变化）', async () => {
-    // seed 里不带 runtime（旧 Core 契约）
+    state.modules = state.modules.map((p) => ({ ...p, runtime: '' }));
     const wrapper = await openCategory('模块');
     const subtitle = wrapper.find('.caps-toolbar-title .muted').text();
     expect(subtitle).not.toContain('独立进程');
@@ -656,7 +660,7 @@ describe('SettingsView 模块工作台', () => {
     await qqRow.trigger('click');
     const banner = wrapper.find('.module-mount-error');
     expect(banner.exists()).toBe(true);
-    // 进程内模块的 error = 挂载被跳过（外部条目才叫"启动失败"）。
+    // 内置模块的 error = 挂载被跳过。
     expect(banner.text()).toContain('挂载失败（已跳过挂载）');
     expect(banner.text()).toContain('command not found');
   });
@@ -940,9 +944,9 @@ describe('SettingsView 模块工作台', () => {
 //!
 //! D1 核实过的四条事实，这组用例逐条钉住（**都是"别撒谎"的回归**）：
 //! 1. Core 的 `emit_modules_list` 只筛 `enabled`：清单存在 ≠ 已挂载/就绪；
-//! 2. 进程内实现的 `ModuleInfo.state` 是空串 → **不可推断就绪**；
-//! 3. `error` 是独立字段，可表示挂载失败（进程内）或外部进程起不来；
-//! 4. 命令表只有 `RestartModule`（没有 `ToggleModule`）；外部条目重启走
+//! 2. 进程内也可能有独立运行态（如动态库），空 `state` **不可推断就绪**；
+//! 3. `error` 是独立字段，可表示挂载、加载或运行失败；
+//! 4. 命令表只有 `RestartModule`（没有 `ToggleModule`）；外置子进程重启走
 //!    supervisor 热替换，**需要现成的子进程句柄**——起不来的条目没有句柄，
 //!    后端没有可用路径，所以 UI 不能给能点的按钮。
 describe('模块运行态可观测性（进程内 / 外部失败 / 受保护）', () => {
@@ -991,6 +995,83 @@ describe('模块运行态可观测性（进程内 / 外部失败 / 受保护）'
       .find((b) => b.text().includes('重启'))!;
     expect(restart.attributes('disabled')).toBeUndefined();
     expect(wrapper.find('.module-restart-blocked').exists()).toBe(false);
+  });
+
+  it('进程内外置模块：按独立运行态筛选，展示代际，不声称有独立进程', async () => {
+    state.modules = [
+      ...state.modules,
+      mod({
+        id: 'managed.lib', builtin: false, runtime: 'in_process', state: 'ready', generation: 3,
+        repo_origin: 'self', tag: 'outside',
+      }),
+    ];
+    const wrapper = await openCategory('模块');
+    const ready = wrapper.findAll('.caps-chip').find((c) => c.text().includes('就绪'))!;
+    expect(ready.attributes('title')).not.toContain('外部进程');
+    await ready.trigger('click');
+    expect(rowNames(wrapper)).toEqual(['managed.lib']);
+    const row = await openModule(wrapper, 'managed.lib');
+    expect(row.text()).toContain('进程内');
+    expect(row.text()).toContain('外置');
+    expect(row.text()).toContain('未知来源');
+    expect(row.text()).not.toContain('外部来源');
+    expect(wrapper.find('.caps-list-group__name').text()).toBe('内部模块');
+    expect(row.find('.caps-skill-item__dot--on').attributes('title')).toContain('state = ready');
+    expect(row.find('.caps-skill-item__dot--on').attributes('title')).not.toMatch(/外部进程|独立 PID/);
+    expect(row.find('.module-restart-btn').exists()).toBe(false);
+    await wrapper.find('.module-info__head').trigger('click');
+    const tech = wrapper.find('.skill-source').text();
+    expect(tech).toContain('进程内');
+    expect(tech).toContain('外置管理器');
+    expect(tech).toContain('就绪');
+    expect(tech).toContain('代际 3');
+    expect(wrapper.find('.caps-detail').text()).toContain('动态库');
+    expect(wrapper.find('.caps-detail').text()).not.toMatch(/内置|独立进程|独立 PID|外部进程|子进程/);
+  });
+
+  it.each([
+    ['pending', 0, '启动中'], ['draining', 1, '停止中'], ['stopped', 0, '已停止'],
+    ['future', 0, 'future'], ['', 2, '未观测'],
+  ] as const)('进程内外置模块 state="%s" generation=%i：不据代际推断就绪，也不可重挂载', async (status, generation, label) => {
+    state.modules = [mod({ id: 'managed.lib', builtin: false, state: status, generation })];
+    const wrapper = await openCategory('模块');
+    const row = await openModule(wrapper, 'managed.lib');
+    expect(row.find('.caps-skill-item__dot--on').exists()).toBe(false);
+    expect(row.find('.caps-skill-item__dot').attributes('title')).not.toMatch(/外部进程|没有独立运行态/);
+    expect(row.find('.module-restart-btn').exists()).toBe(false);
+    expect(wrapper.find('.module-restart-blocked').text()).toContain('单独重启');
+    await wrapper.find('.module-info__head').trigger('click');
+    expect(wrapper.find('.skill-source').text()).toContain(label);
+  });
+
+  it('进程内外置模块加载失败：即使代际为 0 也不误报为跳过挂载或进程未启动', async () => {
+    state.modules = [mod({ id: 'managed.lib', builtin: false, state: 'failed', error: 'load failed' })];
+    const wrapper = await openCategory('模块');
+    const row = await openModule(wrapper, 'managed.lib');
+    expect(row.find('.caps-skill-item__dot--err').attributes('title')).toContain('load failed');
+    expect(row.find('.module-restart-btn').exists()).toBe(false);
+    expect(wrapper.find('.module-mount-error').text()).toContain('load failed');
+    await wrapper.find('.module-info__head').trigger('click');
+    expect(wrapper.find('.skill-source').text()).toContain('代际 0');
+    expect(wrapper.find('.caps-detail').text()).not.toMatch(/跳过挂载|进程没起来|子进程|进程握手/);
+    expect(wrapper.find('.module-restart-blocked').text()).toContain('重启 Core');
+  });
+
+  it('无独立状态的旧数据模块仍可重挂载，内置模块有状态也不推断为外置', async () => {
+    state.modules = [
+      mod({ id: 'legacy.data', builtin: false }),
+      mod({ id: 'builtin.state', builtin: true, state: 'ready', generation: 2 }),
+    ];
+    const wrapper = await openCategory('模块');
+    for (const row of wrapper.findAll('.caps-skill-item')) {
+      expect(row.text()).not.toContain('外置');
+      expect(row.find('.module-restart-btn').exists()).toBe(true);
+    }
+    const legacy = await openModule(wrapper, 'legacy.data');
+    await legacy.find('.module-restart-btn').trigger('click');
+    expect(vi.mocked(sendCommand).mock.calls.map((c) => c[0])).toContainEqual({
+      RestartModule: { id: 'legacy.data' },
+    });
   });
 
   it('外部失败：红点 + 失败徽标 + 没有重启路径（没有可热替换的子进程）', async () => {
@@ -1060,6 +1141,7 @@ describe('模块运行态可观测性（进程内 / 外部失败 / 受保护）'
     expect(row.find('.caps-skill-item__dot--on').exists()).toBe(true);
     // 就绪不喊徽标（只在 tooltip / 详情里说）。
     expect(row.text()).not.toContain('就绪');
+    expect(row.find('.caps-skill-item__dot--on').attributes('title')).toContain('独立 PID');
 
     const restart = wrapper
       .findAll('.detail-actions button')

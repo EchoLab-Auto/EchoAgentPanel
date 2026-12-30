@@ -3,7 +3,7 @@
 // - 「添加模块」按钮打开弹层（三种来源页签：本地文件夹 / Git 仓库 / 二进制包）；
 // - 提交后发 `InstallModule`（source 的 kind 跟页签走）；
 // - 进行中的安装进度（state.moduleInstall）在弹层里显示；
-// - 面板管理的外部条目详情有「卸载」，确认后发 `UninstallModule`；
+// - 面板管理的外置子进程详情有「卸载」，确认后发 `UninstallModule`；
 // - 内置 / 受保护模块没有「卸载」入口。
 
 import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
@@ -366,6 +366,35 @@ describe('设置 → 模块：安装方式', () => {
     expect(wrapper.find('.skill-source').text()).toContain('未知来源');
     if (kind) expect(wrapper.find('.module-install-meta').text()).toContain('future · /example');
     expect(wrapper.find('.detail-actions').text()).not.toContain('卸载');
+  });
+
+  it('面板安装的进程内外置模块：保留安装信息，就绪也不授予独立重启或卸载权限', async () => {
+    state.modules[0].runtime = 'in_process';
+    const wrapper = await openModules();
+    const row = wrapper.findAll('.caps-skill-item').find((r) => r.text().includes('任务清单'))!;
+    expect(row.text()).toContain('面板管理');
+    expect(row.find('.module-restart-btn').exists()).toBe(false);
+    await row.trigger('click');
+    expect(wrapper.find('.module-install-meta').text()).toContain('面板管理 · Git 仓库');
+    expect(wrapper.find('.module-impact').text()).toContain('单独卸载');
+    const actions = wrapper.find('.detail-actions');
+    expect(actions.text()).not.toContain('卸载');
+    const restart = actions.findAll('button').find((b) => b.text().includes('重启'))!;
+    expect(restart.attributes('disabled')).toBeDefined();
+    await restart.trigger('click');
+    expect(sentCommands()).not.toContainEqual({ RestartModule: { id: 'echo-agent.checklist' } });
+  });
+
+  it('确认卸载期间同一模块变为进程内外置模块，不再发 UninstallModule', async () => {
+    const wrapper = await openModules();
+    await wrapper.findAll('.caps-skill-item').find(r => r.text().includes('任务清单'))!.trigger('click');
+    vi.mocked(confirmDialog).mockImplementationOnce(async () => {
+      state.modules = [{ ...state.modules[0], runtime: 'in_process' }];
+      return true;
+    });
+    await wrapper.findAll('.detail-actions button').find(b => b.text().includes('卸载'))!.trigger('click');
+    await flushPromises();
+    expect(sentCommands()).not.toContainEqual({ UninstallModule: { id: 'echo-agent.checklist' } });
   });
 
   it('确认卸载时清单变为框架管理，不发送旧命令', async () => {

@@ -332,8 +332,8 @@ const toolbarSubtitle = computed(() => {
       if (modes) parts.push(`${modes} 模式模块`);
     }
     // 模块清单里只有 `enabled` 的模块（Core 禁用即卸载），所以这一档说的是
-    // **已知失败**（挂载失败 / 外部进程 failed），不是"被禁用的模块"。
-    // 就绪与未确认只在存在对比时才报（全是进程内模块时说"5 未确认"纯噪音）。
+    // **已知失败**（挂载失败 / 运行态 failed），不是"被禁用的模块"。
+    // 就绪与未确认只在存在对比时才报（全是未观测模块时说"5 未确认"纯噪音）。
     if (c.failed) parts.push(`${c.failed} 失败`);
     if (c.ready && c.unready) parts.push(`${c.ready} 就绪 · ${c.unready} 未确认`);
     return parts.join(' · ');
@@ -1006,17 +1006,13 @@ async function copyToolParams() {
 /**
  * 模块筛选维度：**按运行态的可观测性分层**，不按"启用/禁用"。
  *
- * 三层事实（2026-11 核实，D1）：
- * 1. `emit_modules_list` 只筛 `enabled`（禁用即卸载），清单里根本没有
- *    `enabled = false` 的行——所以没有「已禁用」这一档；
- * 2. **清单存在 ≠ 已就绪**：`ModuleInfo.error` 是独立字段（挂载被跳过/外部
- *    进程起不来），那一行的 `enabled` 仍是 true；
- * 3. `state` 只有外部进程（`modules.toml` 的 stdio 条目 / 实例门控壳）才有：
- *    `pending` / `ready` / `draining` / `stopped` / `failed`。**进程内模块的
- *    state 是空串**，空串不可推断"就绪"——既可能挂好也可能没挂。
+ * 1. `emit_modules_list` 只筛 `enabled`（禁用即卸载），没有「已禁用」这一档；
+ * 2. 清单存在 ≠ 已就绪：`error` 独立报告挂载、加载或运行失败；
+ * 3. 运行态与进程形态正交。子进程和由外置管理器监督的进程内模块都可以
+ *    上报 `state`；空串不能推断就绪。
  *
  * 于是三档：`ready`（能证成就绪）/ `failed`（能证成失败）/ `unready`
- * （其余，含"进程内无字段 → 没证据"与"启动中/停止中/已停止"）。此前那档
+ * （其余，含"无状态 → 没证据"与"启动中/停止中/已停止"）。此前那档
  * 叫「正常」、判据是 `state !== 'failed'`——把"没证据"说成了"正常"。
  */
 type ModuleFilter = 'all' | 'ready' | 'unready' | 'failed';
@@ -1091,7 +1087,7 @@ const moduleCatalog = computed(() => {
  * 就吃满，name 会被挤成省略号。而前缀对所有内置模块都一样——留着它只是让
  * 每个行首都重复一遍同样的十一个字符，区分度全在后半段。
  *
- * 只对**恰好以 `echo-agent.` 开头**的 id 生效：外部模块（子进程）的 id 是
+ * 只对**恰好以 `echo-agent.` 开头**的 id 生效：外部模块的 id 是
  * 装它的人定的，不该被本仓的命名习惯截断。
  *
  * 完整 id 进 `title` 与详情页的技术信息区（那里本来就有）。
@@ -1127,9 +1123,9 @@ const moduleViewMode = ref<'list' | 'deps'>('list');
 
 const MODULE_FILTERS: { key: ModuleFilter; label: string; hint: string }[] = [
   { key: 'all', label: '全部', hint: '当前管理节点的模块清单（Core 只下发 enabled 的模块）' },
-  { key: 'ready', label: '就绪', hint: '外部进程运行态为 ready（Core 已握手）——这是唯一能证成"在跑"的证据' },
-  { key: 'unready', label: '未确认', hint: '没有就绪证据：进程内实现没有运行态字段，或外部进程处于启动中/停止中/已停止' },
-  { key: 'failed', label: '失败', hint: '已知失败：挂载失败（error）或外部进程运行态 failed' },
+  { key: 'ready', label: '就绪', hint: 'Core 上报运行态为 ready，且没有错误' },
+  { key: 'unready', label: '未确认', hint: '未上报或无法识别运行态，或模块处于启动中、停止中、已停止' },
+  { key: 'failed', label: '失败', hint: 'Core 上报了错误（error）或运行态为 failed' },
 ];
 
 const MODULE_GROUP_OPTIONS = [
@@ -1182,8 +1178,8 @@ const MODULE_BUCKET_LABELS = {
   unknown: '未标注',
 } as const;
 const MODULE_BUCKET_HINTS: Record<string, string | undefined> = {
-  inner: '本仓代码（EchoAgentCore）：编译进 Core 的模块 + 本仓 stdio 模块（echo-agent.mcp）',
-  outside: '仓库外（独立仓）：git 依赖编入的 workspace / prodoc / subagent、Panel 仓模块、平台实例、其余 stdio 条目',
+  inner: '本仓代码（EchoAgentCore）：例如编译进 Core 的模块和本仓 stdio 模块（echo-agent.mcp）',
+  outside: '仓库外（独立仓）：例如 workspace / prodoc / subagent、Panel 仓模块、平台实例。按代码仓库归类，不区分运行形态',
   unknown: '旧版 Core 未下发 repo_origin / tag 字段（升级 Core 后归位）',
 };
 
@@ -1216,20 +1212,33 @@ function moduleOriginBadge(p: ModuleInfo): string {
 
 /** 实现是否跑在独立子进程（**与分组无关的独立维度**）。 */
 function moduleIsSubprocess(p: ModuleInfo): boolean { return p.runtime === 'subprocess'; }
-const MODULE_RUNTIME_LABELS = { subprocess: '独立进程', in_process: '进程内' } as const;
-/** 运行形态的人读标签（旧 Core 缺字段 → 进程内）。 */
-function moduleRuntimeLabel(p: ModuleInfo): string {
-  return MODULE_RUNTIME_LABELS[p.runtime === 'subprocess' ? 'subprocess' : 'in_process'];
+
+/** 只有外置子进程（stdio / socket）沿用原来的热替换和卸载判据，不含内置实例门控壳。 */
+function moduleIsExternalSubprocess(p: ModuleInfo): boolean {
+  return moduleIsSubprocess(p) && p.builtin === false;
+}
+
+function moduleRawState(p: ModuleInfo): string {
+  return (p.state ?? '').trim();
 }
 
 /**
- * 运行态的**原始值**（Core 的 `ModuleInfo.state`）；空串 = Core 没给这个字段。
- *
- * 只有外部进程（`modules.toml` 的 stdio 条目、实例门控壳）才有独立运行态；
- * 进程内实现的空串**不可推断就绪**——它是"无从观测"，不是"正常"。
+ * 动态库等外置模块与 Core 共用进程，但由外置管理器监督。协议没有传输类型，
+ * 只认明确的进程形态和独立运行态证据；旧数据模块同样可能是非内置的进程内实现。
+ * 代际和自动重启次数能说明有独立运行态，不能证明当前就绪。
  */
-function moduleRawState(p: ModuleInfo): string {
-  return (p.state ?? '').trim();
+function moduleIsManagedInProcess(p: ModuleInfo): boolean {
+  return (
+    p.runtime === 'in_process' &&
+    p.builtin === false &&
+    (!!moduleRawState(p) || p.generation > 0 || p.restarts > 0)
+  );
+}
+
+/** 普通进程内模块和旧 Core 缺字段时不额外占用行卡空间。 */
+function moduleRuntimeBadge(p: ModuleInfo): string {
+  if (moduleIsSubprocess(p)) return '独立进程';
+  return moduleIsManagedInProcess(p) ? '进程内·外置' : '';
 }
 
 const MODULE_RUNTIME_STATE_LABELS: Record<string, string> = {
@@ -1251,17 +1260,8 @@ function moduleStateLabel(p: ModuleInfo): string {
 }
 
 /**
- * 面板能断言的运行态**只有四类**（2026-11 D1 核实）：
- *
- * - `ready`：外部进程 `state = ready`（Core 已握手）——唯一能证成"在跑"；
- * - `not_ready`：外部进程在 `pending` / `draining` / `stopped`（可观测但没就绪）；
- * - `failed`：`error` 非空（挂载被跳过 / 外部进程起不来）或 `state = failed`；
- * - `unknown`：`state` 为空（进程内实现、旧 Core）——**没有证据**，
- *   既不能说就绪也不能说失败。
- *
- * 判定顺序很重要：`error` 优先于 `state`。外部进程失败时 Core 会把
- * `SubprocessStatus.error` 补进 `error`（`descriptors()` 里只补空位），
- * 于是"起不来"能同时有两个信号，而挂载失败的进程内模块只有 `error`。
+ * `error` 优先于 `state`。只有明确的 ready 才能证成就绪；空值、未知值
+ * 与启动中 / 停止中 / 已停止都归「未确认」，不按进程形态推断。
  */
 type ModuleRunStatus = 'ready' | 'not_ready' | 'failed' | 'unknown';
 
@@ -1288,35 +1288,38 @@ function moduleRunStatusText(p: ModuleInfo): string {
   }
 }
 
-/**
- * 运行态的**判定依据**（tooltip / 详情里那行「依据」）。
- *
- * 写清"凭什么是这个结论"，因为面板最容易犯的错就是把"没数据"说成"正常"。
- */
+/** 错误来源不能单凭进程形态推断：外置模块也可能在进程内加载失败。 */
+function moduleFailureTitle(p: ModuleInfo): string {
+  if (moduleIsManagedInProcess(p)) return '外置模块加载或运行失败（进程内）';
+  if (moduleIsExternalSubprocess(p)) return '启动失败（进程没起来）';
+  return '挂载失败（已跳过挂载）';
+}
+
+/** 运行态的判定依据（行卡 tooltip / 详情「依据」共用）。 */
 function moduleRunStatusHint(p: ModuleInfo): string {
   const restartNote = moduleRestartNote(p);
   const tail = restartNote ? ` · ${restartNote}` : '';
+  const subject = moduleRuntimeBadge(p) || '进程内实现';
   switch (moduleRunStatus(p)) {
     case 'ready':
-      return `外部进程 state = ready（Core 已握手，独立 PID）${tail}`;
+      return moduleIsSubprocess(p)
+        ? `外部进程 state = ready（Core 已握手，独立 PID）${tail}`
+        : `${subject} state = ready${tail}`;
     case 'failed':
       if (moduleMountError(p)) {
-        const kind = moduleIsExternalEntry(p) ? '外部进程没起来' : '挂载被跳过';
-        return `${kind}：${moduleMountError(p)}${tail}`;
+        return `${moduleFailureTitle(p)}：${moduleMountError(p)}${tail}`;
       }
-      return `运行态 state = failed${tail}`;
+      return `${subject} state = failed${tail}`;
     case 'not_ready':
-      return `外部进程 state = ${moduleRawState(p)}（未就绪）${tail}`;
+      return `${subject} state = ${moduleRawState(p)}（未就绪）${tail}`;
     default:
       return moduleRawState(p)
         ? `Core 下发了未识别的运行态「${moduleRawState(p)}」`
-        : moduleIsSubprocess(p)
-          ? 'Core 未下发独立进程的运行态，无法确认是否就绪。'
-          : '进程内实现：没有独立运行态字段。清单只说明它已启用（Core 只下发 enabled 的模块），是否挂载成功看不出来——能看到的只是"没有 error"';
+        : `${subject}：Core 未上报运行态。清单只说明它已启用，无法确认是否就绪。`;
   }
 }
 
-/** 行卡徽标文本：`ready` 与"进程内无字段"都不喊，只标异常与过渡态。 */
+/** 行卡只标异常与过渡态。 */
 function moduleRowStateBadge(p: ModuleInfo): string {
   const status = moduleRunStatus(p);
   if (status === 'ready') return '';
@@ -1354,7 +1357,7 @@ const moduleFilterCounts = computed(() => {
       case 'failed':
         counts.failed += 1;
         break;
-      // unknown（进程内无字段）与 not_ready（启动中/停止中/已停止）同属"没就绪证据"
+      // unknown（未上报或未识别）与 not_ready（启动中/停止中/已停止）同属"没就绪证据"
       default:
         counts.unready += 1;
     }
@@ -1362,12 +1365,7 @@ const moduleFilterCounts = computed(() => {
   return counts;
 });
 
-/**
- * 清单里是否有"运行态未观测"的模块——决定列表头那条点义说明出不出。
- *
- * 绝大多数部署的模块都是进程内的（`state` 空），这条说明用来挡住最容易被
- * 误读的一步：**清单里有这一行 ≠ 它已经挂好**。
- */
+/** 清单存在不等于已就绪；有未观测模块时在列表头说明。 */
 const moduleHasUnobserved = computed(() =>
   moduleCatalog.value.some((p) => moduleRunStatus(p) === 'unknown'),
 );
@@ -1469,7 +1467,11 @@ const moduleImpactText = computed(() => {
     return '「管理面」模块承载 Panel ↔ Core 的 management 通道：停止即断连自锁（无法经界面恢复），所以它只能随 Core 一起启停。';
   }
   const manager = moduleManager(p);
-  if (manager === '框架管理') return '由框架管理，随框架更新，不能从面板卸载或覆盖。重启不会更新程序。';
+  const frameworkNote = manager === '框架管理' ? '由框架管理，随框架更新，不能从面板卸载或覆盖。' : '';
+  if (moduleIsManagedInProcess(p)) {
+    return `${frameworkNote}这类外置模块（如动态库）与 Core 共用进程，面板不支持单独卸载或重启。`;
+  }
+  if (frameworkNote) return `${frameworkNote}重启不会更新程序。`;
   if (manager === '未知来源') return '未知来源，无法确认安装管理权限，面板不提供卸载操作。';
   if (moduleCanUninstall(p)) {
     return '由面板管理。卸载会移除模块登记、包文件和面板界面，保留配置与凭证；重启不会删除文件。';
@@ -2274,47 +2276,33 @@ function toggleSkill(skill: SkillInfo, enabled: boolean) {
 // 模块**没有启停开关**：Core 的命令表里只有 `RestartModule`，没有
 // `ToggleModule`（2026-11 核实）。清单只包含启用项，关闭的条目不在清单中，所以"在线启停"这条通用路径在协议层就不存在——旧文档里的
 // 「行内快速启停」是历史残留，别再照着它开按钮。
-//
-// 运行期操作包括「重启」（卸下 → 重新挂载），**而且不是处处能重启**：
-// 见 [`moduleRestartBlockedReason`]——受保护模块与"没有在跑的外部模块"都
-// 没有后端路径，UI 不给能点的按钮。
 const MANAGEMENT_PANEL_MODULE_ID = 'echo-agent.management.panel';
 
 /**
- * 此刻点「重启」会不会真的有后端路径；返回空串 = 可用，否则是不可用原因。
- *
- * 三条边界（全部来自 Core 实现，不靠猜）：
- *
- * 1. **管理面受保护**：`RestartModule` 对 `management.panel` 直接拒绝
- *    （先卸下 = 先断 management WS，Panel 自锁且无法经界面恢复）。
- * 2. **外部条目要现成句柄**：`RestartModule` 对外部条目走
- *    `upgrade_subprocess` → `SubprocessModuleControl::upgrade`，它要求
- *    `handles` 里有这个 id 的 `ModuleHandle`。启动就失败（`status()` 报
- *    `failed`）或配置关掉从未启动（`stopped`）的条目**没有 handle**，
- *    `upgrade` 只会返回 `不是已启动的外部模块`——那是假按钮。
- * 3. **外部条目只有 `ready` 可热替换**：启动中、排空中以及未观测状态
- *    同样不给入口。
- *
- * 进程内模块没有 `state`，但 `registry.restart` 是**真路径**（重挂载），
- * 所以"进程内 + 无 state"是唯一允许的未知态。
+ * 空串 = 可重启。管理面受保护；外置子进程热替换要求已有就绪的句柄。
+ * 进程内的外置模块有独立运行态，但这不代表能走注册表重挂载或子进程热替换。
+ * 无独立运行态的旧模块仍走原来的注册表路径。
  */
 function moduleRestartBlockedReason(p: ModuleInfo): string {
   if (moduleProtected(p)) {
     return '「管理面」模块承载 Panel ↔ Core 的 management 通道：重启会先断开这条通道，Core 也直接拒绝。恢复只能重启 Core 服务。';
+  }
+  if (moduleIsManagedInProcess(p)) {
+    return '该模块由外置管理器监督，面板不支持单独重启。如需重新加载，请重启 Core 服务。';
   }
   const status = moduleRunStatus(p);
   if (moduleManager(p) === '框架管理' && (status === 'failed' || moduleRawState(p) === 'stopped')) {
     return '框架管理的模块未运行，无法热替换。请检查框架安装和程序路径，修复后重启 Core 服务。';
   }
   if (status === 'failed') {
-    return moduleIsExternalEntry(p)
+    return moduleIsExternalSubprocess(p)
       ? '这个外部模块没有在跑（没有可热替换的子进程句柄）：改好 modules.toml 的 command / args 后重启 Core 服务。'
-      : '运行态 state = failed：没有可热替换的子进程句柄可供重试，按失败原因修好后重启 Core 服务。';
+      : '模块挂载或运行失败，按失败原因修好后重启 Core 服务。';
   }
-  if (moduleIsExternalEntry(p) && moduleRawState(p) === 'stopped') {
+  if (moduleIsExternalSubprocess(p) && moduleRawState(p) === 'stopped') {
     return '这个外部模块当前未启动（modules.toml 里未启用或已停止）：热替换需要一个在跑的子进程。先在配置里启用，再重启 Core 服务。';
   }
-  if (moduleIsExternalEntry(p) && moduleRawState(p) !== 'ready') {
+  if (moduleIsExternalSubprocess(p) && moduleRawState(p) !== 'ready') {
     const state = moduleStateLabel(p);
     return state
       ? `外部模块当前状态：${state}。热替换只接受就绪的子进程。`
@@ -2382,7 +2370,7 @@ function moduleManager(p: ModuleInfo) {
 }
 
 function moduleCanUninstall(p: ModuleInfo): boolean {
-  return moduleManager(p) === '面板管理' && moduleIsExternalEntry(p) && !moduleProtected(p);
+  return moduleManager(p) === '面板管理' && moduleIsExternalSubprocess(p) && !moduleProtected(p);
 }
 
 /**
@@ -2483,17 +2471,6 @@ function moduleSubscribedEvents(p: ModuleInfo): string {
  */
 function moduleRecentEvents(p: ModuleInfo): ModuleEventEntry[] {
   return state.moduleEvents.filter((e) => e.module === p.id).slice(0, 5);
-}
-
-/**
- * 是不是 `modules.toml` 的**外部条目**（stdio 子进程模块）。
- *
- * 判据与 Core 的 `ModuleHost::is_external_entry` 一致：`subprocess` 且
- * `builtin = false`。实例门控壳是 `subprocess + builtin`（manifest 编译在
- * Core 里），不算——它有自己的启停通道。
- */
-function moduleIsExternalEntry(p: ModuleInfo): boolean {
-  return p.runtime === 'subprocess' && p.builtin === false;
 }
 
 /**
@@ -2999,7 +2976,7 @@ watch(
         <button
           type="button"
           class="caps-chip"
-          title="重读 modules.toml 并与当前模块集对账：新增的起、删掉的停、只改配置的热替换、改了启动形态的停旧起新（不重启 Core）"
+          title="重读 modules.toml，由 Core 对比当前模块清单并应用支持的变更"
           @click="reloadModules"
         >
           重载模块配置
@@ -3268,9 +3245,8 @@ watch(
           <!-- 模块：工作台分组（门控语义 / kind / 平铺）+ 双行行卡 -->
           <template v-else-if="activeCategory === 'module' && moduleViewMode === 'list'">
             <LoadHint :phase="modulePhase" label="模块清单" @retry="refreshModules" />
-            <!-- 点的语义：只有外部进程能证明"就绪"，进程内模块没有运行态字段 -->
             <div v-if="moduleHasUnobserved" class="caps-list-note" title="清单 = Core 下发的 enabled 模块集合，不等于已就绪">
-              空心点＝运行态未观测：进程内实现没有独立运行态字段，清单只说明它已启用
+              空心点＝尚未确认就绪。模块出现在清单中只说明它已启用。
             </div>
             <div v-for="g in moduleWorkbenchGroups" :key="g.key" class="caps-list-group">
               <div class="caps-list-group__head" @click="toggleGroup('module:' + g.key)">
@@ -3297,7 +3273,7 @@ watch(
                   @click="selectModuleItem(p)"
                 >
                   <div class="caps-skill-item__main">
-                    <!-- 点的三态：绿=外部进程就绪 · 红=已知失败 · 空=未观测（进程内无字段） -->
+                    <!-- 点的三态：绿=就绪 · 红=已知失败 · 空=未确认 -->
                     <span
                       class="caps-skill-item__dot"
                       :class="{
@@ -3320,11 +3296,13 @@ watch(
                         {{ moduleManager(p) }}
                       </span>
                       <span
-                        v-if="moduleIsSubprocess(p)"
+                        v-if="moduleRuntimeBadge(p)"
                         class="caps-mark caps-mark--system"
-                        :title="`实现在独立子进程：Core 侧只有生命周期门控，实现不在这里（${p.name}）`"
+                        :title="moduleIsSubprocess(p)
+                          ? '模块在独立子进程中运行'
+                          : '模块在 Core 进程内运行，由外置管理器监督（如动态库）'"
                       >
-                        独立进程
+                        {{ moduleRuntimeBadge(p) }}
                       </span>
                       <span
                         v-if="moduleProtected(p)"
@@ -3337,7 +3315,7 @@ watch(
                       <span v-else-if="moduleSemantic(p) === 'mode'" class="caps-mark caps-mark--system" title="互斥模式模块">
                         模式
                       </span>
-                      <!-- 运行态徽标：就绪与"进程内无字段"都不喊；失败/过渡态才出 -->
+                      <!-- 运行态徽标：就绪与空状态都不喊；失败/过渡态才出 -->
                       <span
                         v-if="moduleRowStateBadge(p)"
                         class="caps-mark caps-mark--icon"
@@ -3363,7 +3341,7 @@ watch(
                       </span>
                     </span>
                     <span class="caps-skill-item__quick" @click.stop>
-                      <!-- 没有后端路径就不给按钮（受保护 / 外部模块没在跑） -->
+                      <!-- 与详情共用重启判据，不能单独重启时隐藏快捷入口 -->
                       <button
                         v-if="moduleCanRestart(p)"
                         type="button"
@@ -4192,8 +4170,8 @@ watch(
                 <span class="skill-detail__pkg">{{ MODULE_SEMANTIC_LABELS[moduleSemantic(selectedModule)] }}</span>
               </div>
               <div class="detail-actions">
-                <NeumorphismTag v-if="moduleIsSubprocess(selectedModule)" variant="info" :size="11">
-                  独立进程
+                <NeumorphismTag v-if="moduleRuntimeBadge(selectedModule)" variant="info" :size="11">
+                  {{ moduleRuntimeBadge(selectedModule) }}
                 </NeumorphismTag>
                 <span
                   v-if="moduleProtected(selectedModule)"
@@ -4218,7 +4196,7 @@ watch(
                   <PanelIcon name="refresh" size="xs" />
                   重启
                 </NeumorphismButton>
-                <!-- 仅面板管理且未受保护的外部条目允许卸载 -->
+                <!-- 仅面板管理且未受保护的外置子进程允许卸载 -->
                 <NeumorphismButton
                   v-if="moduleCanUninstall(selectedModule)"
                   :size="32"
@@ -4240,19 +4218,16 @@ watch(
               <span v-if="moduleInstalledAt(selectedModule)" class="muted">· {{ moduleInstalledAt(selectedModule) }}</span>
             </div>
 
-            <!-- 装配失败：与「用户主动禁用」区分开（两者 enabled 都是 false） -->
+            <!-- 挂载、加载或运行失败：展示 Core 上报的原始原因 -->
             <div v-if="moduleMountError(selectedModule)" class="module-mount-error">
               <PanelIcon name="warning" size="sm" tone="err" />
               <div>
-                <strong>{{ moduleIsExternalEntry(selectedModule) ? '启动失败（进程没起来）' : '挂载失败（已跳过挂载）' }}</strong>
+                <strong>{{ moduleFailureTitle(selectedModule) }}</strong>
                 <p>{{ moduleMountError(selectedModule) }}</p>
                 <p class="muted">
-                  <template v-if="moduleIsExternalEntry(selectedModule)">请检查程序路径、执行权限与进程握手日志。</template>
-                  <template v-if="moduleCanRestart(selectedModule)">修好后点「重启」即可重试，无需重启 Core。</template>
-                  <template v-else>
-                    这个模块**没有可热替换的实例**（进程内重挂载走不到它，外部条目的热替换需要一个在跑的子进程），
-                    所以修好后要**重启 Core 服务**才生效。
-                  </template>
+                  <template v-if="moduleIsExternalSubprocess(selectedModule)">请检查程序路径、执行权限与进程握手日志。</template>
+                  <template v-else-if="moduleIsManagedInProcess(selectedModule)">请检查模块加载配置与 Core 日志。</template>
+                  修复后请重启 Core 服务。
                 </p>
               </div>
             </div>
@@ -4351,7 +4326,8 @@ watch(
                 </div>
                 <div class="skill-source__row">
                   <span class="muted">运行形态</span>
-                  <code>{{ moduleRuntimeLabel(selectedModule) }}</code>
+                  <code>{{ moduleRuntimeBadge(selectedModule) || '进程内' }}</code>
+                  <span v-if="moduleIsManagedInProcess(selectedModule)" class="muted">由外置管理器监督，独立上报运行态</span>
                 </div>
                 <div class="skill-source__row">
                   <span class="muted">代码来源</span>
@@ -4369,7 +4345,7 @@ watch(
                   <span class="muted">安装时间</span>
                   <code>{{ moduleInstalledAt(selectedModule) }}</code>
                 </div>
-                <!-- 运行态：**总是**给一行。空 state（进程内）写「未观测」而不是
+                <!-- 运行态：**总是**给一行。空 state 写「未观测」而不是
                      省略——省略会被读成"正常"，而实际情况是面板没证据。 -->
                 <div class="skill-source__row">
                   <span class="muted">运行态</span>
@@ -4378,7 +4354,8 @@ watch(
                     <template v-if="moduleRestartNote(selectedModule)">
                       · {{ moduleRestartNote(selectedModule) }}
                     </template>
-                    <template v-if="selectedModule.generation">
+                    <template v-if="selectedModule.generation ||
+                      (selectedModule.generation === 0 && moduleIsManagedInProcess(selectedModule))">
                       · 代际 {{ selectedModule.generation }}
                     </template>
                   </code>
@@ -4394,14 +4371,15 @@ watch(
                 <div class="skill-source__row">
                   <span class="muted">配置来源</span>
                   <code v-if="moduleConfigOrigin(selectedModule)">{{ moduleConfigOrigin(selectedModule) }}</code>
-                  <code v-else class="muted">未在配置中声明（缺省内置行为）</code>
+                  <code v-else-if="selectedModule.builtin" class="muted">未在配置中声明（缺省内置行为）</code>
+                  <code v-else class="muted">未上报</code>
                 </div>
                 <div v-if="selectedModule.source_path" class="skill-source__row">
                   <span class="muted">定义文件</span>
                   <code class="module-def-path" :title="selectedModule.source_path">{{ selectedModule.source_path }}</code>
                 </div>
                 <div v-if="moduleLaunchCommand(selectedModule)" class="skill-source__row">
-                  <span class="muted">启动命令</span>
+                  <span class="muted">{{ moduleIsManagedInProcess(selectedModule) ? '加载入口' : '启动命令' }}</span>
                   <code class="module-def-path" :title="moduleLaunchCommand(selectedModule)">{{ moduleLaunchCommand(selectedModule) }}</code>
                 </div>
                 <div v-if="(selectedModule.env_keys ?? []).length" class="skill-source__row">
@@ -5312,7 +5290,7 @@ watch(
   color: var(--panel-accent);
   background: color-mix(in srgb, var(--panel-accent) 12%, transparent);
 }
-/* 详情：有重启入口但后端没有可用路径（受保护 / 外部模块没在跑） */
+/* 详情：不能单独重启的原因 */
 .module-restart-blocked {
   display: flex;
   gap: 8px;
