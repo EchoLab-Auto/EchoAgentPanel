@@ -154,7 +154,7 @@ pub fn router(state: crate::proxy::AppState) -> Router {
 
 /// 与 [`router`] 相同，但由调用方显式提供门控句柄（测试/嵌入方使用）。
 ///
-/// 门控 middleware 挂在整个 Router 的**最外层**（含静态 fallback），因此
+/// 门控 middleware 包住全部内层路由（含静态 fallback），因此
 /// 维护/配置损坏时静态 GET 也会得到 `503 no-store` 维护页，而不是继续提供
 /// 缓存中的旧 UI。`/api/deployment` 的 GET/HEAD 被门控放行、由端点按状态回
 /// `200/503`，认证仍走同一个 `route_layer(require_auth)`。
@@ -192,11 +192,29 @@ pub fn router_with_gate(
         ))
         .with_state(state);
 
-    if base.is_empty() {
-        // 根部署：与历史完全一致，不套前缀。
-        return app;
+    let app = if base.is_empty() {
+        app
+    } else {
+        mount_under(app, base, serve_root)
+    };
+    // 放在前缀检查和部署门控之外，覆盖它们提前返回的 404/503 及认证失败。
+    app.layer(axum::middleware::map_response(response_headers))
+}
+
+async fn response_headers(mut response: axum::response::Response) -> axum::response::Response {
+    use axum::http::{HeaderValue, StatusCode};
+
+    // 不改写 WS 升级握手；其余响应只补默认值，保留处理器自己的策略和流式正文。
+    if response.status() != StatusCode::SWITCHING_PROTOCOLS {
+        let headers = response.headers_mut();
+        headers
+            .entry("x-content-type-options")
+            .or_insert(HeaderValue::from_static("nosniff"));
+        headers
+            .entry("referrer-policy")
+            .or_insert(HeaderValue::from_static("no-referrer"));
     }
-    mount_under(app, base, serve_root)
+    response
 }
 
 /// 把 [app] 挂到 `prefix`（不带尾斜杠）之下。
