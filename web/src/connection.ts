@@ -157,6 +157,10 @@ export function startConnection(): void {
         ws.close(); // 迟到的旧连接：直接丢弃
         return;
       }
+      // 不复用旧连接的模块归档/进度：断线期间可能换了上游，或漏掉任务终态。
+      state.modulesByCore = Object.create(null);
+      state.moduleInstallByCore = Object.create(null);
+      state.moduleInstall = null;
       state.connected = true;
       retryMs = 500;
       // 重置断开提示标志：下次掉线重新提示一次（2026-10 Toast 去风暴）。
@@ -762,6 +766,12 @@ export function sendCommand(command: BackendCommand, targetCore?: string): boole
     return true;
   }
   if (socket && socket.readyState === WebSocket.CONNECTING) {
+    // 队列只保留命令，不保留显式 targetCore。模块变更不能在重连后改投当前区域。
+    if (command === 'ReloadModules' || (typeof command === 'object' &&
+        ('InstallModule' in command || 'UninstallModule' in command || 'RestartModule' in command))) {
+      pushToast(state, '连接尚未就绪，模块操作未发送', 'error');
+      return false;
+    }
     // 握手期（页面刚加载/重连窗口）：静默排队，连接建立后补发。
     // ⚠️ 存的是原始命令而不是已加壳的 payload：入队时 teams 可能尚未到达，
     // 路由会落到 activeRegion/兜底——onopen 补发前必须**重新解析**目标 core，

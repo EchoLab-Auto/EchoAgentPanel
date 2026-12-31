@@ -78,6 +78,10 @@ function skill(partial: Partial<SkillInfo> & { name: string }): SkillInfo {
 }
 
 function seed() {
+  state.connected = true;
+  state.activeRegion = null;
+  state.modulesByCore = {};
+  state.upstreams = [];
   state.tools = [
     {
       name: 'bash',
@@ -148,6 +152,8 @@ function seed() {
 }
 
 async function openCategory(label: string) {
+  // 旧 Core 也会由 reducer 创建空串归档；不能用兼容视图代替收到清单。
+  if (!Object.keys(state.modulesByCore).length) state.modulesByCore = { '': state.modules };
   const wrapper = mount(SettingsView);
   const nav = wrapper.findAll('.caps-nav-item').find((n) => n.text().includes(label));
   expect(nav).toBeTruthy();
@@ -943,7 +949,7 @@ describe('SettingsView 模块工作台', () => {
 //! ── 运行态可观测性（D2）───────────────────────────────────────────────
 //!
 //! D1 核实过的四条事实，这组用例逐条钉住（**都是"别撒谎"的回归**）：
-//! 1. Core 的 `emit_modules_list` 只筛 `enabled`：清单存在 ≠ 已挂载/就绪；
+//! 1. 旧版清单只筛 `enabled`，新版包含所有登记：清单存在 ≠ 已挂载/就绪；
 //! 2. 进程内也可能有独立运行态（如动态库），空 `state` **不可推断就绪**；
 //! 3. `error` 是独立字段，可表示挂载、加载或运行失败；
 //! 4. 命令表只有 `RestartModule`（没有 `ToggleModule`）；外置子进程重启走
@@ -977,10 +983,10 @@ describe('模块运行态可观测性（进程内 / 外部失败 / 受保护）'
     expect(row.text()).not.toContain('就绪');
     expect(row.find('.caps-mark--err').exists()).toBe(false);
 
-    // 列表头一条点义说明：清单只说明已启用。
+    // 列表头解释登记与运行态的区别。
     const note = wrapper.find('.caps-list-note');
     expect(note.exists()).toBe(true);
-    expect(note.text()).toContain('只说明它已启用');
+    expect(note.text()).toContain('登记启用不代表运行就绪');
 
     // 技术信息：运行态写成「未观测」+ 依据（不能靠"省略"让人误读成正常）。
     await wrapper.find('.module-info__head').trigger('click');
@@ -1217,9 +1223,8 @@ describe('多 Core 模块归档（modulesByCore）', () => {
     ] as never;
 
     const wrapper = await openCategory('模块');
-    // 默认（无 activeRegion）→ 唯一/首个来源不确定，但列表必须是归档里的某一份
-    const names = rowNames(wrapper);
-    expect(names.length).toBeGreaterThan(0);
+    // 多上游未选定目标时没有默认归档。
+    expect(rowNames(wrapper)).toEqual([]);
 
     // 显式切到 node-b → 只剩 B 的模块
     const select = wrapper.findComponent({ name: 'NeumorphismSelect' });

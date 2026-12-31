@@ -12,7 +12,7 @@
 //! ## 安装是后台任务
 //!
 //! 构建可能持续数分钟，Core 在后台执行并把进度经 `ModuleInstallProgress`
-//! 推到 `state.moduleInstall`（同一时刻只允许一个任务）。本组件只收集参数、
+//! 推到 `state.moduleInstallByCore`（每台 Core 各自串行）。本组件只收集参数、
 //! 发命令、显示进度；结果 toast 由 Core 的 `Notice` 驱动（`state.ts` 统一处理）。
 
 import { computed, onUnmounted, ref, watch } from 'vue';
@@ -23,12 +23,16 @@ import NeumorphismSegmented from '@echolab-auto/ui-frame/components/NeumorphismS
 import PanelIcon from './PanelIcon.vue';
 import { sendCommand } from '../connection';
 import { state } from '../store';
+import { coreDisplay } from '../state';
+import { moduleTarget } from '../module-management';
 import type { ModuleSource } from '../protocol';
 
 const props = defineProps<{
   modelValue: boolean;
   /** 目标 Core（多上游时选定的管理节点；未传 = 当前节点）。 */
   core?: string;
+  /** 提交前同步复核父页的管理节点，避免更新到达子组件前一帧的旧按钮误投。 */
+  canInstallOn?: (core: string) => boolean;
 }>();
 
 const emit = defineEmits<{ (e: 'update:modelValue', value: boolean): void }>();
@@ -51,7 +55,30 @@ const uploadName = ref('');
 const uploadData = ref('');
 const uploadError = ref('');
 
-const progress = computed(() => state.moduleInstall);
+// 表单属于打开时的目标，不能跟随选择器改变；切走再切回也要重新打开。
+const scope = computed(() => moduleTarget(state, props.core));
+const target = ref<string | null>(null);
+const invalidated = ref(false);
+let fileToken = 0;
+watch(() => props.modelValue, open => {
+  if (open) {
+    target.value = scope.value.core;
+    invalidated.value = false;
+  } else {
+    dirPath.value = gitUrl.value = gitBranch.value = packagePath.value = '';
+    clearUpload();
+  }
+}, { immediate: true, flush: 'sync' });
+const blocked = computed(() => {
+  const core = target.value;
+  if (!props.modelValue || invalidated.value || core === null || scope.value.core !== core ||
+      (props.canInstallOn && !props.canInstallOn(core))) return '目标已变化，请关闭后重新打开';
+  return scope.value.unavailable || (!scope.value.catalog ? '尚未收到目标节点的模块清单' : '');
+});
+watch(blocked, reason => {
+  if (props.modelValue && reason) invalidated.value = true;
+}, { flush: 'sync' });
+const progress = computed(() => blocked.value ? null : scope.value.progress);
 const busy = computed(() => !!progress.value && !progress.value.done);
 
 // 「已等待 Ns」：只在任务进行中走表（500ms 一跳，与 git 安装弹层同一节奏）。
@@ -74,6 +101,8 @@ watch(
   { immediate: true },
 );
 onUnmounted(() => {
+  invalidated.value = true;
+  fileToken++;
   if (timer) clearInterval(timer);
 });
 
@@ -113,7 +142,8 @@ function sourcePayload(): ModuleSource | null {
   return path ? ({ kind: 'package', path } as ModuleSource) : null;
 }
 
-const canSubmit = computed(() => !busy.value && sourcePayload() !== null);
+const locked = computed(() => busy.value || !!blocked.value);
+const canSubmit = computed(() => !locked.value && sourcePayload() !== null);
 
 /** 读文件成 base64（去掉 `data:...;base64,` 前缀）。 */
 function readFileBase64(file: File): Promise<string> {
@@ -131,6 +161,7 @@ function readFileBase64(file: File): Promise<string> {
 }
 
 async function onFileChange(event: Event) {
+  const token = ++fileToken;
   uploadError.value = '';
   uploadName.value = '';
   uploadData.value = '';
@@ -143,15 +174,19 @@ async function onFileChange(event: Event) {
     return;
   }
   try {
-    uploadData.value = await readFileBase64(file);
+    const data = await readFileBase64(file);
+    if (token !== fileToken || blocked.value) return;
+    uploadData.value = data;
     uploadName.value = file.name;
   } catch {
+    if (token !== fileToken || blocked.value) return;
     uploadError.value = '读取文件失败';
     input.value = '';
   }
 }
 
 function clearUpload() {
+  fileToken++;
   uploadName.value = '';
   uploadData.value = '';
   uploadError.value = '';
@@ -159,8 +194,8 @@ function clearUpload() {
 
 function submit() {
   const source = sourcePayload();
-  if (!source || busy.value) return;
-  sendCommand({ InstallModule: { source } }, props.core);
+  if (!source || !canSubmit.value || target.value === null) return;
+  sendCommand({ InstallModule: { source } }, target.value || undefined);
 }
 </script>
 
@@ -173,16 +208,18 @@ function submit() {
     @update:model-value="emit('update:modelValue', $event)"
   >
     <div class="module-add">
+      <strong class="module-add__target">目标节点：{{ target === null ? '未选择' : coreDisplay(state, target).title }}</strong>
+      <p v-if="blocked" class="module-add__error" role="alert">{{ blocked }}</p>
       <p class="module-add__hint">
         通过此处安装的模块由面板管理。Core 校验后写入 <code>modules.toml</code> 并自动热重载。
-        框架管理的模块随框架更新，不能从面板卸载或覆盖。
+        仅管理员可以安装受信模块。框架管理的模块随框架更新，不能从面板卸载或覆盖。
       </p>
 
       <NeumorphismSegmented
         v-model="tab"
         :options="TABS"
         :size="30"
-        :disabled="busy"
+        :disabled="locked"
         aria-label="模块来源"
       />
 
@@ -193,11 +230,11 @@ function submit() {
           v-model="dirPath"
           placeholder="/root/src/agent-module-xxx"
           :size="36"
-          :disabled="busy"
+          :disabled="locked"
         />
         <p class="module-add__hint">
           已经是打包好的模块目录（<code>module.toml</code> 带 <code>[[target]]</code>）会直接安装；
-          是模块源码仓则先 <code>cargo build --release</code> 再打包安装（可能需要几分钟）。
+          源码构建默认关闭，root 节点不允许直接构建。建议在低权限环境打包后上传。
         </p>
       </div>
 
@@ -208,11 +245,11 @@ function submit() {
           v-model="gitUrl"
           placeholder="https://github.com/EchoLab-Auto/agent-module-xxx.git"
           :size="36"
-          :disabled="busy"
+          :disabled="locked"
         />
         <label class="module-add__label">分支 / 标签（可选）</label>
-        <NeumorphismInput v-model="gitBranch" placeholder="main" :size="36" :disabled="busy" />
-        <p class="module-add__hint">浅克隆后按源码构建安装；需要本机有 Rust 工具链与网络。</p>
+        <NeumorphismInput v-model="gitBranch" placeholder="main" :size="36" :disabled="locked" />
+        <p class="module-add__hint">不要在地址中填写凭证。只允许已开启源码构建的低权限节点使用，带界面的模块还需要 npm。</p>
       </div>
 
       <!-- 二进制包 -->
@@ -225,7 +262,7 @@ function submit() {
           class="module-add__file"
           type="file"
           accept=".tar.gz,.tgz,application/gzip"
-          :disabled="busy"
+          :disabled="locked"
           @change="onFileChange"
         />
         <p v-if="uploadName" class="module-add__picked">已选择：{{ uploadName }}</p>
@@ -235,7 +272,7 @@ function submit() {
           v-model="packagePath"
           placeholder="/path/echo-agent.checklist-0.1.0-linux-x86_64.tar.gz"
           :size="36"
-          :disabled="busy || !!uploadData"
+          :disabled="locked || !!uploadData"
         />
         <p class="module-add__hint">
           用 <code>echo-agent-core module-pack --crate &lt;crate 目录&gt;</code> 或
@@ -258,6 +295,8 @@ function submit() {
         <div class="module-add__progress-body">
           <div class="module-add__progress-text">{{ progress.message }}</div>
           <div class="module-add__progress-stage">
+            <template v-if="progress.module_id">模块 {{ progress.module_id }} · </template>
+            <template v-if="progress.task_id">任务 {{ progress.task_id }} · </template>
             {{ progress.source }} · {{ progress.stage }}<template v-if="busy"> · 已等待 {{ elapsed }}s</template>
           </div>
         </div>

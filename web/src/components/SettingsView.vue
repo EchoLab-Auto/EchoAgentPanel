@@ -7,7 +7,7 @@
 //! - API：快速模板 / 表单 / 测试连接 / Profiles（UpdateApiConfig / RenameApi / TestApi / SwitchApi / DeleteApi）
 //! - 技能：启停、编辑（SaveSkill）、新建、删除（DeleteSkill）、Git 安装/更新/移除来源
 //! - 工具：启停（ToggleTool）、参数 Schema 浏览
-//! - 模块：清单（当前启用集）+ 重启，没有启停开关（禁用动作已删除）
+//! - 模块：按管理节点查看完整登记表，安装 / 重载 / 重启 / 卸载，不提供在线启停
 //! - 智能体：选中即进编辑态（SaveTeam）、启停（ToggleTeam）、删除（DeleteTeam）
 //! - 日志：Core/Panel 分段、5s 自动刷新（HTTP /api/logs/{core,panel}）
 //! 数据来自后端 SkillsList / ToolsList / ModulesList / TeamsList 事件，打开时主动拉取；
@@ -67,6 +67,10 @@ import LoadHint from './LoadHint.vue';
 import type { ModuleInfo, SkillInfo, TeamInfo, ToolInfo } from '../protocol';
 import { MarkdownRenderer, DocFlowCanvas } from '@echolab-auto/ui-frame/doc';
 import { buildModuleDependencyModel } from '../module-deps';
+import {
+  legacyModule, managerOf, moduleInstallSummary, moduleManager, moduleTarget,
+  registrationLabels, registrationOf, uninstallConfirmed,
+} from '../module-management';
 // 子设置页按需加载（2026-10 审计修复）：五个子页约 2300 行（含 LogView
 // 挂载即开始的 5s 轮询），此前全随设置视图进首包；改为首次切入对应
 // 分类时才加载（vite 对每个 import() 自动分包）。
@@ -229,7 +233,7 @@ const categories = computed(() => [
   // 清单加载中（loading）暂隐计数徽标——显示旧计数/0 都会被误读。
   { key: 'skill' as const, label: '技能', count: (skillLoading.value ? null : state.skills.length) as number | null },
   { key: 'tool' as const, label: '工具', count: (toolLoading.value ? null : state.tools.length) as number | null },
-  { key: 'module' as const, label: '模块', count: (moduleLoading.value ? null : state.modules.length) as number | null },
+  { key: 'module' as const, label: '模块', count: (moduleLoading.value ? null : moduleCatalog.value.length) as number | null },
   { key: 'team' as const, label: '智能体', count: (teamLoading.value ? null : state.teams.length) as number | null },
   { key: 'cores' as const, label: 'Core 连接', count: null as number | null },
   // 面板自身（2026-11）：目前只有「安全」（访问令牌 + 是否强制认证）。
@@ -331,8 +335,7 @@ const toolbarSubtitle = computed(() => {
       if (gated) parts.push(`${gated} 包维度门控`);
       if (modes) parts.push(`${modes} 模式模块`);
     }
-    // 模块清单里只有 `enabled` 的模块（Core 禁用即卸载），所以这一档说的是
-    // **已知失败**（挂载失败 / 运行态 failed），不是"被禁用的模块"。
+    if (c.inactive) parts.push(`${c.inactive} 非启用登记`);
     // 就绪与未确认只在存在对比时才报（全是未观测模块时说"5 未确认"纯噪音）。
     if (c.failed) parts.push(`${c.failed} 失败`);
     if (c.ready && c.unready) parts.push(`${c.ready} 就绪 · ${c.unready} 未确认`);
@@ -475,10 +478,7 @@ function skillPackageLabel(pkg: string | null | undefined, standalone = '独立�
   return packageLabel(pkg, state.modules, standalone);
 }
 
-/**
- * 清单只含 **enabled** 的模块（Core 的 `emit_modules_list` 就按这个筛），
- * 已卸载/未启用的模块不在清单里，不会产生包禁用标记。
- */
+// 技能页读当前运行区域的启用集，不从另一个管理节点借用模块。
 const disabledModuleIds = computed(
   () => new Set(state.modules.filter((p) => p.state === 'failed').map((p) => p.id)),
 );
@@ -947,15 +947,6 @@ const toolUsageRows = computed(() => {
   return rows;
 });
 
-/** 包内成员（工具 / 技能名列表）；模块详情与工具详情的「所属包」共用。 */
-function packageMembers(pkgId: string | undefined): { tools: string[]; skills: string[] } {
-  if (!pkgId) return { tools: [], skills: [] };
-  return {
-    tools: state.tools.filter((t) => t.package === pkgId).map((t) => t.name),
-    skills: state.skills.filter((s) => s.package === pkgId).map((s) => s.name),
-  };
-}
-
 /** 参数 Schema → 表格行（object 的 properties/required；非对象返回空）。 */
 const toolParamRows = computed(() => {
   const schema = selectedTool.value?.parameters as
@@ -1003,82 +994,47 @@ async function copyToolParams() {
 // 门控语义分组把「影响面最大的整包门控」提到最上，模式模块单独成组并注明
 // 「互斥；全局停用 ≠ 切换某智能体模式」。
 
-/**
- * 模块筛选维度：**按运行态的可观测性分层**，不按"启用/禁用"。
- *
- * 1. `emit_modules_list` 只筛 `enabled`（禁用即卸载），没有「已禁用」这一档；
- * 2. 清单存在 ≠ 已就绪：`error` 独立报告挂载、加载或运行失败；
- * 3. 运行态与进程形态正交。子进程和由外置管理器监督的进程内模块都可以
- *    上报 `state`；空串不能推断就绪。
- *
- * 于是三档：`ready`（能证成就绪）/ `failed`（能证成失败）/ `unready`
- * （其余，含"无状态 → 没证据"与"启动中/停止中/已停止"）。此前那档
- * 叫「正常」、判据是 `state !== 'failed'`——把"没证据"说成了"正常"。
- */
-type ModuleFilter = 'all' | 'ready' | 'unready' | 'failed';
+// 登记状态优先：停用等条目保留在登记表里，不混入运行态统计。
+type ModuleFilter = 'all' | 'ready' | 'unready' | 'failed' | 'inactive';
 const moduleSearch = ref('');
 const moduleFilter = ref<ModuleFilter>('all');
 const moduleGroupBy = ref<'tag' | 'semantic' | 'kind' | 'flat'>('tag');
 const moduleCore = ref<string | null>(state.activeRegion);
-// 跟随运行区域（2026-10 多 Core）：选择器初值在挂载时快照，设置页开着期间
-// activeRegion 被 TeamsList 校正 / 上游增删改变时不跟随 → 模块面板停在旧 core，
-// 与同页其他分类指向不同机器（用户以为改的是"当前这台"）。
-watch(
-  () => state.activeRegion,
-  (next) => {
-    moduleCore.value = next;
-    selectedModule.value = null;
-  },
-);
-/** 可选的管理节点：上游名 ∪ 人格归属 core ∪ 已知的 modulesByCore 键。 */
-const moduleCoreOptions = computed(() => {
-  const ids = new Set<string>();
-  for (const u of state.upstreams) ids.add(u.name);
-  for (const t of state.teams) if (t.core) ids.add(t.core);
-  for (const k of Object.keys(state.modulesByCore)) if (k) ids.add(k);
-  if (state.activeRegion) ids.add(state.activeRegion);
-  return [...ids].sort((a, b) => a.localeCompare(b, 'en'));
+const moduleScope = computed(() => moduleTarget(state, moduleCore.value));
+const moduleCoreEffective = computed(() => moduleScope.value.core);
+const moduleCatalog = computed(() => moduleScope.value.catalog ?? []);
+const moduleAddOpen = ref(false);
+// 切换或恢复在线时，旧缓存可读但不能授权写操作。ModulesList 每次都会生成新数组；
+// 比较目标归档的引用，而非通用 pending 标志（其它节点/匿名响应也可能销账）。
+const staleCatalog = ref<ModuleInfo[]>();
+const moduleBlocked = computed(() => {
+  const { unavailable, catalog } = moduleScope.value;
+  if (unavailable) return unavailable;
+  if (!catalog) return '尚未收到目标节点的模块清单';
+  if (catalog === staleCatalog.value) return '正在等待目标节点的新清单';
+  return '';
 });
-/**
- * 实际生效的管理节点（选择器显示值）。
- *
- * 未显式选择时回退 activeRegion；再回退"唯一来源"——单上游配置下中继不加
- * 信封，事件里没有 core 名（`modulesByCore` 的键是空串），而选择器的选项
- * 来自上游名，两者永远对不上。此时显示唯一来源，才不会出现"选了个节点却
- * 一片空白"。
- */
-const moduleCoreEffective = computed<string | null>(() => {
-  if (moduleCore.value) return moduleCore.value;
-  if (state.activeRegion) return state.activeRegion;
-  const known = Object.keys(state.modulesByCore);
-  return known.length === 1 ? known[0] : null;
-});
-/**
- * 当前节点的模块列表。
- *
- * 取数顺位：显式选定 / activeRegion 的归档 → **唯一来源**（单上游无壳场景，
- * 键为空串）→ `state.modules`（Core 只在"本节点是管理目标"时才更新它，
- * 等价于当前节点的兼容视图）。
- *
- * ⚠️ 不要用 `state.modules` 直接当列表：多 Core 下它是"最后推送的那份"，
- * 选了别的节点会串显。
- */
-const moduleCatalog = computed(() => {
-  const known = Object.keys(state.modulesByCore);
-  const key = moduleCoreEffective.value;
-  if (key == null) {
-    // 尚未选定节点：只有一个来源就用它，否则用 Core 维护的兼容视图
-    // （`state.modules` 只在"本节点是管理目标"时被更新）。
-    return known.length === 1 ? (state.modulesByCore[known[0]] ?? []) : state.modules;
-  }
-  const exact = state.modulesByCore[key];
-  if (exact) return exact;
-  // 单来源但键对不上（单上游无信封时键是空串，或选择器里是上游名）：
-  // 只有一份数据就直接用它，避免"选了个节点却一片空白"。
-  if (known.length === 1) return state.modulesByCore[known[0]] ?? [];
-  // 多来源且该节点还没推数据 → 空列表（绝不回退，否则串显别个节点）。
-  return [];
-});
+let moduleEpoch = 0;
+function invalidateModuleActions() {
+  moduleEpoch++;
+  moduleAddOpen.value = false;
+}
+onUnmounted(invalidateModuleActions);
+watch(() => state.activeRegion, next => { moduleCore.value = next; }, { flush: 'sync' });
+watch([moduleCoreEffective, () => moduleScope.value.unavailable], ([core, unavailable], [previous]) => {
+  invalidateModuleActions();
+  if (core !== previous) selectedModule.value = null;
+  staleCatalog.value = moduleScope.value.catalog;
+  if (!unavailable) refreshModules();
+  else releasePending('settings:modules');
+}, { flush: 'sync' });
+watch(moduleBlocked, reason => { if (reason) invalidateModuleActions(); }, { flush: 'sync' });
+watch(activeCategory, category => { if (category !== 'module') invalidateModuleActions(); }, { flush: 'sync' });
+
+function selectModuleCore(value: unknown) {
+  const next = String(value ?? '');
+  if (next && moduleScope.value.options.includes(next)) moduleCore.value = next;
+}
 
 /**
  * 列表行里的**短 id**：剥掉公共前缀 `echo-agent.`。
@@ -1098,7 +1054,7 @@ function moduleShortId(id: string): string {
 }
 
 /** 当前节点的模块依赖模型（模块 → 服务键 → 模块，含未被模块满足的键）。 */
-const moduleDepModel = computed(() => buildModuleDependencyModel(moduleCatalog.value));
+const moduleDepModel = computed(() => buildModuleDependencyModel(moduleCatalog.value.filter(p => registrationOf(p) === 'active')));
 
 /**
  * 「无模块提供者」的两种事实，按模块聚合成行（一个模块一行，键用「、」连接）。
@@ -1122,10 +1078,11 @@ const moduleMissingRows = computed(() => groupServiceRefs(moduleDepModel.value.m
 const moduleViewMode = ref<'list' | 'deps'>('list');
 
 const MODULE_FILTERS: { key: ModuleFilter; label: string; hint: string }[] = [
-  { key: 'all', label: '全部', hint: '当前管理节点的模块清单（Core 只下发 enabled 的模块）' },
+  { key: 'all', label: '全部', hint: '当前管理节点的完整模块登记表（旧版 Core 只返回启用项）' },
   { key: 'ready', label: '就绪', hint: 'Core 上报运行态为 ready，且没有错误' },
   { key: 'unready', label: '未确认', hint: '未上报或无法识别运行态，或模块处于启动中、停止中、已停止' },
   { key: 'failed', label: '失败', hint: 'Core 上报了错误（error）或运行态为 failed' },
+  { key: 'inactive', label: '非启用登记', hint: '已停用、未配置、待恢复、登记冲突或登记状态未知' },
 ];
 
 const MODULE_GROUP_OPTIONS = [
@@ -1263,9 +1220,10 @@ function moduleStateLabel(p: ModuleInfo): string {
  * `error` 优先于 `state`。只有明确的 ready 才能证成就绪；空值、未知值
  * 与启动中 / 停止中 / 已停止都归「未确认」，不按进程形态推断。
  */
-type ModuleRunStatus = 'ready' | 'not_ready' | 'failed' | 'unknown';
+type ModuleRunStatus = 'ready' | 'not_ready' | 'failed' | 'unknown' | 'inactive';
 
 function moduleRunStatus(p: ModuleInfo): ModuleRunStatus {
+  if (registrationOf(p) !== 'active') return 'inactive';
   if (moduleMountError(p)) return 'failed';
   const raw = moduleRawState(p);
   if (raw === 'failed') return 'failed';
@@ -1277,6 +1235,8 @@ function moduleRunStatus(p: ModuleInfo): ModuleRunStatus {
 /** 运行态的一词结论（行卡徽标 / 详情「运行态」行共用）。 */
 function moduleRunStatusText(p: ModuleInfo): string {
   switch (moduleRunStatus(p)) {
+    case 'inactive':
+      return '不适用';
     case 'ready':
       return '就绪';
     case 'failed':
@@ -1290,6 +1250,7 @@ function moduleRunStatusText(p: ModuleInfo): string {
 
 /** 错误来源不能单凭进程形态推断：外置模块也可能在进程内加载失败。 */
 function moduleFailureTitle(p: ModuleInfo): string {
+  if (registrationOf(p) !== 'active') return registrationLabels[registrationOf(p)];
   if (moduleIsManagedInProcess(p)) return '外置模块加载或运行失败（进程内）';
   if (moduleIsExternalSubprocess(p)) return '启动失败（进程没起来）';
   return '挂载失败（已跳过挂载）';
@@ -1301,6 +1262,8 @@ function moduleRunStatusHint(p: ModuleInfo): string {
   const tail = restartNote ? ` · ${restartNote}` : '';
   const subject = moduleRuntimeBadge(p) || '进程内实现';
   switch (moduleRunStatus(p)) {
+    case 'inactive':
+      return `${registrationLabels[registrationOf(p)]}，不是可重启的运行入口。`;
     case 'ready':
       return moduleIsSubprocess(p)
         ? `外部进程 state = ready（Core 已握手，独立 PID）${tail}`
@@ -1315,13 +1278,14 @@ function moduleRunStatusHint(p: ModuleInfo): string {
     default:
       return moduleRawState(p)
         ? `Core 下发了未识别的运行态「${moduleRawState(p)}」`
-        : `${subject}：Core 未上报运行态。清单只说明它已启用，无法确认是否就绪。`;
+        : `${subject}：Core 未上报运行态。登记启用不代表运行就绪。`;
   }
 }
 
 /** 行卡只标异常与过渡态。 */
 function moduleRowStateBadge(p: ModuleInfo): string {
   const status = moduleRunStatus(p);
+  if (status === 'inactive') return registrationLabels[registrationOf(p)];
   if (status === 'ready') return '';
   if (status === 'failed') return '失败';
   // not_ready → 启动中/停止中/已停止；unknown 且无 state → 空串（不喊）。
@@ -1337,6 +1301,8 @@ function moduleMatchesFilter(p: ModuleInfo, filter: ModuleFilter): boolean {
       return status === 'ready';
     case 'unready':
       return status === 'unknown' || status === 'not_ready';
+    case 'inactive':
+      return status === 'inactive';
     case 'failed':
       return status === 'failed';
   }
@@ -1348,11 +1314,15 @@ const moduleFilterCounts = computed(() => {
     ready: 0,
     unready: 0,
     failed: 0,
+    inactive: 0,
   };
   for (const p of moduleCatalog.value) {
     switch (moduleRunStatus(p)) {
       case 'ready':
         counts.ready += 1;
+        break;
+      case 'inactive':
+        counts.inactive += 1;
         break;
       case 'failed':
         counts.failed += 1;
@@ -1432,8 +1402,15 @@ function moduleProtected(p: ModuleInfo): boolean {
 /** 模块「带来什么」：包内工具/技能（供列表徽标与详情 chip 展示）。 */
 const moduleMembersById = computed(() => {
   const map = new Map<string, { tools: string[]; skills: string[] }>();
-  for (const p of state.modules) {
-    map.set(p.id, packageMembers(p.package || p.id));
+  const { tools, core, anonymous } = moduleScope.value;
+  // 技能没有分节点的归档，不能把当前运行区域的数据贴到其它节点。
+  const skills = anonymous || (core && core === state.activeRegion) ? state.skills : [];
+  for (const p of moduleCatalog.value) {
+    const pkg = p.package || p.id;
+    map.set(p.id, {
+      tools: tools.filter(t => t.package === pkg).map(t => t.name),
+      skills: skills.filter(s => s.package === pkg).map(s => s.name),
+    });
   }
   return map;
 });
@@ -1448,10 +1425,13 @@ const moduleUsageRows = computed(() => {
   if (!module) return [] as { team: string; label: string; variant: 'primary' | 'error' | 'info' | 'success' }[];
   const rows: { team: string; label: string; variant: 'primary' | 'error' | 'info' | 'success' }[] = [];
   for (const t of state.teams) {
+    if (!moduleScope.value.matches(t.core)) continue;
     const name = t.name || t.id;
     const list = t.enabled_modules ?? [];
     if (list.length === 0 || list.includes(module.id)) {
-      rows.push({ team: name, label: '已启用', variant: 'success' });
+      rows.push(registrationOf(module) === 'active'
+        ? { team: name, label: '白名单已启用', variant: 'success' }
+        : { team: name, label: `白名单允许 · ${registrationLabels[registrationOf(module)]}`, variant: 'info' });
     } else {
       rows.push({ team: name, label: '未列入白名单', variant: 'info' });
     }
@@ -1466,13 +1446,15 @@ const moduleImpactText = computed(() => {
   if (moduleProtected(p)) {
     return '「管理面」模块承载 Panel ↔ Core 的 management 通道：停止即断连自锁（无法经界面恢复），所以它只能随 Core 一起启停。';
   }
-  const manager = moduleManager(p);
-  const frameworkNote = manager === '框架管理' ? '由框架管理，随框架更新，不能从面板卸载或覆盖。' : '';
+  const manager = managerOf(p);
+  const frameworkNote = manager === 'framework' ? '由框架管理，随框架更新，不能从面板卸载或覆盖。' : '';
   if (moduleIsManagedInProcess(p)) {
     return `${frameworkNote}这类外置模块（如动态库）与 Core 共用进程，面板不支持单独卸载或重启。`;
   }
   if (frameworkNote) return `${frameworkNote}重启不会更新程序。`;
-  if (manager === '未知来源') return '未知来源，无法确认安装管理权限，面板不提供卸载操作。';
+  if (manager === 'unmanaged') return '只有外部配置，不由面板托管，面板不提供卸载操作。';
+  if (manager === 'unknown') return `${moduleManager(p)}，无法确认安装管理权限，面板不提供卸载操作。`;
+  if (manager === 'panel' && !moduleCanUninstall(p)) return '未确认安装记录与入口匹配或 Core 未授权，面板不提供卸载操作。';
   if (moduleCanUninstall(p)) {
     return '由面板管理。卸载会移除模块登记、包文件和面板界面，保留配置与凭证；重启不会删除文件。';
   }
@@ -1500,10 +1482,12 @@ function jumpToCategory(cat: CategoryKey, name: string) {
   // 取数用**当前节点的 catalog**（工具/模块按管理节点归档），不读兼容视图
   // `state.tools` / `state.modules`——多上游下那可能是另一台机器的最后一份。
   if (cat === 'tool') {
+    toolCore.value = moduleCoreEffective.value;
     selectedTool.value = toolCatalog.value.find((t) => t.name === name) ?? null;
   } else if (cat === 'skill') {
     selectedSkill.value = state.skills.find((s) => s.name === name) ?? null;
   } else if (cat === 'module') {
+    moduleCore.value = toolCoreEffective.value;
     selectedModule.value = moduleCatalog.value.find((p) => p.id === name) ?? null;
   }
 }
@@ -1572,6 +1556,7 @@ function selectToolItem(t: ToolInfo) {
   selectedTool.value = t;
 }
 function selectModuleItem(p: ModuleInfo) {
+  if (!moduleCatalog.value.includes(p)) return;
   resetTransient();
   selectedModule.value = p;
 }
@@ -2273,9 +2258,7 @@ function toggleSkill(skill: SkillInfo, enabled: boolean) {
 }
 
 // ── 模块重启 ──
-// 模块**没有启停开关**：Core 的命令表里只有 `RestartModule`，没有
-// `ToggleModule`（2026-11 核实）。清单只包含启用项，关闭的条目不在清单中，所以"在线启停"这条通用路径在协议层就不存在——旧文档里的
-// 「行内快速启停」是历史残留，别再照着它开按钮。
+// 展示登记状态，不提供在线启停。
 const MANAGEMENT_PANEL_MODULE_ID = 'echo-agent.management.panel';
 
 /**
@@ -2284,6 +2267,8 @@ const MANAGEMENT_PANEL_MODULE_ID = 'echo-agent.management.panel';
  * 无独立运行态的旧模块仍走原来的注册表路径。
  */
 function moduleRestartBlockedReason(p: ModuleInfo): string {
+  if (moduleBlocked.value) return moduleBlocked.value;
+  if (registrationOf(p) !== 'active') return moduleRunStatusHint(p);
   if (moduleProtected(p)) {
     return '「管理面」模块承载 Panel ↔ Core 的 management 通道：重启会先断开这条通道，Core 也直接拒绝。恢复只能重启 Core 服务。';
   }
@@ -2291,7 +2276,7 @@ function moduleRestartBlockedReason(p: ModuleInfo): string {
     return '该模块由外置管理器监督，面板不支持单独重启。如需重新加载，请重启 Core 服务。';
   }
   const status = moduleRunStatus(p);
-  if (moduleManager(p) === '框架管理' && (status === 'failed' || moduleRawState(p) === 'stopped')) {
+  if (managerOf(p) === 'framework' && (status === 'failed' || moduleRawState(p) === 'stopped')) {
     return '框架管理的模块未运行，无法热替换。请检查框架安装和程序路径，修复后重启 Core 服务。';
   }
   if (status === 'failed') {
@@ -2308,6 +2293,9 @@ function moduleRestartBlockedReason(p: ModuleInfo): string {
       ? `外部模块当前状态：${state}。热替换只接受就绪的子进程。`
       : 'Core 未下发外部模块运行态，无法确认能否热替换。';
   }
+  if (status !== 'ready' && (!legacyModule(p) || moduleRawState(p))) {
+    return '当前没有已就绪的运行入口，登记启用不代表运行就绪。';
+  }
   return '';
 }
 
@@ -2322,18 +2310,14 @@ function moduleCanRestart(p: ModuleInfo): boolean {
  * 重启进程），不触碰任何持久化状态。**没有后端路径时在这里拦住**：
  * UI 已经不给按钮，万一还有入口（快捷键 / 旧缓存）也不发一条注定失败的命令。
  */
-function restartModule(module: ModuleInfo, targetCore?: string) {
+function restartModule(module: ModuleInfo | null) {
+  if (!module || !moduleCatalog.value.includes(module)) return;
   const blocked = moduleRestartBlockedReason(module);
   if (blocked) {
     addToast({ message: blocked, type: 'warning', duration: 6000 });
     return;
   }
-  sendCommand({ RestartModule: { id: module.id } }, targetCore);
-}
-
-/** 行内「重启」入口（列表行与管理面用同一套保护判定）。 */
-function quickRestartModule(p: ModuleInfo) {
-  restartModule(p, moduleCoreEffective.value ?? undefined);
+  sendCommand({ RestartModule: { id: module.id } }, moduleCoreEffective.value || undefined);
 }
 
 /**
@@ -2343,34 +2327,21 @@ function quickRestartModule(p: ModuleInfo) {
  * `ModulesList`（清单随之刷新）。
  */
 function reloadModules() {
-  sendCommand('ReloadModules', moduleCoreEffective.value ?? undefined);
+  if (moduleBlocked.value) return;
+  sendCommand('ReloadModules', moduleCoreEffective.value || undefined);
 }
-
-// ── 模块安装 / 卸载（「添加模块」弹层与详情「卸载」）──
-const moduleAddOpen = ref(false);
 
 function openModuleAdd() {
-  moduleAddOpen.value = true;
+  if (!moduleBlocked.value) moduleAddOpen.value = true;
 }
 
-// 安装管理独立于代码仓库、配置层与进程形态。旧 Core 缺记录时不推断来源。
-const panelInstallLabels = new Map([
-  ['dir', '本地文件夹'], ['git', 'Git 仓库'], ['package', '二进制包'], ['upload', '上传的二进制包'],
-]);
-const frameworkInstallLabels = new Map([
-  ['framework_binary', '框架二进制发行'], ['framework_source', '框架源码安装'],
-]);
-
-function moduleManager(p: ModuleInfo) {
-  if (p.builtin) return '内置';
-  const kind = p.install?.kind ?? '';
-  if (frameworkInstallLabels.has(kind)) return '框架管理';
-  if (panelInstallLabels.has(kind)) return '面板管理';
-  return '未知来源';
+// 弹层可能还没收到父组件下一帧 props；投递时同步查父组件当前路由和授权。
+function canInstallOn(core: string): boolean {
+  return moduleAddOpen.value && !moduleBlocked.value && moduleCoreEffective.value === core;
 }
 
 function moduleCanUninstall(p: ModuleInfo): boolean {
-  return moduleManager(p) === '面板管理' && moduleIsExternalSubprocess(p) && !moduleProtected(p);
+  return uninstallConfirmed(p) && moduleIsExternalSubprocess(p) && !moduleProtected(p);
 }
 
 /**
@@ -2378,28 +2349,18 @@ function moduleCanUninstall(p: ModuleInfo): boolean {
  * 安装的包存储区与面板扩展，然后对账重载。模块**数据目录**（配置 / 凭证）
  * 保留，重装后仍在。
  */
-async function uninstallModule(p: ModuleInfo) {
-  if (!moduleCanUninstall(p)) return;
+async function uninstallModule(p: ModuleInfo | null) {
+  if (!p || moduleBlocked.value || !moduleCatalog.value.includes(p) || !moduleCanUninstall(p)) return;
   const core = moduleCoreEffective.value;
+  const epoch = moduleEpoch;
   const ok = await confirmDialog(
-    `卸载外部模块「${p.name}」（${p.id}）？\n\n会删除 modules.toml 里它的登记行、面板安装的包文件与面板界面；模块数据（配置 / 凭证）保留。`,
+    `从节点「${coreDisplay(state, core).title}」卸载外部模块「${p.name}」（${p.id}）？\n\n会删除 modules.toml 里它的登记行、面板安装的包文件与面板界面；模块数据（配置 / 凭证）保留。`,
     { title: '卸载模块', danger: true, confirmText: '卸载' },
   );
-  if (!ok || core !== moduleCoreEffective.value) return;
-  // 确认期间可能收到新清单，不能沿用旧的管理权限。
-  const current = moduleCatalog.value.find((m) => m.id === p.id);
-  if (!current || !moduleCanUninstall(current)) return;
-  sendCommand({ UninstallModule: { id: p.id } }, core ?? undefined);
-}
-
-function moduleInstallSummary(p: ModuleInfo): string {
-  const manager = moduleManager(p);
-  if (manager === '内置') return '内置模块';
-  const { kind = '', detail = '', branch } = p.install ?? {};
-  const label = frameworkInstallLabels.get(kind) ?? panelInstallLabels.get(kind) ?? kind;
-  const path = manager === '框架管理' && detail ? `程序路径：${detail}` : detail;
-  const summary = [manager, label, path].filter(Boolean).join(' · ');
-  return kind === 'git' && branch?.trim() ? `${summary}（分支 ${branch.trim()}）` : summary;
+  // 即使 A → B → A 也要重新确认；同 id 的新清单可能已经是另一次安装。
+  if (!ok || epoch !== moduleEpoch || core !== moduleCoreEffective.value || moduleBlocked.value) return;
+  if (selectedModule.value !== p || !moduleCatalog.value.includes(p) || !moduleCanUninstall(p)) return;
+  sendCommand({ UninstallModule: { id: p.id } }, core || undefined);
 }
 
 /** 安装时间（unix 秒 → 本地时间字符串；0 / 缺失 = 空串）。 */
@@ -2423,7 +2384,7 @@ function moduleConfigOrigin(p: ModuleInfo): string {
   return (p.config_origin ?? '').trim();
 }
 
-/** 挂载或运行失败原因；禁用项不会出现在清单中。 */
+/** Core 上报的登记、挂载或运行错误。 */
 function moduleMountError(p: ModuleInfo): string {
   return (p.error ?? '').trim();
 }
@@ -2470,7 +2431,7 @@ function moduleSubscribedEvents(p: ModuleInfo): string {
  * `module` 字段是空串，归到"宿主"名下，不混进某个模块的记录里。
  */
 function moduleRecentEvents(p: ModuleInfo): ModuleEventEntry[] {
-  return state.moduleEvents.filter((e) => e.module === p.id).slice(0, 5);
+  return state.moduleEvents.filter(e => e.module === p.id && moduleScope.value.matches(e.core)).slice(0, 5);
 }
 
 /**
@@ -2726,7 +2687,7 @@ function refreshTools() {
 }
 function refreshModules() {
   // 与切节点时的拉取同口径：带上当前管理节点，否则多上游下会落回运行区域。
-  sendPending('RequestModulesList', 'settings:modules', moduleCoreEffective.value ?? undefined);
+  if (!moduleScope.value.unavailable) sendPending('RequestModulesList', 'settings:modules', moduleCoreEffective.value || undefined);
 }
 function refreshTeams() {
   sendPending('RequestTeamsList', 'settings:teams');
@@ -2932,7 +2893,13 @@ watch(
       </div>
 
       <div v-else-if="activeCategory === 'module'" class="caps-filters">
-        <NeumorphismSelect :model-value="moduleCoreEffective ?? ''" :options="moduleCoreOptions.map(core => ({ label: coreDisplay(state, core).title, value: core }))" :size="36" aria-label="管理节点" @update:model-value="moduleCore = String($event ?? '') || null; selectedModule = null; sendPending('RequestModulesList', 'settings:modules', moduleCoreEffective ?? undefined)" />
+        <NeumorphismSelect
+          :model-value="moduleCoreEffective ?? ''"
+          :options="moduleScope.options.map(core => ({ label: coreDisplay(state, core).title, value: core }))"
+          :size="36"
+          aria-label="管理节点"
+          @update:model-value="selectModuleCore"
+        />
         <NeumorphismInput
           v-model="moduleSearch"
           placeholder="搜索名称 / ID / 描述"
@@ -2968,7 +2935,8 @@ watch(
         <button
           type="button"
           class="caps-chip"
-          title="添加面板管理的模块：本地文件夹 / Git 仓库 / 二进制包，不能覆盖框架管理的模块"
+          :disabled="!!moduleBlocked"
+          :title="moduleBlocked || '添加面板管理的模块：本地文件夹 / Git 仓库 / 二进制包，不能覆盖框架管理的模块'"
           @click="openModuleAdd"
         >
           添加模块
@@ -2976,10 +2944,15 @@ watch(
         <button
           type="button"
           class="caps-chip"
-          title="重读 modules.toml，由 Core 对比当前模块清单并应用支持的变更"
+          :disabled="!!moduleBlocked"
+          :title="moduleBlocked || '重读 modules.toml，由 Core 对比当前模块清单并应用支持的变更'"
           @click="reloadModules"
         >
           重载模块配置
+        </button>
+        <span v-if="moduleBlocked" role="status" class="muted">{{ moduleBlocked }}，模块操作已禁用</span>
+        <button v-if="moduleBlocked && !moduleScope.unavailable" type="button" class="caps-chip" @click="refreshModules">
+          刷新清单
         </button>
       </div>
 
@@ -3245,8 +3218,8 @@ watch(
           <!-- 模块：工作台分组（门控语义 / kind / 平铺）+ 双行行卡 -->
           <template v-else-if="activeCategory === 'module' && moduleViewMode === 'list'">
             <LoadHint :phase="modulePhase" label="模块清单" @retry="refreshModules" />
-            <div v-if="moduleHasUnobserved" class="caps-list-note" title="清单 = Core 下发的 enabled 模块集合，不等于已就绪">
-              空心点＝尚未确认就绪。模块出现在清单中只说明它已启用。
+            <div v-if="moduleHasUnobserved" class="caps-list-note" title="登记状态和运行状态分别由 Core 上报">
+              空心点＝尚未确认就绪。登记启用不代表运行就绪。
             </div>
             <div v-for="g in moduleWorkbenchGroups" :key="g.key" class="caps-list-group">
               <div class="caps-list-group__head" @click="toggleGroup('module:' + g.key)">
@@ -3264,11 +3237,11 @@ watch(
               <template v-if="!isCollapsed('module:' + g.key)">
                 <div
                   v-for="p in g.items"
-                  :key="p.id"
+                  :key="`${moduleCoreEffective}:${p.id}`"
                   class="caps-list-item caps-skill-item"
                   :class="{
                     'caps-list-item--active': selectedModule?.id === p.id,
-                    'caps-skill-item--off': false,
+                    'caps-skill-item--off': registrationOf(p) === 'disabled',
                   }"
                   @click="selectModuleItem(p)"
                 >
@@ -3348,7 +3321,7 @@ watch(
                         class="module-restart-btn"
                         :title="`重启（卸下后重新挂载）：${p.name}`"
                         aria-label="重启模块"
-                        @click="quickRestartModule(p)"
+                        @click="restartModule(p)"
                       >
                         <PanelIcon name="refresh" size="xs" />
                       </button>
@@ -3360,8 +3333,8 @@ watch(
                 </div>
               </template>
             </div>
-            <div v-if="moduleWorkbenchGroups.length === 0 && modulePhase === 'idle'" class="caps-list-empty">
-              <span class="muted">无匹配模块</span>
+            <div v-if="!moduleBlocked && moduleWorkbenchGroups.length === 0 && modulePhase === 'idle'" class="caps-list-empty">
+              <span class="muted">{{ moduleCatalog.length ? '无匹配模块' : '当前节点暂无模块登记' }}</span>
               <NeumorphismButton
                 v-if="moduleSearch || moduleFilter !== 'all'"
                 :size="32"
@@ -3377,7 +3350,7 @@ watch(
           <template v-else-if="activeCategory === 'module' && moduleViewMode === 'deps'">
             <div class="module-deps-view">
               <div class="module-deps-view__hint">
-                从左到右 = 服务提供者 → 服务消费者；边上是服务键，带
+                仅展示登记启用的模块。从左到右 = 服务提供者 → 服务消费者；边上是服务键，带
                 <code>?</code> 的是软依赖（缺失不阻止挂载）。依赖改变时层级和连线会自动重排。
                 命中不了任何模块的键不画边，列在下方两张清单里。
               </div>
@@ -4191,7 +4164,7 @@ watch(
                       ? '卸下后重新挂载（不改启用状态、不写配置）'
                       : moduleRestartBlockedReason(selectedModule)
                   "
-                  @click="restartModule(selectedModule!, moduleCoreEffective ?? undefined)"
+                  @click="restartModule(selectedModule)"
                 >
                   <PanelIcon name="refresh" size="xs" />
                   重启
@@ -4199,11 +4172,12 @@ watch(
                 <!-- 仅面板管理且未受保护的外置子进程允许卸载 -->
                 <NeumorphismButton
                   v-if="moduleCanUninstall(selectedModule)"
+                  :disabled="!!moduleBlocked"
                   :size="32"
                   variant="glass"
                   class="caps-delete-btn"
                   title="卸载：删除 modules.toml 的登记行、包文件与面板界面（模块数据保留）"
-                  @click="uninstallModule(selectedModule!)"
+                  @click="uninstallModule(selectedModule)"
                 >
                   卸载
                 </NeumorphismButton>
@@ -4213,7 +4187,13 @@ watch(
             <p class="skill-detail__desc">{{ selectedModule.description || '（无描述）' }}</p>
 
             <div class="module-install-meta">
-              <span class="muted">安装方式</span>
+              <span class="muted">目标节点</span>
+              <strong>{{ coreDisplay(state, moduleCoreEffective).title }}</strong>
+              <span class="muted">登记状态</span>
+              <strong>{{ registrationLabels[registrationOf(selectedModule)] }}</strong>
+              <span class="muted">运行态</span>
+              <strong>{{ moduleRunStatusText(selectedModule) }}</strong>
+              <span class="muted">管理归属 · 安装方式</span>
               <code class="module-def-path" :title="moduleInstallSummary(selectedModule)">{{ moduleInstallSummary(selectedModule) }}</code>
               <span v-if="moduleInstalledAt(selectedModule)" class="muted">· {{ moduleInstalledAt(selectedModule) }}</span>
             </div>
@@ -4224,7 +4204,7 @@ watch(
               <div>
                 <strong>{{ moduleFailureTitle(selectedModule) }}</strong>
                 <p>{{ moduleMountError(selectedModule) }}</p>
-                <p class="muted">
+                <p v-if="registrationOf(selectedModule) === 'active'" class="muted">
                   <template v-if="moduleIsExternalSubprocess(selectedModule)">请检查程序路径、执行权限与进程握手日志。</template>
                   <template v-else-if="moduleIsManagedInProcess(selectedModule)">请检查模块加载配置与 Core 日志。</template>
                   修复后请重启 Core 服务。
@@ -4332,6 +4312,14 @@ watch(
                 <div class="skill-source__row">
                   <span class="muted">代码来源</span>
                   <code>{{ MODULE_ORIGIN_LABELS[moduleOrigin(selectedModule)] }}</code>
+                </div>
+                <div class="skill-source__row">
+                  <span class="muted">登记状态</span>
+                  <code>{{ registrationLabels[registrationOf(selectedModule)] }}</code>
+                </div>
+                <div class="skill-source__row">
+                  <span class="muted">管理归属</span>
+                  <code>{{ moduleManager(selectedModule) }}</code>
                 </div>
                 <!-- 与详情头部共用安装摘要 -->
                 <div class="skill-source__row">
@@ -4585,7 +4573,12 @@ watch(
     </NeumorphismModal>
 
     <!-- 添加模块弹层（本地文件夹 / Git 仓库 / 二进制包） -->
-    <ModuleInstallDialog v-model="moduleAddOpen" :core="moduleCoreEffective ?? undefined" />
+    <ModuleInstallDialog
+      v-if="moduleAddOpen"
+      v-model="moduleAddOpen"
+      :core="moduleCoreEffective ?? undefined"
+      :can-install-on="canInstallOn"
+    />
   </div>
 </template>
 
@@ -5155,7 +5148,11 @@ watch(
   white-space: nowrap;
   font-family: inherit;
 }
-.caps-chip:hover {
+.caps-chip:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+.caps-chip:not(:disabled):hover {
   background: var(--panel-hover);
   color: var(--nm-text-primary);
 }

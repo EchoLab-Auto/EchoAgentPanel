@@ -3,6 +3,7 @@ import { oneLine, truncate, summarizeArguments, summarizeTimerEvent } from './st
 import { activity, setPhase } from './state_domains/orchestration';
 import { pushTo, finishToolMessage, settleRunningTools, toDisplayMessage, toDisplayMessages, patchToolMessageAt, mergeTimelineEntry, displayContentOf, parseSubagentEvent, startSubagentRun, finishSubagentRun, appendStreamDelta, settleStream, freezeStreams, claimOptimisticUser, type SubagentEventInfo } from './state_domains/timeline';
 import { sendCommand } from './connection';
+import { registrationOf } from './module-management';
 import { instanceOpKey, settleInstanceOp } from './instanceOps';
 import { settleInstanceOpsOfCore } from './pending';
 
@@ -1043,6 +1044,33 @@ export interface RegionInfo {
   name: string;
 }
 
+type InstallEvent = Extract<BackendEvent, { ModuleInstallProgress: unknown }>['ModuleInstallProgress'];
+export type ModuleInstallStatus = InstallEvent & { startedAt: number };
+
+/** 同一台 Core 串行安装。保留少量旧任务，迟到的进度/结束帧只更新原任务，不抢占当前任务。 */
+function recordModuleInstall(state: AppState, core: string, e: InstallEvent): void {
+  const tasks = state.moduleInstallByCore[core] ?? [];
+  const latest = tasks[0];
+  // 旧 Core 没有任务号，只在当前来源相同、未完成时续表。
+  const index = e.task_id
+    ? tasks.findIndex(task => task.task_id === e.task_id)
+    : latest && !latest.task_id && !latest.done && latest.source === e.source ? 0 : -1;
+  const prev = tasks[index];
+  if (prev?.done) return;
+  const status: ModuleInstallStatus = {
+    source: e.source, stage: e.stage, message: e.message, done: e.done, ok: e.ok,
+    task_id: e.task_id, module_id: e.module_id ?? prev?.module_id,
+    startedAt: prev?.startedAt ?? Date.now(),
+  };
+  if (index >= 0) tasks[index] = status;
+  else if (e.done && latest && !latest.done && (e.task_id || latest.task_id)) {
+    // 可能错过了前一任务的开始帧；一条陌生终态不能解除当前任务的 busy。
+    tasks.splice(1, 0, status);
+  } else tasks.unshift(status);
+  state.moduleInstallByCore[core] = tasks.slice(0, 16);
+  if (!core) state.moduleInstall = tasks[0];
+}
+
 /** 一条**模块事件**（Core 的 `ModuleEvent`；前端只做展示，不解释语义）。/**
  * 一条**模块事件**（Core 的 `ModuleEvent`；前端只做展示，不解释语义）。
  *
@@ -1294,9 +1322,9 @@ export interface AppState {
    * 键用上游名，单上游无信封时是空串（与 `modulesByCore` 同义）。
    */
   toolsByCore: Record<string, ToolInfo[]>;
-  /** 已挂载模块列表（当前 activeRegion 的兼容视图）。 */
+  /** 已登记启用的模块（当前 activeRegion 的兼容视图，非就绪证明）。 */
   modules: ModuleInfo[];
-  /** 各 Core 节点的模块列表。 */
+  /** 各 Core 的完整登记表（包括停用、未配置、待恢复与冲突项）。 */
   modulesByCore: Record<string, ModuleInfo[]>;
   /**
    * 最近的**模块事件**（`ModuleEvent`；滚动保留 [`MODULE_EVENT_CAP`] 条）。
@@ -1305,27 +1333,10 @@ export interface AppState {
    * `name`/`payload` 是模块与 Core 的约定，前端只当活动日志。
    */
   moduleEvents: ModuleEventEntry[];
-  /**
-   * 最近一次模块安装任务的进度（`ModuleInstallProgress`）。
-   *
-   * `null` = 本次连接还没收到过进度事件。Core 同一时刻只允许一个安装 /
-   * 卸载任务，所以单个槽位足够：后一条进度覆盖前一条。`done = true` 后仍
-   * 保留最后一条（界面显示结果文案），直到下一次任务开始。
-   */
-  moduleInstall: {
-    /** 来源描述（路径 / URL / 模块 id） */
-    source: string;
-    /** 阶段：resolve / clone / build / verify / install / reload / done */
-    stage: string;
-    /** 人读说明 */
-    message: string;
-    /** 是否已结束 */
-    done: boolean;
-    /** 结束时的成败（进行中恒为 true） */
-    ok: boolean;
-    /** 客户端首次见到这条任务的时刻（ms；用于「已等待 Ns」） */
-    startedAt: number;
-  } | null;
+  /** 按事件来源归档，首项是该 Core 当前任务；无信封使用空串。 */
+  moduleInstallByCore: Record<string, ModuleInstallStatus[]>;
+  /** 仅单上游匿名进度的兼容视图，具名事件绝不写入。 */
+  moduleInstall: ModuleInstallStatus | null;
   /** Team 成员列表（多 agent） */
   teams: TeamInfo[];
   /**
@@ -1465,7 +1476,8 @@ export function initialState(): AppState {
     tools: [],
     toolsByCore: {},
     modules: [],
-    modulesByCore: {},
+    modulesByCore: Object.create(null),
+    moduleInstallByCore: Object.create(null),
     moduleEvents: [],
     moduleInstall: null,
     teams: [],
@@ -2422,7 +2434,10 @@ export function reduce(state: AppState, event: BackendEvent, entry?: string): Ap
       const core = payloadCore(event) ?? e.core ?? '';
       const modules = (e.modules ?? []).map((p) => ({ ...p, builtin: p.builtin ?? true, core }));
       state.modulesByCore[core] = modules;
-      if (managementCoreCurrent(state, core || null)) state.modules = modules;
+      // Agent 能力等旧调用方沿用启用集，模块管理页单独读取完整归档。
+      if (managementCoreCurrent(state, core || null) && (core || state.knownCores.size <= 1)) {
+        state.modules = modules.filter(p => registrationOf(p) === 'active');
+      }
       return state;
     }
     case 'ModuleEvent': {
@@ -2531,27 +2546,7 @@ export function reduce(state: AppState, event: BackendEvent, entry?: string): Ap
       return state;
     }
     case 'ModuleInstallProgress': {
-      const e = (
-        event as {
-          ModuleInstallProgress: {
-            source: string;
-            stage: string;
-            message: string;
-            done: boolean;
-            ok: boolean;
-          };
-        }
-      ).ModuleInstallProgress;
-      const prev = state.moduleInstall;
-      const sameTask = !!prev && !prev.done && prev.source === e.source;
-      state.moduleInstall = {
-        source: e.source,
-        stage: e.stage,
-        message: e.message,
-        done: e.done,
-        ok: e.ok,
-        startedAt: sameTask && prev ? prev.startedAt : Date.now(),
-      };
+      recordModuleInstall(state, payloadCore(event) ?? '', (event as { ModuleInstallProgress: InstallEvent }).ModuleInstallProgress);
       return state;
     }
     case 'Notice': {

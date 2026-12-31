@@ -502,7 +502,15 @@ ok: boolean,
  */
 message: string, } } | { "ModuleInstallProgress": { 
 /**
- * 任务来源描述（路径 / URL；前端据此展示与配对）。
+ * 节点内唯一的任务号，所有阶段保持不变。
+ */
+task_id?: string, 
+/**
+ * 解析到模块身份后填入。
+ */
+module_id?: string, 
+/**
+ * 仅用于展示，任务按节点与 task_id 配对。
  */
 source: string, 
 /**
@@ -1177,7 +1185,23 @@ context_window_tokens?: number | null,
  * 与 Profile 池、全局默认的展示组合见 API 设置页。
  */
 api_profile?: string | null, };
-export type ModuleInfo = { id: string, name: string, version: string, kind: string, description: string, 
+export type ModuleInfo = { 
+/**
+ * 是否启用；旧节点没有此字段时清单只含启用项。
+ */
+enabled?: boolean, 
+/**
+ * 登记状态：active / disabled / unconfigured / pending（待恢复）/ conflict。
+ */
+registration?: string, 
+/**
+ * 归属：builtin / framework / panel / unmanaged（仅有外部配置）/ unknown。
+ */
+manager?: string, 
+/**
+ * 安装记录与入口匹配且允许卸载。管理身份与最新磁盘状态仍由服务端复核。
+ */
+can_uninstall?: boolean, id: string, name: string, version: string, kind: string, description: string, 
 /**
  * 分类标签（`inner` / `outside`）：面板据此**分组展示**。
  *
@@ -1324,15 +1348,12 @@ pending_services: Array<string>,
  */
 subscribed_events: Array<string>, 
 /**
- * **面板安装信息**（`InstallModule` 的记录）：只有经面板「添加模块」安装的
- * 模块才有；内置模块与手写 `modules.toml` 的条目 = `None`。
- *
- * 旧 Core 不发该字段 → `None`，Panel 显示「未通过面板安装」。
+ * 已核对的安装来源；缺失不代表可接管，管理归属见 manager。
  */
 install?: ModuleInstallInfo | null, };
 export type ModuleInstallInfo = { 
 /**
- * 安装方式：`dir`（本地文件夹）/ `git`（Git 仓库）/ `package`（二进制包
+ * 安装方式：`framework_source` / `framework_binary` / `dir`（本地文件夹）/ `git`（Git 仓库）/ `package`（二进制包
  * 路径）/ `upload`（上传的二进制包）。
  */
 kind: string, 

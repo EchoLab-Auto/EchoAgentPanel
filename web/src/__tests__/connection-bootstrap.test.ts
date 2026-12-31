@@ -118,6 +118,24 @@ describe('重连引导命令（去主智能体）', () => {
     expect(timeline).toContain('self-coding');
   });
 
+  it('模块写命令不在握手期排队，重连后不改投当前运行区域', async () => {
+    const { startConnection, sendCommand } = await import('../connection');
+    const { state } = await import('../store');
+    startConnection();
+    const ws = FakeWebSocket.instances[0];
+    expect(sendCommand('ReloadModules', 'A')).toBe(false);
+    expect(sendCommand({ RestartModule: { id: 'pkg' } }, 'A')).toBe(false);
+    expect(sendCommand({ InstallModule: { source: { kind: 'dir', path: '/x' } } }, 'A')).toBe(false);
+    expect(sendCommand({ UninstallModule: { id: 'pkg' } }, 'A')).toBe(false);
+    state.activeRegion = 'B';
+    state.modulesByCore = { A: [] };
+    state.moduleInstallByCore = { A: [] };
+    ws.triggerOpen();
+    expect(ws.sent.join('')).not.toMatch(/ReloadModules|RestartModule|InstallModule|UninstallModule/);
+    expect(Object.keys(state.modulesByCore)).toEqual([]);
+    expect(Object.keys(state.moduleInstallByCore)).toEqual([]);
+  });
+
   it('握手期（CONNECTING）发送的命令排队，连接建立后补发且不弹错', async () => {
     const { startConnection, sendCommand } = await import('../connection');
     const { state } = await import('../store');
