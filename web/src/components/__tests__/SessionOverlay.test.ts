@@ -131,6 +131,19 @@ describe('SessionOverlay 会话区覆盖面板', () => {
     expect(w.emitted('close')).toBeUndefined();
   });
 
+  it('全局确认框 Teleport 遮罩内的点按不算外部（避免先卸载触发操作取消）', async () => {
+    const w = mountOverlay();
+    const mask = document.createElement('div');
+    mask.className = 'nm-modal__mask';
+    const button = document.createElement('button');
+    button.textContent = '确认';
+    mask.appendChild(button);
+    document.body.appendChild(mask);
+    button.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+    await nextTick();
+    expect(w.emitted('close')).toBeUndefined();
+  });
+
   it('关闭后摘掉全局监听（不再对 pointerdown 反应）', async () => {
     const w = mountOverlay();
     await w.setProps({ open: false });

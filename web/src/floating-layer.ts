@@ -43,6 +43,9 @@ export const UI_FRAME_LAYER_SELECTOR = [
   '.nm-popover-wrapper',
   '.nm-tooltip-wrapper',
   '.nm-toast',
+  // 全局确认框等使用 Modal：整个遮罩 Teleport 到 body。若不在这里认出，
+  // 点确认按钮的 pointerdown 会先关闭并卸载下层会话面板，连带取消本次操作。
+  '.nm-modal__mask',
 ].join(',');
 
 /** 完整选择器：ui-frame 类名 ∪ 扩展声明属性。 */

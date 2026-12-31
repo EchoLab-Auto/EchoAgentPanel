@@ -31,6 +31,14 @@ describe('浮层识别', () => {
     host.remove();
   });
 
+  it('ui-frame 模态确认框的 Teleport 遮罩及按钮按类名认出', () => {
+    const host = mount(
+      '<div class="nm-modal__mask"><div class="nm-modal"><button id="confirm-btn">确认</button></div></div>',
+    );
+    expect(isInsideFloatingLayer(document.getElementById('confirm-btn')!)).toBe(true);
+    host.remove();
+  });
+
   it('扩展声明 data-panel-floating-layer 的浮层同样被认出', () => {
     // 这是工作区目录选择器的形状：整块遮罩 teleport 到 body，
     // 根节点声明属性 → 外层覆盖面板不把它当"外面"。
